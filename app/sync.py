@@ -9,7 +9,7 @@ import json
 import time
 from datetime import datetime
 
-from . import config, db, remux, tmdb
+from . import config, db, remux, settings, tmdb
 
 SYNCED_SOURCES = ("watch", "abandon", "progress", "favorite", "rating", "watchlist")
 _locks = {}
@@ -84,7 +84,7 @@ async def sync_user(user):
                 by_series[sid] = (n + 1, max(last, _ts((ep.get("UserData") or {}).get("LastPlayedDate"))))
         ids = list(by_series)
         for i in range(0, len(ids), 50):
-            _, body = await remux.call("GET", "/Items", config.REMUX_API_KEY,
+            _, body = await remux.call("GET", "/Items", settings.get("remux_api_key"),
                                        {"userId": uid, "Ids": ",".join(ids[i:i + 50]), "Fields": "ProviderIds"})
             for s in (body or {}).get("Items") or []:
                 mt, tid = await _tmdb_key(s, "tv")
@@ -127,7 +127,8 @@ async def sync_all():
 async def loop():
     while True:
         try:
-            await sync_all()
+            if settings.configured():
+                await sync_all()
         except Exception as e:
             print(f"[sync] {type(e).__name__}: {e}")
         await asyncio.sleep(config.SYNC_MINUTES * 60)

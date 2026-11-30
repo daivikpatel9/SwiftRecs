@@ -15,15 +15,13 @@ SwiftRecs never changes Remux catalogs, addons, collections or settings.
 
 1. Copy `unraid/swiftrecs.xml` to `/boot/config/plugins/dockerMan/templates-user/` on the server.
 2. Docker tab, Add Container, choose the SwiftRecs template.
-3. Fill in the Remux URL, a Remux admin API key and a free TMDB API key, then Apply.
-4. Open `http://SERVER-IP:3233`.
+3. Apply. Only a port and a data folder are needed.
+4. Open `http://SERVER-IP:3233` and enter your Remux address, a Remux API key and a free TMDB key on the setup screen.
 
 ## Run anywhere with Docker
 
 ```
-docker run -d --name swiftrecs -p 3233:3233 -v /path/to/data:/data \
-  -e REMUX_URL=http://remux:3020 -e REMUX_API_KEY=... -e TMDB_API_KEY=... \
-  ghcr.io/daivikpatel9/swiftrecs:latest
+docker run -d --name swiftrecs -p 3233:3233 -v /path/to/data:/data ghcr.io/daivikpatel9/swiftrecs:latest
 ```
 
 ## Optional: instant updates and rewatch tracking

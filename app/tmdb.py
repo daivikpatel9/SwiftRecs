@@ -3,7 +3,7 @@ import asyncio
 
 import httpx
 
-from . import config, db
+from . import db, settings
 
 _client = httpx.AsyncClient(base_url="https://api.themoviedb.org/3", timeout=20)
 _sem = asyncio.Semaphore(16)
@@ -20,7 +20,7 @@ async def get(path, params=None, ttl=7 * DAY):
     async with _sem:
         for attempt in range(3):
             try:
-                r = await _client.get(path, params={**params, "api_key": config.TMDB_API_KEY})
+                r = await _client.get(path, params={**params, "api_key": settings.get("tmdb_api_key")})
             except httpx.HTTPError:
                 await asyncio.sleep(0.5 * (attempt + 1))
                 continue

@@ -10,7 +10,7 @@ import hashlib
 
 import httpx
 
-from . import config
+from . import settings
 
 _client = httpx.AsyncClient(timeout=60)
 
@@ -30,7 +30,7 @@ def _auth(token=None, device_id="swiftrecs-server"):
 
 async def call(method, path, token=None, params=None, json=None, timeout=60, device_id="swiftrecs-server"):
     try:
-        r = await _client.request(method, config.REMUX_URL + path, params=params, json=json,
+        r = await _client.request(method, settings.get("remux_url") + path, params=params, json=json,
                                   headers=_auth(token, device_id), timeout=timeout)
     except httpx.HTTPError as e:
         raise RemuxError(f"Cannot reach Remux: {type(e).__name__}") from e
@@ -59,7 +59,7 @@ async def logout(token):
 
 
 async def users():
-    _, body = await call("GET", "/Users", config.REMUX_API_KEY)
+    _, body = await call("GET", "/Users", settings.get("remux_api_key"))
     return body or []
 
 
@@ -68,7 +68,7 @@ async def items(user_id, token=None, **params):
     out, start = [], 0
     base = {"userId": user_id, "Recursive": "true", "Fields": "ProviderIds", "Limit": 500, **params}
     while True:
-        _, body = await call("GET", "/Items", token or config.REMUX_API_KEY, {**base, "StartIndex": start})
+        _, body = await call("GET", "/Items", token or settings.get("remux_api_key"), {**base, "StartIndex": start})
         batch = (body or {}).get("Items") or []
         out += batch
         start += len(batch)

@@ -54,6 +54,31 @@ function viewLogin() {
   user.focus();
 }
 
+// ------------------------------------------------------------------ connection setup (first run, or admin)
+async function viewSetup(editing = false) {
+  const cur = editing ? await api('/api/settings') : {};
+  const f = (ph, val = '', type = 'text') => h('input', { type, placeholder: ph, value: val, autocomplete: 'off' });
+  const url = f('Remux address, e.g. http://192.168.1.10:3020', cur.remux_url);
+  const key = f(cur.has_remux_api_key ? 'Remux API key (saved - leave blank to keep)' : 'Remux API key', '', 'password');
+  const tm = f(cur.has_tmdb_api_key ? 'TMDB API key (saved - leave blank to keep)' : 'TMDB API key (free)', '', 'password');
+  const ext = f('Optional: Remux address from outside your home', cur.remux_external_url !== cur.remux_url ? cur.remux_external_url : '');
+  const err = h('div', { class: 'err' });
+  const btn = h('button', { class: 'primary', type: 'submit' }, 'Test and save');
+  const form = h('form', { class: 'card', style: 'width:min(520px,100%)', onsubmit: async (e) => {
+    e.preventDefault(); btn.disabled = true; err.textContent = ''; btn.textContent = 'Checking...';
+    try {
+      const r = await api('/api/setup', { remux_url: url.value, remux_api_key: key.value, tmdb_api_key: tm.value, remux_external_url: ext.value });
+      CFG.configured = true; toast(`Connected. Found ${r.users} Remux users.`);
+      editing ? viewHome() : viewLogin();
+    } catch (ex) { err.textContent = ex.message; }
+    btn.disabled = false; btn.textContent = 'Test and save';
+  } }, h('h1', {}, brand()), h('div', { class: 'dim' }, editing ? 'Connection settings' : 'Welcome. Connect SwiftRecs to your Remux server to get started.'),
+    url, h('div', { class: 'note' }, 'Create the API key in the Remux dashboard under API keys. It lets SwiftRecs read watch history for every user.'), key,
+    h('div', { class: 'note' }, 'A free TMDB key supplies posters, details and discovery.'), tm, ext, err, btn,
+    editing ? h('button', { class: 'ghost', type: 'button', onclick: () => viewHome() }, 'Cancel') : null);
+  $app.replaceChildren(h('div', { class: 'center' }, form));
+}
+
 // ------------------------------------------------------------------ taste setup
 async function viewOnboarding(step = 1) {
   const steps = h('div', { class: 'steps' }, [1, 2, 3].map((i) => h('i', { class: i <= step ? 'on' : '' })));
@@ -152,6 +177,7 @@ function header() {
     search.value.trim() ? viewSearch(search.value) : viewHome(); }, 400); });
   return h('header', { class: 'top' }, h('div', { class: 'brand', onclick: () => viewHome() }, brand()), search,
     h('button', { onclick: viewProfile }, 'My taste'),
+    ME?.is_admin ? h('button', { onclick: () => viewSetup(true) }, 'Settings') : null,
     h('button', { class: 'ghost', onclick: async () => { await api('/api/logout', {}); ME = null; viewLogin(); } }, 'Sign out'));
 }
 let HEAD = null;
@@ -278,6 +304,7 @@ async function start() {
 }
 (async () => {
   try { CFG = await (await fetch('/api/config')).json(); document.title = CFG.name; } catch {}
+  if (!CFG.configured) return viewSetup();
   const r = await fetch('/api/me');
   if (r.status === 401) viewLogin(); else start();
 })();

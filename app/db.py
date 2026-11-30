@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS events(
 CREATE INDEX IF NOT EXISTS events_user ON events(user_id, ts);
 CREATE TABLE IF NOT EXISTS tmdb_cache(key TEXT PRIMARY KEY, body TEXT, ts REAL);
 CREATE TABLE IF NOT EXISTS rec_cache(user_id TEXT PRIMARY KEY, sigver INT, body TEXT, ts REAL);
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS idmap(ext TEXT PRIMARY KEY, media_type TEXT, tmdb_id INT);
 """)
 

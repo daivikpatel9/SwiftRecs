@@ -10,7 +10,9 @@ from fastapi import Body, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import config, db, engine, remux, sync, tmdb
+import httpx
+
+from . import config, db, engine, remux, settings, sync, tmdb
 
 STATIC = Path(__file__).parent / "static"
 COOKIE = "swiftrecs_session"
@@ -45,7 +47,55 @@ def key_of(body):
 # ---------------------------------------------------------------- session
 @app.get("/api/config")
 async def app_config():
-    return {"name": config.APP_NAME, "languages": engine.LANG_NAMES}
+    return {"name": config.APP_NAME, "languages": engine.LANG_NAMES, "configured": settings.configured()}
+
+
+def _optional_user(request: Request):
+    try:
+        return current(request)
+    except HTTPException:
+        return None
+
+
+@app.get("/api/settings")
+async def get_settings(me=Depends(current)):
+    if not me["is_admin"]:
+        raise HTTPException(403, "Only a Remux administrator can view settings")
+    return {"remux_url": settings.get("remux_url"), "remux_external_url": settings.get("remux_external_url"),
+            "has_remux_api_key": bool(settings.get("remux_api_key")), "has_tmdb_api_key": bool(settings.get("tmdb_api_key"))}
+
+
+@app.post("/api/setup")
+async def setup(request: Request, body: dict = Body(...)):
+    """First-run connection setup. Open until configured; afterwards only for Remux administrators."""
+    me = _optional_user(request)
+    if settings.configured() and not (me and me["is_admin"]):
+        raise HTTPException(403, "Only a Remux administrator can change settings")
+    url = str(body.get("remux_url") or "").strip().rstrip("/")
+    if url and not url.startswith(("http://", "https://")):
+        url = "http://" + url
+    key = str(body.get("remux_api_key") or "").strip() or settings.get("remux_api_key")
+    tm = str(body.get("tmdb_api_key") or "").strip() or settings.get("tmdb_api_key")
+    if not (url and key and tm):
+        raise HTTPException(400, "Remux address, Remux API key and TMDB key are all needed")
+    auth = f'MediaBrowser Client="SwiftRecs", Device="SwiftRecs", DeviceId="swiftrecs-setup", Version="0.1", Token="{key}"'
+    async with httpx.AsyncClient(timeout=15) as c:
+        try:
+            r = await c.get(url + "/Users", headers={"Authorization": auth})
+        except httpx.HTTPError:
+            raise HTTPException(400, "Could not reach Remux at that address")
+        if r.status_code != 200:
+            raise HTTPException(400, "Remux rejected the API key. Create one in the Remux dashboard under API keys.")
+        try:
+            t = await c.get("https://api.themoviedb.org/3/configuration", params={"api_key": tm})
+        except httpx.HTTPError:
+            raise HTTPException(400, "Could not reach TMDB to check the key")
+        if t.status_code != 200:
+            raise HTTPException(400, "TMDB rejected the key. Use the v3 API key from your TMDB account settings.")
+    settings.put({"remux_url": url, "remux_api_key": key, "tmdb_api_key": tm,
+                  "remux_external_url": str(body.get("remux_external_url") or "").strip()})
+    asyncio.create_task(sync.sync_all())
+    return {"ok": True, "users": len(r.json())}
 
 
 @app.post("/api/login")
@@ -79,7 +129,7 @@ async def logout(response: Response, me=Depends(current)):
 @app.get("/api/me")
 async def me_(me=Depends(current)):
     n = db.one("SELECT COUNT(*) c FROM signals WHERE user_id=?", (me["user_id"],))["c"]
-    return {"id": me["user_id"], "name": me["name"], "onboarded": bool(me["onboarded"]),
+    return {"id": me["user_id"], "name": me["name"], "is_admin": bool(me["is_admin"]), "onboarded": bool(me["onboarded"]),
             "langs": json.loads(me["langs"] or "{}"), "groups": json.loads(me["groups"] or "[]"), "signals": n}
 
 
@@ -228,7 +278,7 @@ async def resolve(body: dict = Body(...), me=Depends(current)):
     """Make the title exist in Remux and return a link that opens it there."""
     mt, tid = key_of(body)
     item_id = await _resolve(me, mt, tid)
-    return {"item_id": item_id, "url": f"{config.REMUX_EXTERNAL_URL}/web/#/details?id={item_id}"}
+    return {"item_id": item_id, "url": f"{settings.get("remux_external_url")}/web/#/details?id={item_id}"}
 
 
 @app.post("/api/play")
