@@ -1,0 +1,21 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>SwiftRecs</Name>
+  <Repository>ghcr.io/daivikpatel9/swiftrecs:latest</Repository>
+  <Registry>https://github.com/daivikpatel9/SwiftRecs/pkgs/container/swiftrecs</Registry>
+  <Network>bridge</Network>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/daivikpatel9/SwiftRecs/issues</Support>
+  <Project>https://github.com/daivikpatel9/SwiftRecs</Project>
+  <Overview>Personal recommendations for Remux. Sign in with your Remux account, build a taste profile, and play any recommended title on your devices.</Overview>
+  <Category>MediaApp:Video</Category>
+  <WebUI>http://[IP]:[PORT:3233]/</WebUI>
+  <Config Name="Web port" Target="3233" Default="3233" Mode="tcp" Description="Web interface" Type="Port" Display="always" Required="true" Mask="false">3233</Config>
+  <Config Name="Data" Target="/data" Default="/mnt/user/appdata/swiftrecs" Mode="rw" Description="Database and cache" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/swiftrecs</Config>
+  <Config Name="Remux URL" Target="REMUX_URL" Default="" Description="Address SwiftRecs uses to reach Remux, e.g. http://192.168.1.10:3020" Type="Variable" Display="always" Required="true" Mask="false"></Config>
+  <Config Name="Remux API key" Target="REMUX_API_KEY" Default="" Description="Admin API key created in the Remux dashboard" Type="Variable" Display="always" Required="true" Mask="true"></Config>
+  <Config Name="TMDB API key" Target="TMDB_API_KEY" Default="" Description="Free TMDB v3 API key" Type="Variable" Display="always" Required="true" Mask="true"></Config>
+  <Config Name="Remux external URL" Target="REMUX_EXTERNAL_URL" Default="" Description="Optional. Address your phone or browser uses to open Remux (for the Open in Remux button). Defaults to the Remux URL." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="Sync interval (minutes)" Target="SYNC_MINUTES" Default="15" Description="How often watch history is read from Remux" Type="Variable" Display="advanced" Required="false" Mask="false">15</Config>
+</Container>

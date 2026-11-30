@@ -1,0 +1,161 @@
+"""Pull each user's watch state from Remux and turn it into taste signals.
+
+Runs on a timer for every Remux user, so recommendations are ready the first
+time someone signs in. An optional Remux webhook makes updates immediate and
+feeds the per-play log (rewatches), which Remux itself does not keep.
+"""
+import asyncio
+import json
+import time
+from datetime import datetime
+
+from . import config, db, remux, tmdb
+
+SYNCED_SOURCES = ("watch", "abandon", "progress", "favorite", "rating", "watchlist")
+_locks = {}
+
+
+def _ts(value):
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
+    except (ValueError, TypeError):
+        return time.time()
+
+
+async def _tmdb_key(item, media_type):
+    p = item.get("ProviderIds") or {}
+    if p.get("Tmdb"):
+        try:
+            return media_type, int(p["Tmdb"])
+        except ValueError:
+            pass
+    if p.get("Imdb"):
+        mt, tid = await tmdb.find_by_imdb(p["Imdb"])
+        if tid:
+            return mt, tid
+    return None, None
+
+
+async def sync_user(user):
+    uid = user["Id"]
+    lock = _locks.setdefault(uid, asyncio.Lock())
+    async with lock:
+        db.run("INSERT INTO users(id, name, is_admin) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, "
+               "is_admin=excluded.is_admin", (uid, user.get("Name"), int(bool((user.get("Policy") or {}).get("IsAdministrator")))))
+        played, resumable, episodes, favorites, watchlist = await asyncio.gather(
+            remux.items(uid, IncludeItemTypes="Movie", Filters="IsPlayed"),
+            remux.items(uid, IncludeItemTypes="Movie", Filters="IsResumable"),
+            remux.items(uid, IncludeItemTypes="Episode", Filters="IsPlayed"),
+            remux.items(uid, IncludeItemTypes="Movie,Series", IsFavorite="true"),
+            remux.items(uid, IncludeItemTypes="Movie,Series", IsWatchlist="true"),
+        )
+        rows = {}  # (media_type, tmdb_id, source) -> (weight, ts, detail)
+
+        for it in played:
+            mt, tid = await _tmdb_key(it, "movie")
+            if not tid:
+                continue
+            ud = it.get("UserData") or {}
+            rows[(mt, tid, "watch")] = (0.9 if (ud.get("PlayCount") or 0) > 1 else 0.7, _ts(ud.get("LastPlayedDate")), "")
+            if ud.get("Rating") is not None:
+                rows[(mt, tid, "rating")] = (max(-1, min(1, (ud["Rating"] - 5.5) / 4.5)), _ts(ud.get("LastPlayedDate")), "")
+
+        played_ids = {it["Id"] for it in played}
+        for it in resumable:
+            if it["Id"] in played_ids:
+                continue
+            mt, tid = await _tmdb_key(it, "movie")
+            ud = it.get("UserData") or {}
+            run = it.get("RunTimeTicks") or 0
+            if not tid or not run:
+                continue
+            pct = (ud.get("PlaybackPositionTicks") or 0) / run
+            last = _ts(ud.get("LastPlayedDate"))
+            if pct >= 0.5:
+                rows[(mt, tid, "progress")] = (0.3, last, f"{pct:.0%}")
+            elif time.time() - last > 14 * 86400:  # started, dropped early, never came back
+                rows[(mt, tid, "abandon")] = (-0.4, last, f"{pct:.0%}")
+
+        by_series = {}
+        for ep in episodes:
+            sid = ep.get("SeriesId")
+            if sid:
+                n, last = by_series.get(sid, (0, 0))
+                by_series[sid] = (n + 1, max(last, _ts((ep.get("UserData") or {}).get("LastPlayedDate"))))
+        ids = list(by_series)
+        for i in range(0, len(ids), 50):
+            _, body = await remux.call("GET", "/Items", config.REMUX_API_KEY,
+                                       {"userId": uid, "Ids": ",".join(ids[i:i + 50]), "Fields": "ProviderIds"})
+            for s in (body or {}).get("Items") or []:
+                mt, tid = await _tmdb_key(s, "tv")
+                if tid:
+                    n, last = by_series[s["Id"]]
+                    # One episode is a taste test; a season's worth is a real endorsement.
+                    rows[(mt, tid, "watch")] = (min(0.9, 0.2 + 0.07 * n), last, f"{n} episodes")
+
+        for it in favorites:
+            mt, tid = await _tmdb_key(it, "movie" if it.get("Type") == "Movie" else "tv")
+            if tid:
+                rows[(mt, tid, "favorite")] = (1.0, time.time(), "")
+        for it in watchlist:
+            mt, tid = await _tmdb_key(it, "movie" if it.get("Type") == "Movie" else "tv")
+            if tid:
+                rows[(mt, tid, "watchlist")] = (0.4, time.time(), "")
+
+        old = {(r["media_type"], r["tmdb_id"], r["source"]): round(r["weight"], 3) for r in db.q(
+            "SELECT media_type, tmdb_id, source, weight FROM signals WHERE user_id=? AND source IN (%s)"
+            % ",".join("?" * len(SYNCED_SOURCES)), (uid, *SYNCED_SOURCES))}
+        new = {k: round(v[0], 3) for k, v in rows.items()}
+        if old != new:
+            db.run("DELETE FROM signals WHERE user_id=? AND source IN (%s)" % ",".join("?" * len(SYNCED_SOURCES)),
+                   (uid, *SYNCED_SOURCES))
+            db.many("INSERT OR REPLACE INTO signals(user_id, media_type, tmdb_id, source, weight, ts, detail) VALUES(?,?,?,?,?,?,?)",
+                    [(uid, k[0], k[1], k[2], v[0], v[1], v[2]) for k, v in rows.items()])
+            db.bump(uid)
+        db.run("UPDATE users SET synced_at=? WHERE id=?", (time.time(), uid))
+        return len(rows)
+
+
+async def sync_all():
+    for u in await remux.users():
+        try:
+            await sync_user(u)
+        except Exception as e:  # one user's failure must not stop the others
+            print(f"[sync] user sync failed: {type(e).__name__}: {e}")
+
+
+async def loop():
+    while True:
+        try:
+            await sync_all()
+        except Exception as e:
+            print(f"[sync] {type(e).__name__}: {e}")
+        await asyncio.sleep(config.SYNC_MINUTES * 60)
+
+
+async def on_webhook(payload):
+    """Record a Remux webhook event and refresh that user straight away."""
+    uid = (payload.get("UserId") or "").replace("-", "")
+    if not uid:
+        return
+    kind = payload.get("NotificationType") or ""
+    mt, tid = None, None
+    is_ep = (payload.get("ItemType") or "").lower() == "episode"
+    prov = payload.get("SeriesProviderIds") if is_ep else payload.get("ProviderIds")
+    mt, tid = await _tmdb_key({"ProviderIds": {k.capitalize(): v for k, v in (prov or {}).items()}}, "tv" if is_ep else "movie")
+    run = (payload.get("RunTimeTicks") or 0) / 1e7
+    pos = (payload.get("PlaybackPositionTicks") or 0) / 1e7
+    db.run("INSERT INTO events(user_id, kind, media_type, tmdb_id, position, runtime, completed, device, ts, raw) "
+           "VALUES(?,?,?,?,?,?,?,?,?,?)",
+           (uid, kind, mt, tid, pos, run, int(bool(payload.get("PlayedToCompletion"))),
+            payload.get("DeviceName") or "", time.time(), json.dumps(payload)[:4000]))
+    if kind == "PlaybackStop" and tid and not is_ep and payload.get("PlayedToCompletion"):
+        n = db.one("SELECT COUNT(*) c FROM events WHERE user_id=? AND media_type=? AND tmdb_id=? AND kind='PlaybackStop' "
+                   "AND completed=1", (uid, mt, tid))["c"]
+        if n >= 2:  # watched to the end more than once: a strong positive
+            db.set_signal(uid, mt, tid, "rewatch", 0.5, f"{n} plays")
+            db.bump(uid)
+    if kind in ("PlaybackStop", "UserDataSaved"):
+        for u in await remux.users():
+            if u["Id"].replace("-", "") == uid:
+                await sync_user(u)

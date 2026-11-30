@@ -1,0 +1,368 @@
+"""Taste profile and recommendation engine.
+
+Pipeline: signals -> seeds -> candidates -> score -> calibrated re-rank -> rows.
+
+Candidate sources today:
+  * TMDB "recommendations" for every title the person liked (audience
+    co-watching data, covers films, TV, new releases and regional cinema);
+  * discovery by the person's languages and favourite genres.
+A MovieLens-trained EASE model plugs in through `collab_extra` once its
+neighbour table exists in DATA_DIR/model.
+"""
+import asyncio
+import json
+import math
+import time
+from collections import Counter, defaultdict
+
+from . import db, tmdb
+
+LANG_NAMES = {"en": "English", "hi": "Hindi", "ta": "Tamil", "te": "Telugu", "ml": "Malayalam", "kn": "Kannada",
+              "bn": "Bengali", "mr": "Marathi", "pa": "Punjabi", "ko": "Korean", "ja": "Japanese", "es": "Spanish",
+              "fr": "French", "de": "German", "it": "Italian", "zh": "Chinese"}
+GENRES = {28: "Action", 12: "Adventure", 16: "Animation", 35: "Comedy", 80: "Crime", 99: "Documentary", 18: "Drama",
+          10751: "Family", 14: "Fantasy", 36: "History", 27: "Horror", 10402: "Music", 9648: "Mystery",
+          10749: "Romance", 878: "Sci-Fi", 53: "Thriller", 10752: "War", 37: "Western"}
+# TV uses a few combined genre ids; fold them into the film ones so one profile covers both.
+TV_FOLD = {10759: [28, 12], 10765: [878, 14], 10768: [10752], 10762: [10751]}
+TV_UNFOLD = {28: 10759, 12: 10759, 878: 10765, 14: 10765, 10752: 10768}
+
+# Onboarding "taste groups": quick to tap, each one a bundle of genres.
+GROUPS = [
+    {"key": "thriller", "label": "Edge-of-seat thrillers", "genres": [53]},
+    {"key": "crime", "label": "Crime & gangsters", "genres": [80]},
+    {"key": "scifi", "label": "Mind-bending sci-fi", "genres": [878]},
+    {"key": "action", "label": "Big action spectacles", "genres": [28]},
+    {"key": "comedy", "label": "Feel-good comedy", "genres": [35]},
+    {"key": "romance", "label": "Romance", "genres": [10749]},
+    {"key": "drama", "label": "Serious drama", "genres": [18]},
+    {"key": "horror", "label": "Horror", "genres": [27]},
+    {"key": "mystery", "label": "Mysteries & whodunits", "genres": [9648]},
+    {"key": "fantasy", "label": "Fantasy & adventure", "genres": [14, 12]},
+    {"key": "animation", "label": "Animation", "genres": [16]},
+    {"key": "family", "label": "Family night", "genres": [10751]},
+    {"key": "history", "label": "True stories & history", "genres": [36, 10752]},
+    {"key": "docs", "label": "Documentaries", "genres": [99]},
+]
+GROUP_BY_KEY = {g["key"]: g for g in GROUPS}
+
+EXPLICIT = ("thumb", "onboard", "rating")          # what the person told us directly
+HIDE_SOURCES = ("watch", "thumb", "onboard", "favorite", "rating", "abandon", "rewatch", "progress")
+YEAR = 365 * 86400
+
+
+def fold(genres):
+    out = []
+    for g in genres or []:
+        out += TV_FOLD.get(g, [g])
+    return [g for g in out if g in GENRES]
+
+
+def load_signals(user_id):
+    """Combine every piece of evidence about each title into one weight in -1..1."""
+    per = defaultdict(dict)
+    for r in db.q("SELECT media_type, tmdb_id, source, weight, ts FROM signals WHERE user_id=?", (user_id,)):
+        per[(r["media_type"], r["tmdb_id"])][r["source"]] = (r["weight"], r["ts"])
+    now, out = time.time(), {}
+    for key, src in per.items():
+        explicit = [src[s] for s in EXPLICIT if s in src]
+        if explicit:  # a direct statement beats anything inferred from viewing
+            w, ts = max(explicit, key=lambda x: x[1])
+            if w > 0:
+                w = min(1.0, w + sum(0.15 for s in ("favorite", "rewatch") if s in src))
+            decay = 1.0
+        else:
+            w = max(-1.0, min(1.0, sum(v[0] for v in src.values())))
+            ts = max(v[1] for v in src.values())
+            # Old viewing counts for less, but never below half: long-term taste still matters.
+            decay = 0.5 + 0.5 * 0.5 ** ((now - ts) / YEAR)
+        out[key] = {"w": w, "eff": w * decay, "ts": ts, "sources": set(src)}
+    return out
+
+
+def quality(item):
+    """Bayesian-shrunk rating: a 9.0 from 12 voters is not trusted like a 8.0 from 5,000."""
+    v, r = item["votes"], item["vote"]
+    return (v * r + 300 * 6.4) / (v + 300)
+
+
+async def collab_extra(pos, neg):
+    """Hook for the MovieLens-trained model; returns {} until the model file exists."""
+    return {}
+
+
+async def build(user_id, force=False):
+    user = db.one("SELECT * FROM users WHERE id=?", (user_id,))
+    if not user:
+        return {"rows": [], "profile": {}}
+    cached = db.one("SELECT sigver, body, ts FROM rec_cache WHERE user_id=?", (user_id,))
+    if cached and not force and cached["sigver"] == user["sigver"] and time.time() - cached["ts"] < 12 * 3600:
+        return json.loads(cached["body"])
+
+    sig = load_signals(user_id)
+    prior_langs = json.loads(user["langs"] or "{}")
+    groups = [GROUP_BY_KEY[k] for k in json.loads(user["groups"] or "[]") if k in GROUP_BY_KEY]
+    pos = sorted([(k, s) for k, s in sig.items() if s["eff"] > 0.15], key=lambda x: -x[1]["eff"])[:40]
+    neg = sorted([(k, s) for k, s in sig.items() if s["eff"] < -0.15], key=lambda x: x[1]["eff"])[:20]
+    hidden = {k for k, s in sig.items() if s["sources"] & set(HIDE_SOURCES)}
+
+    # --- seed details -----------------------------------------------------
+    seeds = pos + neg
+    dets = await asyncio.gather(*[tmdb.details(k[0], k[1]) for k, _ in seeds])
+    info = {k: tmdb.compact(d, k[0]) for (k, _), d in zip(seeds, dets) if d.get("id")}
+
+    # --- taste vectors ------------------------------------------------------
+    genre_raw = Counter()
+    for k, s in seeds:
+        gs = fold(info.get(k, {}).get("genres"))
+        for g in gs:
+            genre_raw[g] += s["eff"] / len(gs)
+    for g in groups:
+        for gid in g["genres"]:
+            genre_raw[gid] += 0.8
+    gmax = max((abs(v) for v in genre_raw.values()), default=0) or 1.0
+    genre_aff = {g: v / gmax for g, v in genre_raw.items()}
+
+    observed = Counter()
+    for k, s in pos:
+        lang = info.get(k, {}).get("lang")
+        if lang:
+            observed[lang] += s["eff"]
+    tot_o, tot_p = sum(observed.values()), sum(prior_langs.values())
+    langs = Counter()
+    if tot_p:
+        for l, v in prior_langs.items():
+            langs[l] += (0.5 if len(pos) >= 5 else 0.85) * v / tot_p
+    if tot_o:
+        share = (0.5 if tot_p and len(pos) >= 5 else (0.15 if tot_p else 1.0))
+        for l, v in observed.items():
+            langs[l] += share * v / tot_o
+    tot = sum(langs.values())
+    lang_share = {l: v / tot for l, v in langs.items()} if tot else {}
+    top_lang = max(lang_share.values(), default=0) or 1.0
+
+    # --- candidates ---------------------------------------------------------
+    cand, collab, reason = {}, defaultdict(float), {}
+    rec_lists = await asyncio.gather(*[tmdb.recommendations(k[0], k[1], pages=2 if i < 15 else 1)
+                                       for i, (k, _) in enumerate(pos)])
+    neg_lists = await asyncio.gather(*[tmdb.recommendations(k[0], k[1]) for k, _ in neg])
+    best = {}
+    for (k, s), recs in zip(pos, rec_lists):
+        for rank, it in enumerate(recs):
+            ck = (it["type"], it["id"])
+            cand.setdefault(ck, it)
+            gain = s["eff"] / (1 + rank / 10)
+            collab[ck] += gain
+            if gain > best.get(ck, 0) and k in info:
+                best[ck], reason[ck] = gain, info[k]["title"]
+    for (k, s), recs in zip(neg, neg_lists):  # things like what they disliked get pushed down
+        for rank, it in enumerate(recs):
+            collab[(it["type"], it["id"])] += 0.7 * s["eff"] / (1 + rank / 10)
+    # Thematic neighbours in the seed's own language (shared keywords + genre). TMDB's audience
+    # data is thin for regional cinema, so this keeps "because you liked" strong for those titles.
+    async def themed(k, det):
+        kw = (det.get("keywords") or {})
+        kw_ids = [str(x["id"]) for x in (kw.get("keywords") or kw.get("results") or [])[:8]]
+        c = info.get(k)
+        if not c or not kw_ids:
+            return []
+        g = [str(x) for x in c["genres"][:1]]
+        return await tmdb.discover(k[0], with_original_language=c["lang"], with_keywords="|".join(kw_ids),
+                                   sort_by="vote_count.desc", **{"vote_average.gte": 6.2},
+                                   **({"with_genres": g[0]} if g else {}))
+    det_by_key = {k: d for (k, _), d in zip(seeds, dets)}
+    theme_lists = await asyncio.gather(*[themed(k, det_by_key[k]) for k, _ in pos[:20]])
+    for (k, s), recs in zip(pos[:20], theme_lists):
+        for rank, it in enumerate(recs):
+            ck = (it["type"], it["id"])
+            cand.setdefault(ck, it)
+            gain = 0.7 * s["eff"] / (1 + rank / 10)
+            collab[ck] += gain
+            if gain > best.get(ck, 0) and k in info:
+                best[ck], reason[ck] = gain, info[k]["title"]
+    theme_by_seed = {k: recs for (k, _), recs in zip(pos[:20], theme_lists)}
+    for ck, extra in (await collab_extra(pos, neg)).items():
+        collab[ck] += extra
+
+    top_genres = [g for g, v in sorted(genre_aff.items(), key=lambda x: -x[1]) if v > 0.2][:4]
+    disc_langs = [l for l, v in sorted(lang_share.items(), key=lambda x: -x[1]) if v >= 0.1][:4] or ["en"]
+    jobs, gem_jobs = [], []
+    for l in disc_langs:
+        for mt in ("movie", "tv"):
+            gparam = "|".join(str(TV_UNFOLD.get(g, g) if mt == "tv" else g) for g in top_genres)
+            base = {"with_original_language": l, **({"with_genres": gparam} if gparam else {})}
+            jobs.append(tmdb.discover(mt, pages=2, sort_by="vote_count.desc", **{"vote_average.gte": 6.5}, **base))
+            gem_jobs.append(tmdb.discover(mt, pages=2, sort_by="vote_average.desc",
+                                          **{"vote_average.gte": 7.2, "vote_count.gte": 120 if l != "en" else 400,
+                                             "vote_count.lte": 1200 if l != "en" else 2500}, **base))
+    disc = await asyncio.gather(*jobs)
+    gems_raw = await asyncio.gather(*gem_jobs)
+    gem_keys = set()
+    for lst in disc:
+        for it in lst:
+            cand.setdefault((it["type"], it["id"]), it)
+    for lst in gems_raw:
+        for it in lst:
+            cand.setdefault((it["type"], it["id"]), it)
+            gem_keys.add((it["type"], it["id"]))
+
+    for k in hidden:
+        cand.pop(k, None)
+    # Quality floor: weakly rated or barely voted titles never reach a row.
+    cand = {k: it for k, it in cand.items() if it["poster"] and it["votes"] >= 30 and quality(it) >= 6.35}
+
+    # --- scoring ------------------------------------------------------------
+    cmax = {mt: max((collab[k] for k in cand if k[0] == mt), default=0) or 1.0 for mt in ("movie", "tv")}
+    scores = {}
+    for k, it in cand.items():
+        gs = fold(it["genres"])
+        content = sum(genre_aff.get(g, 0) for g in gs) / len(gs) if gs else 0
+        c = max(-1.0, collab[k] / cmax[k[0]])
+        if lang_share:
+            ls = lang_share.get(it["lang"], 0) / top_lang
+            lang_term = 0.3 * ls if ls > 0 else -0.25
+        else:
+            lang_term = 0
+        q = max(-1.0, min(1.0, (quality(it) - 6.4) / 1.6))
+        scores[k] = 1.0 * c + 0.4 * content + 0.25 * q + lang_term
+
+    def out(k, why=None):
+        it = dict(cand[k])
+        it["score"] = round(scores[k], 3)
+        if why:
+            it["why"] = why
+        elif k in reason and collab[k] / cmax[k[0]] > 0.25:
+            it["why"] = f"Because you liked {reason[k]}"
+        else:
+            gs = [GENRES[g] for g in fold(it["genres"]) if genre_aff.get(g, 0) > 0.3][:2]
+            it["why"] = ("Matches your taste for " + " & ".join(gs).lower()) if gs else "Highly rated in your languages"
+        return it
+
+    def rerank(keys, n):
+        """Greedy pick that keeps the language mix close to the person's own and avoids genre runs."""
+        pool = sorted(keys, key=lambda k: -scores[k])[: n * 6]
+        picked, lang_n, recent = [], Counter(), []
+        while pool and len(picked) < n:
+            def adj(k):
+                it = cand[k]
+                pen = 0.0
+                if lang_share:
+                    target = lang_share.get(it["lang"], 0.03)
+                    over = (lang_n[it["lang"]] + 1) / (len(picked) + 1) - target - 0.12
+                    pen += 1.5 * max(0.0, over) if len(picked) >= 3 else 0
+                g = (fold(it["genres"]) or [0])[0]
+                pen += 0.07 * recent[-4:].count(g)
+                return scores[k] - pen
+            k = max(pool, key=adj)
+            pool.remove(k)
+            picked.append(k)
+            lang_n[cand[k]["lang"]] += 1
+            recent.append((fold(cand[k]["genres"]) or [0])[0])
+        return picked
+
+    rows, used = [], set()
+
+    def add(row_id, title, keys, subtitle="", why=None, mark=True):
+        keys = [k for k in keys if k in cand]
+        if len(keys) >= 4:
+            rows.append({"id": row_id, "title": title, "subtitle": subtitle, "items": [out(k, why) for k in keys]})
+            if mark:
+                used.update(keys[:12])
+
+    has_taste = bool(pos or groups)
+    movies = [k for k in cand if k[0] == "movie"]
+    shows = [k for k in cand if k[0] == "tv"]
+    if has_taste:
+        add("top-movies", "Top movie picks for you", rerank(movies, 30))
+        add("top-tv", "Top series picks for you", rerank(shows, 30))
+        shown_seed = 0
+        for (k, s), recs in zip(pos, rec_lists):
+            if shown_seed >= 4 or k not in info:
+                continue
+            near = list(recs) + list(theme_by_seed.get(k, []))
+            sg, sl = set(fold(info[k]["genres"])), info[k]["lang"]
+
+            def fit(x):  # must share a genre with the seed; same language and overlap rank first
+                overlap = len(sg & set(fold(cand[x]["genres"])))
+                return (scores[x] + 0.35 * (cand[x]["lang"] == sl) + 0.15 * overlap) if overlap else None
+            keys = {(it["type"], it["id"]) for it in near if (it["type"], it["id"]) in cand and
+                    (it["type"], it["id"]) not in used and quality(cand[(it["type"], it["id"])]) >= 6.7}
+            keys = sorted([x for x in keys if fit(x) is not None], key=lambda x: -fit(x))[:20]
+            if len(keys) >= 6:
+                add(f"because-{k[0]}-{k[1]}", f"Because you liked {info[k]['title']}", keys,
+                    why=f"Similar audiences to {info[k]['title']}")
+                shown_seed += 1
+        def taste_fit(k):
+            gs = fold(cand[k]["genres"])
+            return sum(genre_aff.get(g, 0) for g in gs) / len(gs) if gs else 0
+        gems = sorted([k for k in gem_keys if k in cand and k not in used and taste_fit(k) >= 0.35],
+                      key=lambda k: -(scores[k] + 0.3 * (quality(cand[k]) - 6.4)))
+        add("gems", "Hidden gems", rerank(gems, 24), "Highly rated, lesser known", why="Hidden gem for your taste")
+        if len([l for l, v in lang_share.items() if v >= 0.12]) >= 2:
+            for l, v in sorted(lang_share.items(), key=lambda x: -x[1]):
+                if v >= 0.12:
+                    keys = sorted([k for k in cand if cand[k]["lang"] == l and k not in used], key=lambda k: -scores[k])[:24]
+                    add(f"lang-{l}", f"More in {LANG_NAMES.get(l, l.upper())}", keys, mark=False)
+    else:
+        pop = sorted(cand, key=lambda k: -cand[k]["votes"])
+        add("popular", "Popular right now", pop[:30], "Tell us what you like to make this personal", why="Popular")
+
+    profile = {
+        "languages": [{"code": l, "name": LANG_NAMES.get(l, l.upper()), "share": round(v, 2)}
+                      for l, v in sorted(lang_share.items(), key=lambda x: -x[1]) if v >= 0.03],
+        "genres": [{"name": GENRES[g], "score": round(v, 2)} for g, v in sorted(genre_aff.items(), key=lambda x: -x[1])
+                   if g in GENRES and abs(v) >= 0.1],
+        "liked": len([1 for s in sig.values() if s["w"] > 0.15]),
+        "disliked": len([1 for s in sig.values() if s["w"] < -0.15]),
+        "sources": dict(Counter(src for s in sig.values() for src in s["sources"])),
+    }
+    result = {"rows": rows, "profile": profile, "built_at": time.time()}
+    db.run("INSERT OR REPLACE INTO rec_cache(user_id, sigver, body, ts) VALUES(?,?,?,?)",
+           (user_id, user["sigver"], json.dumps(result), time.time()))
+    return result
+
+
+async def onboarding_titles(langs, group_keys, liked, exclude):
+    """Well-known titles to react to. Adapts: once a few are loved, their neighbours are mixed in."""
+    langs = langs or ["en"]
+    genres = [g for k in group_keys if k in GROUP_BY_KEY for g in GROUP_BY_KEY[k]["genres"]]
+    jobs = []
+    for l in langs[:5]:
+        for mt in ("movie", "tv"):
+            base = {"with_original_language": l, "sort_by": "vote_count.desc"}
+            jobs.append(tmdb.discover(mt, pages=1, **base))
+            if genres:
+                gp = "|".join(str(TV_UNFOLD.get(g, g) if mt == "tv" else g) for g in genres)
+                jobs.append(tmdb.discover(mt, pages=2, with_genres=gp, **base))
+    lists = await asyncio.gather(*jobs)
+    near = await asyncio.gather(*[tmdb.recommendations(mt, tid) for mt, tid in liked[-6:]])
+    seen, out = set(exclude), []
+    # Interleave so every language and the "more like your picks" titles all appear early.
+    buckets = [list(l) for l in near] + [list(l) for l in lists]
+    while any(buckets) and len(out) < 60:
+        for b in buckets:
+            while b:
+                it = b.pop(0)
+                k = (it["type"], it["id"])
+                if k not in seen and it["poster"] and (it["lang"] in langs):
+                    seen.add(k)
+                    out.append(it)
+                    break
+    return out
+
+
+async def group_previews(langs):
+    """Three example posters per taste group, in the person's own languages."""
+    langs = langs or ["en"]
+    async def one(g):
+        lists = await asyncio.gather(*[tmdb.discover("movie", with_original_language=l, sort_by="vote_count.desc",
+                                                     with_genres=",".join(map(str, g["genres"][:1])))
+                                       for l in langs[:3]])
+        posters, i = [], 0
+        while len(posters) < 3 and any(i < len(l) for l in lists):
+            for l in lists:
+                if i < len(l) and l[i]["poster"] and len(posters) < 3:
+                    posters.append({"poster": l[i]["poster"], "title": l[i]["title"]})
+            i += 1
+        return {"key": g["key"], "label": g["label"], "examples": posters}
+    return await asyncio.gather(*[one(g) for g in GROUPS])

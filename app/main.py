@@ -1,0 +1,273 @@
+"""Web server: sign-in with Remux credentials, taste profile, recommendations, remote play."""
+import asyncio
+import json
+import secrets
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import Body, Depends, FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+from . import config, db, engine, remux, sync, tmdb
+
+STATIC = Path(__file__).parent / "static"
+COOKIE = "swiftrecs_session"
+
+
+@asynccontextmanager
+async def lifespan(app):
+    task = asyncio.create_task(sync.loop())
+    yield
+    task.cancel()
+
+
+app = FastAPI(title=config.APP_NAME, lifespan=lifespan, docs_url=None, redoc_url=None)
+
+
+def current(request: Request):
+    sid = request.cookies.get(COOKIE)
+    row = db.one("SELECT s.user_id, s.remux_token, u.name, u.is_admin, u.onboarded, u.langs, u.groups "
+                 "FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.sid = ?", (sid,)) if sid else None
+    if not row:
+        raise HTTPException(401, "Not signed in")
+    return row
+
+
+def key_of(body):
+    mt, tid = body.get("type"), body.get("id")
+    if mt not in ("movie", "tv") or not isinstance(tid, int):
+        raise HTTPException(400, "Bad title")
+    return mt, tid
+
+
+# ---------------------------------------------------------------- session
+@app.get("/api/config")
+async def app_config():
+    return {"name": config.APP_NAME, "languages": engine.LANG_NAMES}
+
+
+@app.post("/api/login")
+async def login(response: Response, body: dict = Body(...)):
+    try:
+        u = await remux.login(str(body.get("username") or ""), str(body.get("password") or ""))
+    except remux.RemuxError as e:
+        raise HTTPException(502, str(e))
+    if not u:
+        raise HTTPException(401, "Wrong username or password")
+    db.run("INSERT INTO users(id, name, is_admin) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, "
+           "is_admin=excluded.is_admin", (u["id"], u["name"], int(u["is_admin"])))
+    db.run("DELETE FROM sessions WHERE user_id=?", (u["id"],))  # Remux replaced the old token for this device
+    sid = secrets.token_urlsafe(32)
+    db.run("INSERT INTO sessions(sid, user_id, remux_token, created) VALUES(?,?,?,?)", (sid, u["id"], u["token"], time.time()))
+    response.set_cookie(COOKIE, sid, httponly=True, samesite="lax", max_age=365 * 86400)
+    return {"ok": True}
+
+
+@app.post("/api/logout")
+async def logout(response: Response, me=Depends(current)):
+    db.run("DELETE FROM sessions WHERE user_id=?", (me["user_id"],))
+    try:
+        await remux.logout(me["remux_token"])
+    except remux.RemuxError:
+        pass
+    response.delete_cookie(COOKIE)
+    return {"ok": True}
+
+
+@app.get("/api/me")
+async def me_(me=Depends(current)):
+    n = db.one("SELECT COUNT(*) c FROM signals WHERE user_id=?", (me["user_id"],))["c"]
+    return {"id": me["user_id"], "name": me["name"], "onboarded": bool(me["onboarded"]),
+            "langs": json.loads(me["langs"] or "{}"), "groups": json.loads(me["groups"] or "[]"), "signals": n}
+
+
+# ---------------------------------------------------------------- taste profile
+@app.post("/api/profile/languages")
+async def set_languages(body: dict = Body(...), me=Depends(current)):
+    langs = {k: float(v) for k, v in (body.get("langs") or {}).items() if k in engine.LANG_NAMES and float(v) > 0}
+    db.run("UPDATE users SET langs=? WHERE id=?", (json.dumps(langs), me["user_id"]))
+    db.bump(me["user_id"])
+    return {"ok": True}
+
+
+@app.get("/api/onboarding/groups")
+async def onboarding_groups(me=Depends(current)):
+    langs = list(json.loads(me["langs"] or "{}"))
+    return {"groups": await engine.group_previews(langs)}
+
+
+@app.post("/api/profile/groups")
+async def set_groups(body: dict = Body(...), me=Depends(current)):
+    groups = [g for g in body.get("groups") or [] if g in engine.GROUP_BY_KEY]
+    db.run("UPDATE users SET groups=? WHERE id=?", (json.dumps(groups), me["user_id"]))
+    db.bump(me["user_id"])
+    return {"ok": True}
+
+
+@app.get("/api/onboarding/titles")
+async def onboarding_titles(me=Depends(current)):
+    rated = db.q("SELECT media_type, tmdb_id, weight, ts FROM signals WHERE user_id=? ORDER BY ts", (me["user_id"],))
+    liked = [(r["media_type"], r["tmdb_id"]) for r in rated if r["weight"] >= 0.8]
+    exclude = [(r["media_type"], r["tmdb_id"]) for r in rated]
+    langs = sorted(json.loads(me["langs"] or "{}").items(), key=lambda x: -x[1])
+    items = await engine.onboarding_titles([l for l, _ in langs], json.loads(me["groups"] or "[]"), liked, exclude)
+    return {"items": items, "rated": len([r for r in rated])}
+
+
+@app.post("/api/rate")
+async def rate(body: dict = Body(...), me=Depends(current)):
+    """value: love | ok | no | clear.  source: onboard (taste setup) or thumb (feedback on a recommendation)."""
+    mt, tid = key_of(body)
+    source = "thumb" if body.get("source") == "thumb" else "onboard"
+    value = body.get("value")
+    weights = {"love": 1.0, "ok": 0.25, "no": -0.8}
+    if value == "clear":
+        db.del_signal(me["user_id"], mt, tid, "thumb")
+        db.del_signal(me["user_id"], mt, tid, "onboard")
+    elif value in weights:
+        db.set_signal(me["user_id"], mt, tid, source, weights[value])
+    else:
+        raise HTTPException(400, "Bad value")
+    db.bump(me["user_id"])
+    return {"ok": True}
+
+
+@app.post("/api/onboarding/done")
+async def onboarding_done(me=Depends(current)):
+    db.run("UPDATE users SET onboarded=1 WHERE id=?", (me["user_id"],))
+    return {"ok": True}
+
+
+@app.get("/api/profile")
+async def profile(me=Depends(current)):
+    rec = await engine.build(me["user_id"])
+    rows = db.q("SELECT media_type, tmdb_id, source, weight, detail FROM signals WHERE user_id=? ORDER BY ts DESC LIMIT 300",
+                (me["user_id"],))
+    dets = await asyncio.gather(*[tmdb.details(r["media_type"], r["tmdb_id"]) for r in rows])
+    titles = [{**tmdb.compact(d, r["media_type"]), "source": r["source"], "weight": r["weight"], "detail": r["detail"]}
+              for r, d in zip(rows, dets) if d.get("id")]
+    return {"profile": rec["profile"], "titles": titles, "langs": json.loads(me["langs"] or "{}"),
+            "groups": json.loads(me["groups"] or "[]"), "all_groups": [{"key": g["key"], "label": g["label"]} for g in engine.GROUPS]}
+
+
+# ---------------------------------------------------------------- recommendations
+@app.get("/api/recs")
+async def recs(refresh: int = 0, me=Depends(current)):
+    return await engine.build(me["user_id"], force=bool(refresh))
+
+
+@app.get("/api/search")
+async def search(q: str, me=Depends(current)):
+    return {"items": [i for i in await tmdb.search(q.strip()) if i["poster"]][:24] if q.strip() else []}
+
+
+@app.get("/api/title/{media_type}/{tmdb_id}")
+async def title(media_type: str, tmdb_id: int, me=Depends(current)):
+    if media_type not in ("movie", "tv"):
+        raise HTTPException(404)
+    d = await tmdb.details(media_type, tmdb_id)
+    if not d.get("id"):
+        raise HTTPException(404)
+    c = tmdb.compact(d, media_type)
+    crew = (d.get("credits") or {}).get("crew") or []
+    mine = db.q("SELECT source, weight FROM signals WHERE user_id=? AND media_type=? AND tmdb_id=?",
+                (me["user_id"], media_type, tmdb_id))
+    c.update({
+        "genre_names": [g["name"] for g in d.get("genres") or []],
+        "runtime": d.get("runtime") or (d.get("episode_run_time") or [None])[0],
+        "seasons": d.get("number_of_seasons"),
+        "cast": [p["name"] for p in ((d.get("credits") or {}).get("cast") or [])[:6]],
+        "directors": [p["name"] for p in crew if p.get("job") == "Director"][:2] or [p["name"] for p in d.get("created_by") or []][:2],
+        "tagline": d.get("tagline") or "",
+        "mine": {r["source"]: r["weight"] for r in mine},
+    })
+    return c
+
+
+# ---------------------------------------------------------------- playback
+async def _resolve(me, media_type, tmdb_id):
+    d = await tmdb.details(media_type, tmdb_id)
+    if not d.get("id"):
+        raise HTTPException(404, "Unknown title")
+    c = tmdb.compact(d, media_type)
+    imdb = (d.get("external_ids") or {}).get("imdb_id") or d.get("imdb_id")
+    try:
+        item_id = await remux.resolve(me["remux_token"], media_type, tmdb_id, imdb, c["title"], c["year"])
+        if not item_id:  # regional titles are often listed under their original name
+            alt = d.get("original_title") or d.get("original_name")
+            if alt and alt != c["title"]:
+                item_id = await remux.resolve(me["remux_token"], media_type, tmdb_id, imdb, alt, c["year"])
+    except remux.RemuxError as e:
+        raise HTTPException(502, str(e))
+    if not item_id:
+        raise HTTPException(404, "Remux could not find this title through its metadata sources")
+    return item_id
+
+
+@app.get("/api/devices")
+async def devices(me=Depends(current)):
+    try:
+        sess = await remux.sessions(me["remux_token"])
+    except remux.RemuxError as e:
+        raise HTTPException(502, str(e))
+    out = []
+    for s in sess:
+        if not s.get("SupportsRemoteControl") or (s.get("Client") or "") == "SwiftRecs":
+            continue
+        if s.get("UserId") != me["user_id"] and not me["is_admin"]:
+            continue
+        out.append({"id": s["Id"], "device": s.get("DeviceName"), "client": s.get("Client"),
+                    "user": s.get("UserName"), "playing": (s.get("NowPlayingItem") or {}).get("Name")})
+    return {"devices": out}
+
+
+@app.post("/api/resolve")
+async def resolve(body: dict = Body(...), me=Depends(current)):
+    """Make the title exist in Remux and return a link that opens it there."""
+    mt, tid = key_of(body)
+    item_id = await _resolve(me, mt, tid)
+    return {"item_id": item_id, "url": f"{config.REMUX_EXTERNAL_URL}/web/#/details?id={item_id}"}
+
+
+@app.post("/api/play")
+async def play(body: dict = Body(...), me=Depends(current)):
+    mt, tid = key_of(body)
+    session_id = str(body.get("session_id") or "")
+    if not session_id:
+        raise HTTPException(400, "Choose a device")
+    item_id = await _resolve(me, mt, tid)
+    play_id = item_id
+    if mt == "tv":
+        play_id = await remux.first_episode(me["remux_token"], me["user_id"], item_id) or item_id
+    result = await remux.play_on(me["remux_token"], session_id, play_id)
+    if not result["sent"]:
+        raise HTTPException(403 if result.get("status") == 403 else 502, "Remux refused the play command")
+    return {**result, "item_id": item_id}
+
+
+# ---------------------------------------------------------------- webhook + pages
+@app.post("/webhook/remux")
+async def webhook(request: Request, secret: str = ""):
+    if not secrets.compare_digest(secret, config.WEBHOOK_SECRET):
+        raise HTTPException(403)
+    try:
+        payload = json.loads(await request.body())
+    except ValueError:
+        raise HTTPException(400)
+    asyncio.create_task(sync.on_webhook(payload))
+    return {"ok": True}
+
+
+@app.get("/api/health")
+async def health():
+    return {"ok": True, "users": db.one("SELECT COUNT(*) c FROM users")["c"]}
+
+
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+
+@app.get("/{path:path}")
+async def index(path: str):
+    return FileResponse(STATIC / "index.html")
