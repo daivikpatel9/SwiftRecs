@@ -1,10 +1,12 @@
-// Single-page interface: sign in, taste setup, recommendation rows, title sheet with remote play.
+// SwiftRecs interface. Hash-routed single page: #/home/<tab>, #/discover, #/history, #/taste, #/admin, #/title/<type>/<id>.
 const IMG = 'https://image.tmdb.org/t/p/';
 const $app = document.getElementById('app');
 const $modal = document.getElementById('modal');
 const $toast = document.getElementById('toast');
-let CFG = { name: 'Picks', languages: {} };
+let CFG = { name: 'SwiftRecs', languages: {}, configured: true };
 let ME = null;
+const GENRES = { 28: 'Action', 12: 'Adventure', 16: 'Animation', 35: 'Comedy', 80: 'Crime', 99: 'Documentary', 18: 'Drama', 10751: 'Family',
+  14: 'Fantasy', 36: 'History', 27: 'Horror', 10402: 'Music', 9648: 'Mystery', 10749: 'Romance', 878: 'Sci-Fi', 53: 'Thriller', 10752: 'War', 37: 'Western' };
 
 function h(tag, attrs = {}, ...kids) {
   const el = document.createElement(tag);
@@ -13,15 +15,15 @@ function h(tag, attrs = {}, ...kids) {
     else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
     else if (v !== false && v != null) el.setAttribute(k, v === true ? '' : v);
   }
-  for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid.nodeType ? kid : document.createTextNode(kid));
+  for (const kid of kids.flat(3)) if (kid != null && kid !== false) el.append(kid.nodeType ? kid : document.createTextNode(kid));
   return el;
 }
 async function api(path, body) {
   const r = await fetch(path, body === undefined ? {} : {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  if (r.status === 401 && path !== '/api/login') { ME = null; viewLogin(); throw new Error('signed out'); }
+  if (r.status === 401 && path !== '/api/login') { ME = null; viewLogin(); throw new Error('Signed out'); }
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(data.detail || 'Something went wrong');
+  if (!r.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Something went wrong');
   return data;
 }
 function toast(msg, ms = 3200) {
@@ -29,32 +31,76 @@ function toast(msg, ms = 3200) {
   clearTimeout(toast.t); toast.t = setTimeout(() => ($toast.hidden = true), ms);
 }
 const spinner = () => h('div', { class: 'spinner' });
-const brand = () => { const m = CFG.name.match(/^(.*?)([A-Z][a-z]+)$/) || [0, CFG.name, '']; return [m[1], h('span', {}, m[2])]; };
+const empty = (title, text) => h('div', { class: 'empty' }, h('b', {}, title), text ? h('div', {}, text) : null);
+const logo = () => { const m = CFG.name.match(/^(.*?)([A-Z][a-z]+)$/) || [0, CFG.name, '']; return h('span', { class: 'logo' }, m[1], h('em', {}, m[2])); };
+const go = (hash) => { location.hash = hash; };
+const day = (ts) => new Date(typeof ts === 'number' ? ts * 1000 : ts).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+const langName = (c) => CFG.languages[c] || (c || '').toUpperCase();
+const icon = (d) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24');
+  s.innerHTML = `<path d="${d}" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`; return s; };
+const IC = { check: 'M5 12.5l4.5 4.5L19 7.5', x: 'M6 6l12 12M18 6L6 18', play: 'M8 5.5v13l11-6.5z' };
 
-function poster(it, onclick, extra) {
-  return h('div', { class: 'poster ' + (extra?.cls || ''), onclick, title: it.title },
-    it.poster ? h('img', { src: IMG + 'w342' + it.poster, alt: it.title, loading: 'lazy' }) : null,
-    h('div', { class: 'tag' }, it.type === 'tv' ? 'Series' : 'Movie'),
-    h('div', { class: 'cap' }, it.title + (it.year ? ` (${it.year})` : '')),
-    extra?.kids || null);
+// ------------------------------------------------------------------ cards
+async function rate(it, value, source = 'thumb') { await api('/api/rate', { type: it.type, id: it.id, value, source }); }
+
+const TODAY = new Date().toISOString().slice(0, 10);
+const unreleased = (it) => !!it.date && it.date > TODAY;
+function card(it, opts = {}) {
+  const el = h('article', { class: 'card' });
+  if (unreleased(it)) opts = { ...opts, badge: 'Coming ' + new Date(it.date).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }), badgeCls: 'b-soon', quick: false };
+  const quick = opts.quick === false ? null : h('div', { class: 'quick' },
+    h('button', { title: 'I have already watched this', 'aria-label': 'Mark as watched', onclick: async (e) => {
+      e.stopPropagation(); await rate(it, 'seen'); el.remove(); toast(`"${it.title}" marked as watched`); } }, icon(IC.check)),
+    h('button', { title: 'Not for me', 'aria-label': 'Not for me', onclick: async (e) => {
+      e.stopPropagation(); await rate(it, 'no'); el.remove(); toast('Got it - fewer like this'); } }, icon(IC.x)));
+  el.append(h('div', { class: 'art', onclick: opts.onclick || (() => go(`#/title/${it.type}/${it.id}`)) },
+      it.poster ? h('img', { src: IMG + 'w342' + it.poster, alt: '', loading: 'lazy' }) : h('div', { class: 'noart' }, it.title),
+      opts.badge ? h('span', { class: 'badge ' + (opts.badgeCls || '') }, opts.badge) : null, quick),
+    h('div', { class: 'name', title: it.title }, it.title),
+    h('div', { class: 'sub' }, opts.note || [it.year, it.type === 'tv' ? 'Series' : 'Movie'].filter(Boolean).join(' · ')));
+  return el;
+}
+const rowEl = (row, opts) => h('section', { class: 'row' },
+  h('div', { class: 'rowhead' }, h('h2', {}, row.title), row.subtitle ? h('span', {}, row.subtitle) : null),
+  h('div', { class: 'strip' }, row.items.map((it) => card(it, typeof opts === 'function' ? opts(it) : opts))));
+const gridEl = (items, opts) => h('div', { class: 'grid' }, items.map((it) => card(it, typeof opts === 'function' ? opts(it) : opts)));
+
+// ------------------------------------------------------------------ shell
+const NAV = [['#/home', 'Home'], ['#/discover', 'Discover'], ['#/catalogs', 'Catalogs'], ['#/history', 'History'], ['#/taste', 'My taste']];
+let HEAD = null;
+let SEARCHSEQ = 0;
+function buildHeader() {
+  // Built once and kept, so typing in the search box is never interrupted by a page change.
+  const search = h('input', { type: 'search', placeholder: 'Search movies and series', 'aria-label': 'Search' });
+  let timer;
+  const run = () => {
+    const q = search.value.trim();
+    if (!q) return;
+    history.replaceState(null, '', '#/search/' + encodeURIComponent(q));
+    viewSearch(q);
+  };
+  search.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(run, 500); });   // waits for a pause in typing
+  search.addEventListener('keydown', (e) => { if (e.key === 'Enter') { clearTimeout(timer); run(); } });
+  const nav = h('nav', {});
+  const head = h('header', { class: 'top' }, h('a', { href: '#/home', class: 'brand' }, logo()), nav, search,
+    h('button', { class: 'user', title: 'Sign out', onclick: async () => { await api('/api/logout', {}); ME = null; viewLogin(); } },
+      h('b', {}, (ME?.name || '?')[0].toUpperCase()), h('span', {}, 'Sign out')));
+  return { head, nav, search };
+}
+function shell(...content) {
+  HEAD = HEAD || buildHeader();
+  const links = [...NAV, ...(ME?.is_admin ? [['#/admin', 'Admin']] : [])];
+  const cur = location.hash || '#/home';
+  HEAD.nav.replaceChildren(...links.map(([href, label]) => h('a', { href, class: cur.startsWith(href) ? 'on' : '' }, label)));
+  if (!cur.startsWith('#/search') && document.activeElement !== HEAD.search) HEAD.search.value = '';
+  const main = h('main', {}, content);
+  if (HEAD.head.parentNode === $app) { while (HEAD.head.nextSibling) HEAD.head.nextSibling.remove(); $app.append(main); }
+  else $app.replaceChildren(HEAD.head, main);
+  window.scrollTo(0, 0);
+  return main;
 }
 
-// ------------------------------------------------------------------ sign in
-function viewLogin() {
-  const user = h('input', { type: 'text', placeholder: 'Remux username', autocomplete: 'username' });
-  const pass = h('input', { type: 'password', placeholder: 'Password', autocomplete: 'current-password' });
-  const err = h('div', { class: 'err' });
-  const btn = h('button', { class: 'primary', type: 'submit' }, 'Sign in');
-  const form = h('form', { class: 'card', onsubmit: async (e) => {
-    e.preventDefault(); btn.disabled = true; err.textContent = '';
-    try { await api('/api/login', { username: user.value, password: pass.value }); await start(); }
-    catch (ex) { err.textContent = ex.message; btn.disabled = false; }
-  } }, h('h1', {}, brand()), h('div', { class: 'dim' }, 'Sign in with your streaming account. No new account needed.'), user, pass, err, btn);
-  $app.replaceChildren(h('div', { class: 'center' }, form));
-  user.focus();
-}
-
-// ------------------------------------------------------------------ connection setup (first run, or admin)
+// ------------------------------------------------------------------ setup + sign in
 async function viewSetup(editing = false) {
   const cur = editing ? await api('/api/settings') : {};
   const f = (ph, val = '', type = 'text') => h('input', { type, placeholder: ph, value: val, autocomplete: 'off' });
@@ -64,64 +110,87 @@ async function viewSetup(editing = false) {
   const ext = f('Optional: Remux address from outside your home', cur.remux_external_url !== cur.remux_url ? cur.remux_external_url : '');
   const err = h('div', { class: 'err' });
   const btn = h('button', { class: 'primary', type: 'submit' }, 'Test and save');
-  const form = h('form', { class: 'card', style: 'width:min(520px,100%)', onsubmit: async (e) => {
+  const form = h('form', { class: 'panel form', onsubmit: async (e) => {
     e.preventDefault(); btn.disabled = true; err.textContent = ''; btn.textContent = 'Checking...';
     try {
       const r = await api('/api/setup', { remux_url: url.value, remux_api_key: key.value, tmdb_api_key: tm.value, remux_external_url: ext.value });
       CFG.configured = true; toast(`Connected. Found ${r.users} Remux users.`);
-      editing ? viewHome() : viewLogin();
+      editing ? go('#/admin') : viewLogin();
     } catch (ex) { err.textContent = ex.message; }
     btn.disabled = false; btn.textContent = 'Test and save';
-  } }, h('h1', {}, brand()), h('div', { class: 'dim' }, editing ? 'Connection settings' : 'Welcome. Connect SwiftRecs to your Remux server to get started.'),
-    url, h('div', { class: 'note' }, 'Create the API key in the Remux dashboard under API keys. It lets SwiftRecs read watch history for every user.'), key,
-    h('div', { class: 'note' }, 'A free TMDB key supplies posters, details and discovery.'), tm, ext, err, btn,
-    editing ? h('button', { class: 'ghost', type: 'button', onclick: () => viewHome() }, 'Cancel') : null);
+  } }, h('h1', {}, logo()), h('p', { class: 'dim' }, editing ? 'Connection settings' : 'Connect SwiftRecs to your Remux server to get started.'),
+    url, h('p', { class: 'hint' }, 'Create the API key in the Remux dashboard under API keys. It lets SwiftRecs read watch history for every user.'), key,
+    h('p', { class: 'hint' }, 'A free TMDB key supplies posters, details and discovery.'), tm, ext, err, btn,
+    editing ? h('button', { class: 'ghost', type: 'button', onclick: () => go('#/admin') }, 'Cancel') : null);
   $app.replaceChildren(h('div', { class: 'center' }, form));
 }
+function viewLogin() {
+  HEAD = null;
+  const user = h('input', { type: 'text', placeholder: 'Username', autocomplete: 'username' });
+  const pass = h('input', { type: 'password', placeholder: 'Password', autocomplete: 'current-password' });
+  const err = h('div', { class: 'err' });
+  const btn = h('button', { class: 'primary', type: 'submit' }, 'Sign in');
+  $app.replaceChildren(h('div', { class: 'center' }, h('form', { class: 'panel form', onsubmit: async (e) => {
+    e.preventDefault(); btn.disabled = true; err.textContent = '';
+    try { await api('/api/login', { username: user.value, password: pass.value }); await start(); }
+    catch (ex) { err.textContent = ex.message; btn.disabled = false; }
+  } }, h('h1', {}, logo()), h('p', { class: 'dim' }, 'Sign in with your Remux account.'), user, pass, err, btn)));
+  user.focus();
+}
 
-// ------------------------------------------------------------------ taste setup
+// ------------------------------------------------------------------ taste setup (3 steps)
+function chipSet(options, state, cycle) {
+  return h('div', { class: 'chips' }, options.map(([code, name]) => {
+    const chip = h('button', { type: 'button', class: 'chip', onclick: () => { state[code] = cycle(state[code]); paint(); } });
+    const paint = () => { const v = state[code] || 0; chip.className = 'chip' + (v >= 1 ? ' s2' : v ? ' s1' : '');
+      chip.replaceChildren(name, v && cycle(0) === 0.5 ? h('small', {}, v >= 1 ? 'a lot' : 'sometimes') : ''); };
+    paint(); return chip;
+  }));
+}
 async function viewOnboarding(step = 1) {
-  const steps = h('div', { class: 'steps' }, [1, 2, 3].map((i) => h('i', { class: i <= step ? 'on' : '' })));
   const wrap = h('div', { class: 'wizard' });
   const bar = h('div', { class: 'bar' });
+  const steps = h('div', { class: 'steps' }, [1, 2, 3].map((i) => h('i', { class: i <= step ? 'on' : '' })));
   $app.replaceChildren(wrap, bar);
+  window.scrollTo(0, 0);
+  const all = Object.entries(CFG.languages);
 
   if (step === 1) {
     const langs = { ...(ME.langs || {}) };
-    const chips = Object.entries(CFG.languages).map(([code, name]) => {
-      const chip = h('div', { class: 'chip', onclick: () => {
-        langs[code] = langs[code] === 1 ? 0 : langs[code] === 0.5 ? 1 : 0.5; paint(); } });
-      const paint = () => {
-        const v = langs[code] || 0;
-        chip.className = 'chip' + (v === 1 ? ' s2' : v === 0.5 ? ' s1' : '');
-        chip.replaceChildren(name, v ? h('small', {}, v === 1 ? 'a lot' : 'sometimes') : '');
-      };
-      paint(); return chip;
-    });
-    wrap.append(h('h1', {}, `Hi ${ME.name}, what do you watch in?`), steps,
-      h('div', { class: 'dim' }, 'Tap once for "sometimes", twice for "a lot". This sets how your rows are mixed.'),
-      h('div', { class: 'chips' }, chips));
+    const dubOn = { yes: ME.dub?.enabled ? 1 : 0 };
+    const dubLangs = Object.fromEntries((ME.dub?.langs || []).map((l) => [l, 1]));
+    const dubBox = h('div', {});
+    const paintDub = () => dubBox.replaceChildren(dubOn.yes ? [h('p', { class: 'dim' }, 'Which languages do you watch dubs in?'),
+      chipSet(all, dubLangs, (v) => (v ? 0 : 1))] : []);
+    const toggle = h('div', { class: 'chips' }, ['Yes', 'No'].map((label) => h('button', { type: 'button', class: 'chip', onclick: (e) => {
+      dubOn.yes = label === 'Yes' ? 1 : 0; [...e.target.parentNode.children].forEach((c) => c.classList.toggle('s2', c === e.target)); paintDub(); } }, label)));
+    toggle.children[dubOn.yes ? 0 : 1].classList.add('s2'); paintDub();
+    wrap.append(h('h1', {}, `Hi ${ME.name}. What languages do you watch in?`), steps,
+      h('p', { class: 'dim' }, 'Tap once for "sometimes", twice for "a lot". This sets the mix of your rows.'),
+      chipSet(all, langs, (v) => (v >= 1 ? 0 : v ? 1 : 0.5)),
+      h('h2', { style: 'margin-top:34px' }, 'Do you watch dubbed content from other languages?'),
+      h('p', { class: 'dim' }, 'For example a Korean or Telugu film dubbed in Hindi. If yes, titles from any original language can be recommended.'),
+      toggle, dubBox);
     bar.append(h('span', { class: 'dim' }, 'Step 1 of 3'), h('button', { class: 'primary', onclick: async () => {
       const picked = Object.fromEntries(Object.entries(langs).filter(([, v]) => v > 0));
       if (!Object.keys(picked).length) return toast('Pick at least one language');
-      await api('/api/profile/languages', { langs: picked }); ME.langs = picked; viewOnboarding(2);
+      const dub = { enabled: !!dubOn.yes, langs: Object.keys(dubLangs).filter((l) => dubLangs[l]) };
+      await api('/api/profile/languages', { langs: picked }); await api('/api/profile/dub', dub);
+      ME.langs = picked; ME.dub = dub; viewOnboarding(2);
     } }, 'Next'));
   }
 
   if (step === 2) {
     const picked = new Set(ME.groups || []);
     const box = h('div', { class: 'groups' }, spinner());
-    wrap.append(h('h1', {}, 'What are you usually in the mood for?'), steps,
-      h('div', { class: 'dim' }, 'Pick as many as you like.'), box);
+    wrap.append(h('h1', {}, 'What are you usually in the mood for?'), steps, h('p', { class: 'dim' }, 'Pick as many as you like.'), box);
     bar.append(h('button', { class: 'ghost', onclick: () => viewOnboarding(1) }, 'Back'), h('button', { class: 'primary', onclick: async () => {
-      await api('/api/profile/groups', { groups: [...picked] }); ME.groups = [...picked]; viewOnboarding(3);
-    } }, 'Next'));
+      await api('/api/profile/groups', { groups: [...picked] }); ME.groups = [...picked]; viewOnboarding(3); } }, 'Next'));
     const { groups } = await api('/api/onboarding/groups');
     box.replaceChildren(...groups.map((g) => {
-      const el = h('div', { class: 'group' + (picked.has(g.key) ? ' on' : ''), onclick: () => {
+      const el = h('button', { type: 'button', class: 'group' + (picked.has(g.key) ? ' on' : ''), onclick: () => {
         picked.has(g.key) ? picked.delete(g.key) : picked.add(g.key); el.classList.toggle('on'); } },
-        h('div', { class: 'ex' }, g.examples.map((e) => h('img', { src: IMG + 'w185' + e.poster, alt: e.title, loading: 'lazy' }))),
-        h('b', {}, g.label));
+        h('div', { class: 'ex' }, g.examples.map((e) => h('img', { src: IMG + 'w185' + e.poster, alt: '', loading: 'lazy' }))), h('b', {}, g.label));
       return el;
     }));
   }
@@ -129,114 +198,177 @@ async function viewOnboarding(step = 1) {
   if (step === 3) {
     let count = 0;
     const counter = h('span', { class: 'dim' });
-    const paintCount = () => (counter.textContent = count ? `${count} rated - more means better picks` : 'Rate a few you have seen');
+    const paintCount = () => (counter.textContent = count ? `${count} rated` : 'Rate a few you have seen');
     const grid = h('div', { class: 'grid' });
-    const search = h('input', { type: 'search', placeholder: 'Search for a favourite...' });
+    const search = h('input', { type: 'search', placeholder: 'Search for any movie or series you love...' });
     const more = h('button', { onclick: () => load() }, 'Show me more');
     const ratable = (it) => {
       let state = null;
-      const el = poster(it, () => { if (!el.querySelector('.votes')) el.append(votes); });
       const set = async (value) => {
         votes.remove(); if (!state && value !== 'clear') count++; if (state && value === 'clear') count--;
         state = value === 'clear' ? null : value; paintCount();
-        el.className = 'poster ' + (state || '');
-        el.querySelector('.mark')?.remove();
-        if (state) el.append(h('div', { class: 'mark' }, { love: 'Loved', ok: 'Fine', no: 'No' }[state]));
-        await api('/api/rate', { type: it.type, id: it.id, value, source: 'onboard' });
+        el.className = 'card ' + (state ? 'rated-' + state : '');
+        art.querySelector('.badge')?.remove();
+        if (state) art.append(h('span', { class: 'badge b-' + state }, { love: 'Loved', ok: 'Fine', no: 'No' }[state]));
+        await rate(it, value, 'onboard');
       };
       const btn = (label, v) => h('button', { onclick: (e) => { e.stopPropagation(); set(v); } }, label);
       const votes = h('div', { class: 'votes' }, btn('Loved it', 'love'), btn('It was fine', 'ok'), btn('Not for me', 'no'), btn("Haven't seen", 'clear'));
+      // Here a tap means "rate this", not "open the title page".
+      const el = card(it, { quick: false, onclick: () => { if (!art.querySelector('.votes')) art.append(votes); } });
+      const art = el.querySelector('.art');
       return el;
     };
     const load = async () => {
       more.disabled = true;
       const { items, rated } = await api('/api/onboarding/titles');
-      count = rated; paintCount();
-      grid.replaceChildren(...items.map(ratable)); more.disabled = false; window.scrollTo({ top: 0 });
+      count = rated; paintCount(); grid.replaceChildren(...items.map(ratable)); more.disabled = false;
     };
     let timer;
     search.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(async () => {
-      if (!search.value.trim()) return load();
-      const { items } = await api('/api/search?q=' + encodeURIComponent(search.value));
-      grid.replaceChildren(...items.map(ratable));
-    }, 350); });
-    wrap.append(h('h1', {}, 'Tap the ones you have seen'), steps,
-      h('div', { class: 'dim' }, 'Say how you felt about each. "Show me more" adapts to what you loved.'),
-      h('div', { style: 'margin-top:14px' }, search), grid, h('div', { style: 'margin-top:18px;text-align:center' }, more));
+      const q = search.value.trim();
+      if (!q) return load();
+      const { items } = await api('/api/search?q=' + encodeURIComponent(q));
+      if (search.value.trim() !== q) return;
+      const group = (label, list) => (list.length ? [h('h2', { class: 'section span' }, label), ...list.map(ratable)] : []);
+      grid.replaceChildren(...(items.length ? [...group('Movies', items.filter((i) => i.type === 'movie')), ...group('Series', items.filter((i) => i.type === 'tv'))]
+        : [empty('Nothing found', 'Try another spelling.')]));
+    }, 500); });
+    wrap.append(h('h1', {}, 'Tell us what you have seen'), steps,
+      h('p', { class: 'dim' }, 'Tap a poster and say how you felt. More ratings mean better picks.'),
+      h('div', { class: 'searchbox' }, h('b', {}, 'A favourite not shown here?'), search), grid,
+      h('div', { class: 'centerline' }, more));
     bar.append(h('button', { class: 'ghost', onclick: () => viewOnboarding(2) }, 'Back'), counter,
-      h('button', { class: 'primary', onclick: async () => { await api('/api/onboarding/done', {}); ME.onboarded = true; viewHome(true); } }, 'See my picks'));
+      h('button', { class: 'primary', onclick: async () => { await api('/api/onboarding/done', {}); ME.onboarded = true; location.hash = '#/home'; route(true); } }, 'See my picks'));
     grid.append(spinner()); await load();
   }
 }
 
-// ------------------------------------------------------------------ home
-function header() {
-  const search = h('input', { type: 'search', placeholder: 'Search any movie or series' });
-  let timer;
-  search.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => {
-    search.value.trim() ? viewSearch(search.value) : viewHome(); }, 400); });
-  return h('header', { class: 'top' }, h('div', { class: 'brand', onclick: () => viewHome() }, brand()), search,
-    h('button', { onclick: viewProfile }, 'My taste'),
-    ME?.is_admin ? h('button', { onclick: () => viewSetup(true) }, 'Settings') : null,
-    h('button', { class: 'ghost', onclick: async () => { await api('/api/logout', {}); ME = null; viewLogin(); } }, 'Sign out'));
-}
-let HEAD = null;
-function shell(...content) {
-  HEAD = HEAD || header();
-  const main = h('main', {}, content);
-  $app.replaceChildren(HEAD, main);
-  return main;
-}
-async function viewHome(refresh = false) {
-  const main = shell(spinner());
+// ------------------------------------------------------------------ home (tabs)
+const TABS = [['foryou', 'For you'], ['new', 'New releases'], ['following', 'Your shows'], ['trailers', 'Trailers'], ['stats', 'Stats']];
+async function viewHome(tab = 'foryou', refresh = false) {
+  const body = h('div', {}, spinner());
+  shell(h('div', { class: 'tabs' }, TABS.map(([k, label]) => h('a', { href: '#/home/' + k, class: k === tab ? 'on' : '' }, label))), body);
   try {
-    const { rows } = await api('/api/recs' + (refresh ? '?refresh=1' : ''));
-    if (!rows.length) return main.replaceChildren(h('div', { class: 'empty' }, 'No picks yet. Open "My taste" and rate a few titles.'));
-    main.replaceChildren(...rows.map((row) => h('section', { class: 'row' }, h('h2', {}, row.title),
-      row.subtitle ? h('div', { class: 'sub' }, row.subtitle) : null,
-      h('div', { class: 'strip' }, row.items.map((it) => poster(it, () => openTitle(it)))))));
-  } catch (ex) { main.replaceChildren(h('div', { class: 'empty' }, ex.message)); }
+    if (tab === 'foryou') {
+      const { rows } = await api('/api/recs' + (refresh ? '?refresh=1' : ''));
+      if (!rows.length) return body.replaceChildren(empty('No picks yet', 'Open My taste and rate a few titles.'));
+      const hero = rows[0].items.find((i) => i.backdrop) || rows[0].items[0];
+      body.replaceChildren(h('section', { class: 'hero', style: hero.backdrop ? `background-image:url(${IMG}w1280${hero.backdrop})` : '' },
+        h('div', { class: 'heroin' }, h('span', { class: 'kicker' }, 'Top pick for you'), h('h1', {}, hero.title),
+          h('p', {}, (hero.overview || '').slice(0, 210) + ((hero.overview || '').length > 210 ? '...' : '')),
+          h('div', { class: 'actions' }, h('button', { class: 'primary', onclick: () => go(`#/title/${hero.type}/${hero.id}`) }, 'View details'),
+            h('span', { class: 'why' }, hero.why || '')))),
+        ...rows.map((r) => rowEl(r)));
+    } else if (tab === 'new') {
+      const { rows } = await api('/api/new');
+      body.replaceChildren(...(rows.length ? rows.map((r) => rowEl(r, (it) => (r.id === 'coming' ? { note: day(it.date), quick: false } : {})))
+        : [empty('Nothing new found', 'Check your languages in My taste.')]));
+    } else if (tab === 'following') {
+      const t = await api('/api/tracking');
+      const rows = [['New episodes', 'Aired in the last 6 weeks', t.new_episodes], ['Coming up', 'Next episodes and sequels', t.upcoming],
+        ['From franchises you like', 'Films in the same series you have not marked as seen', t.franchise]]
+        .filter((r) => r[2].length).map(([title, subtitle, items]) => rowEl({ title, subtitle, items },
+          (it) => ({ note: [it.note, it.date ? day(it.date) : ''].filter(Boolean).join(' · '), quick: title.startsWith('From') })));
+      body.replaceChildren(...(rows.length ? rows : [empty('Nothing to follow yet',
+        'Series you watch, favourite or love appear here with their new and upcoming episodes, along with sequels to films you liked.')]));
+    } else if (tab === 'trailers') {
+      const { items } = await api('/api/trailers');
+      body.replaceChildren(items.length ? h('div', { class: 'trailers pad' }, items.map((it) => h('article', { class: 'trailer' },
+        h('div', { class: 'thumb', style: `background-image:url(${it.backdrop ? IMG + 'w780' + it.backdrop : 'https://i.ytimg.com/vi/' + it.youtube + '/hqdefault.jpg'})`,
+          onclick: () => playTrailer(it.youtube, it.title) }, h('span', { class: 'playbtn' }, icon(IC.play))),
+        h('a', { class: 'name', href: `#/title/${it.type}/${it.id}` }, it.title),
+        h('div', { class: 'sub' }, [it.year, it.type === 'tv' ? 'Series' : 'Movie', langName(it.lang)].filter(Boolean).join(' · ')))))
+        : empty('No trailers found'));
+    } else if (tab === 'stats') {
+      const s = await api('/api/stats');
+      const tile = (n, label) => h('div', { class: 'tile' }, h('b', {}, String(n)), h('span', {}, label));
+      const bars = (title, list) => h('div', { class: 'panel' }, h('h3', {}, title), list.length ? list.map((x) => h('div', { class: 'meter' },
+        h('span', {}, x.name), h('span', { class: 'track' }, h('i', { style: `width:${Math.round(x.n / Math.max(...list.map((y) => y.n)) * 100)}%` })),
+        h('span', { class: 'dim' }, String(x.n)))) : h('p', { class: 'dim' }, 'Not enough data yet'));
+      body.replaceChildren(h('div', { class: 'pad' },
+        h('div', { class: 'tiles' }, tile(s.titles, 'titles in your profile'), tile(s.movies, 'movies'), tile(s.shows, 'series'),
+          tile(s.episodes, 'episodes watched'), tile(s.hours, 'hours watched in Remux')),
+        h('div', { class: 'cols' }, bars('Genres', s.genres), bars('Languages', s.languages), bars('Decades', s.decades),
+          bars('Actors you keep watching', s.actors), bars('Directors you keep watching', s.directors)),
+        h('p', { class: 'hint' }, 'Hours and episodes count only what was played in Remux. Titles you rated or marked as seen count towards the rest.')));
+    }
+  } catch (ex) { body.replaceChildren(empty('Could not load this', ex.message)); }
 }
-async function viewSearch(q) {
-  const main = shell(spinner());
-  const { items } = await api('/api/search?q=' + encodeURIComponent(q));
-  main.replaceChildren(h('div', { class: 'pad' }, h('h2', {}, `Results for "${q}"`),
-    items.length ? h('div', { class: 'grid' }, items.map((it) => poster(it, () => openTitle(it)))) : h('div', { class: 'empty' }, 'Nothing found')));
+function playTrailer(key, title) {
+  $modal.replaceChildren(h('div', { class: 'video' }, h('iframe', { src: `https://www.youtube-nocookie.com/embed/${key}?autoplay=1&rel=0`, title,
+    allow: 'autoplay; encrypted-media; fullscreen', allowfullscreen: true })));
+  $modal.hidden = false;
 }
-
-// ------------------------------------------------------------------ title sheet + remote play
 function closeModal() { $modal.hidden = true; $modal.replaceChildren(); }
 $modal.addEventListener('click', (e) => { if (e.target === $modal) closeModal(); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
 
-async function openTitle(it) {
-  const body = h('div', { class: 'body' }, spinner());
-  const sheet = h('div', { class: 'sheet' },
-    h('div', { class: 'hero', style: it.backdrop ? `background-image:url(${IMG}w780${it.backdrop})` : '' },
-      h('button', { class: 'x', onclick: closeModal, 'aria-label': 'Close' }, 'X')), body);
-  $modal.replaceChildren(sheet); $modal.hidden = false;
-  const t = await api(`/api/title/${it.type}/${it.id}`);
-  const meta = [t.year, t.type === 'tv' ? (t.seasons ? `${t.seasons} season${t.seasons > 1 ? 's' : ''}` : 'Series') : (t.runtime ? `${t.runtime} min` : 'Movie'),
-    (CFG.languages[t.lang] || t.lang.toUpperCase()), t.genre_names.join(', '), t.vote ? `${t.vote.toFixed(1)} / 10` : null].filter(Boolean).join('  |  ');
-  const people = [t.directors.length ? `By ${t.directors.join(', ')}` : null, t.cast.length ? `With ${t.cast.join(', ')}` : null].filter(Boolean).join('. ');
-  const panel = h('div', {});
-  let mine = t.mine.thumb ?? t.mine.onboard;
-  const up = h('button', {}, 'More like this'), down = h('button', {}, 'Not for me');
-  const paint = () => { up.className = mine > 0.5 ? 'on-good' : ''; down.className = mine < 0 ? 'on-bad' : ''; };
-  const vote = async (value) => {
-    const cur = mine > 0.5 ? 'love' : mine < 0 ? 'no' : null;
-    const next = cur === value ? 'clear' : value;
-    await api('/api/rate', { type: t.type, id: t.id, value: next, source: 'thumb' });
-    mine = next === 'love' ? 1 : next === 'no' ? -0.8 : undefined; paint();
-    toast(next === 'clear' ? 'Feedback removed' : 'Got it - your picks will adjust');
+const byType = (items, opts) => {
+  const movies = items.filter((i) => i.type === 'movie'), shows = items.filter((i) => i.type === 'tv');
+  return [movies.length ? [h('h2', { class: 'section' }, `Movies (${movies.length})`), gridEl(movies, opts)] : null,
+    shows.length ? [h('h2', { class: 'section' }, `Series (${shows.length})`), gridEl(shows, opts)] : null];
+};
+async function viewSearch(q) {
+  const seq = ++SEARCHSEQ;
+  const main = shell(spinner());
+  const { items } = await api('/api/search?q=' + encodeURIComponent(q));
+  if (seq !== SEARCHSEQ) return;   // a newer search has started; drop this late answer
+  main.replaceChildren(h('div', { class: 'pad' }, h('h1', { class: 'pagetitle' }, `Results for "${q}"`),
+    items.length ? byType(items) : empty('Nothing found', 'Try another spelling.')));
+}
+
+// ------------------------------------------------------------------ title page
+async function viewTitle(type, id) {
+  const main = shell(spinner());
+  let t, x;
+  try { [t, x] = await Promise.all([api(`/api/title/${type}/${id}`), api(`/api/title/${type}/${id}/extra`)]); }
+  catch (ex) { return main.replaceChildren(empty('Title not found', ex.message)); }
+  const it = { type: t.type, id: t.id, title: t.title };
+  const facts = [t.year, t.type === 'tv' ? (t.seasons ? `${t.seasons} season${t.seasons > 1 ? 's' : ''}` : 'Series') : (t.runtime ? `${Math.floor(t.runtime / 60)}h ${t.runtime % 60}m` : 'Movie'),
+    langName(t.lang), x.status && t.type === 'tv' ? x.status : null, x.networks?.join(', ')].filter(Boolean);
+  const src = Object.keys(t.mine);
+  let liked = (t.mine.thumb ?? t.mine.onboard) > 0.5, disliked = (t.mine.thumb ?? t.mine.onboard) < 0;
+  let seen = src.some((s) => ['seen', 'watch', 'rewatch'].includes(s));
+  const bSeen = h('button', {}), bUp = h('button', {}), bDown = h('button', {});
+  const paint = () => {
+    bSeen.textContent = seen ? 'Watched' : 'Mark as watched'; bSeen.className = seen ? 'on' : '';
+    bUp.textContent = liked ? 'Loved' : 'More like this'; bUp.className = liked ? 'on good' : '';
+    bDown.textContent = 'Not for me'; bDown.className = disliked ? 'on bad' : '';
   };
-  up.onclick = () => vote('love'); down.onclick = () => vote('no'); paint();
-  body.replaceChildren(h('h1', {}, t.title), h('div', { class: 'meta' }, meta),
-    it.why ? h('div', { class: 'why' }, it.why) : null,
-    h('div', {}, t.overview || 'No description available.'), people ? h('div', { class: 'note' }, people) : null,
-    h('div', { class: 'actions' },
-      h('button', { class: 'primary', onclick: () => showDevices(t, panel) }, 'Play on...'),
-      h('button', { onclick: (e) => openInRemux(t, e.target) }, 'Open in Remux'), up, down), panel);
+  bSeen.onclick = async () => { if ('watch' in t.mine) return toast('This comes from your Remux history'); seen = !seen; await rate(it, seen ? 'seen' : 'unseen'); paint(); };
+  bUp.onclick = async () => { liked = !liked; disliked = false; await rate(it, liked ? 'love' : 'clear'); paint(); toast(liked ? 'Your picks will lean this way' : 'Feedback removed'); };
+  bDown.onclick = async () => { disliked = !disliked; liked = false; await rate(it, disliked ? 'no' : 'clear'); paint(); toast(disliked ? 'Got it - fewer like this' : 'Feedback removed'); };
+  paint();
+  const panel = h('div', { class: 'devicepanel' });
+  const label = { watch: 'Watched in Remux', favorite: 'Favourite in Remux', watchlist: 'On your Remux watchlist', progress: 'In progress', abandon: 'Stopped early',
+    rating: 'Rated in Remux', rewatch: 'Rewatched', onboard: 'You rated this', thumb: 'Your feedback', seen: 'You marked it as watched' };
+  main.replaceChildren(
+    h('section', { class: 'titlehero', style: t.backdrop ? `background-image:url(${IMG}w1280${t.backdrop})` : '' }),
+    h('div', { class: 'titlebody pad' },
+      h('div', { class: 'posterbox' }, t.poster ? h('img', { src: IMG + 'w500' + t.poster, alt: '' }) : null),
+      h('div', { class: 'info' },
+        h('h1', {}, t.title), t.tagline ? h('p', { class: 'tagline' }, t.tagline) : null,
+        unreleased(t) ? h('p', { class: 'soon' }, `Not released yet. Expected ${day(t.date)}.`) : null,
+        h('div', { class: 'facts' }, facts.map((f) => h('span', {}, String(f))), t.vote ? h('span', { class: 'score' }, t.vote.toFixed(1), h('small', {}, ' / 10')) : null),
+        h('div', { class: 'chips small' }, t.genre_names.map((g) => h('span', { class: 'chip' }, g))),
+        h('div', { class: 'actions' },
+          h('button', { class: 'primary', onclick: () => showDevices(t, panel) }, 'Play on...'),
+          h('button', { onclick: (e) => openInRemux(t, e.currentTarget) }, 'Open in Remux'),
+          x.trailer ? h('button', { onclick: () => playTrailer(x.trailer, t.title) }, 'Trailer') : null, bSeen, bUp, bDown),
+        panel, h('p', { class: 'overview' }, t.overview || 'No description available.'),
+        h('dl', { class: 'credits' }, t.directors.length ? [h('dt', {}, t.type === 'tv' ? 'Created by' : 'Director'), h('dd', {}, t.directors.join(', '))] : null,
+          x.collection ? [h('dt', {}, 'Part of'), h('dd', {}, x.collection)] : null))),
+    x.cast.length ? h('section', { class: 'row' }, h('div', { class: 'rowhead' }, h('h2', {}, 'Cast')),
+      h('div', { class: 'strip' }, x.cast.map((p) => h('div', { class: 'person' },
+        p.photo ? h('img', { src: IMG + 'w185' + p.photo, alt: '', loading: 'lazy' }) : h('div', { class: 'nophoto' }, p.name[0]),
+        h('div', { class: 'name' }, p.name), h('div', { class: 'sub' }, p.role))))) : null,
+    h('section', { class: 'pad' }, h('div', { class: 'rowhead flat' }, h('h2', {}, 'Your activity')),
+      x.activity.length || x.plays.length ? h('ul', { class: 'activity' },
+        x.activity.map((a) => h('li', {}, h('b', {}, label[a.source] || a.source), a.detail ? h('span', {}, a.detail) : null, h('time', {}, day(a.ts)))),
+        x.plays.map((p) => h('li', {}, h('b', {}, p.completed ? 'Finished' : 'Played'), h('span', {}, p.device || ''), h('time', {}, day(p.ts)))))
+        : h('p', { class: 'dim' }, 'Nothing yet. You have not watched or rated this.')),
+    x.similar.length ? rowEl({ title: 'More like this', items: x.similar }) : null);
 }
 async function openInRemux(t, btn) {
   btn.disabled = true; btn.textContent = 'Finding it...';
@@ -248,59 +380,207 @@ async function showDevices(t, panel) {
   panel.replaceChildren(spinner());
   try {
     const { devices } = await api('/api/devices');
-    if (!devices.length) return panel.replaceChildren(h('div', { class: 'note' },
+    if (!devices.length) return panel.replaceChildren(h('p', { class: 'hint' },
       'No controllable devices found. Open your player app (Moonfin, Swiftfin or the web player) on the device, sign in, then try again.'),
       h('button', { onclick: () => showDevices(t, panel) }, 'Refresh devices'));
     panel.replaceChildren(h('div', { class: 'devices' }, devices.map((d) => {
+      const state = h('span', { class: 'dim' }, d.playing ? `Now playing ${d.playing}` : 'Play here');
       const b = h('button', { onclick: async () => {
-        b.disabled = true; b.lastChild.textContent = 'Starting...';
+        b.disabled = true; state.textContent = 'Starting...';
         try {
           const r = await api('/api/play', { type: t.type, id: t.id, session_id: d.id });
-          b.lastChild.textContent = r.confirmed ? 'Playing' : 'Sent';
-          toast(r.confirmed ? `Playing on ${d.device}` : `Sent to ${d.device}, but it has not started. Make sure the app is open on that device.`, 5000);
-        } catch (ex) { b.lastChild.textContent = 'Failed'; toast(ex.message, 5000); }
+          state.textContent = r.confirmed ? 'Playing' : 'Sent';
+          toast(r.confirmed ? `Playing on ${d.device}` : `Sent to ${d.device}, but it has not started. Make sure the app is open there.`, 5000);
+        } catch (ex) { state.textContent = 'Failed'; toast(ex.message, 5000); }
         b.disabled = false;
-      } }, h('span', {}, `${d.device} - ${d.client}` + (d.user && d.user !== ME.name ? ` (${d.user})` : '')),
-        h('span', { class: 'dim' }, d.playing ? `Now: ${d.playing}` : 'Play here'));
+      } }, h('span', {}, `${d.device} · ${d.client}` + (d.user && d.user !== ME.name ? ` (${d.user})` : '')), state);
       return b;
     })));
-  } catch (ex) { panel.replaceChildren(h('div', { class: 'note' }, ex.message)); }
+  } catch (ex) { panel.replaceChildren(h('p', { class: 'hint' }, ex.message)); }
 }
 
-// ------------------------------------------------------------------ taste profile page
-async function viewProfile() {
+// ------------------------------------------------------------------ discover
+const MOOD_EXAMPLES = ['A tense crime thriller with a twist', 'Something funny and light for tonight', 'Underrated Hindi mystery',
+  'Epic sci-fi series to binge', 'Feel-good family movie under 2 hours', 'Classic 90s action'];
+async function viewDiscover(mode = 'mood') {
+  const results = h('div', {});
+  const tabs = h('div', { class: 'segmented' }, [['mood', 'By mood'], ['filter', 'By filters']].map(([k, l]) =>
+    h('a', { href: '#/discover/' + k, class: k === mode ? 'on' : '' }, l)));
+  const show = (items, note) => results.replaceChildren(note || '', items.length ? gridEl(items)
+    : empty('Nothing matched', 'Try loosening it a little.'));
+  let form;
+  if (mode === 'mood') {
+    const input = h('input', { type: 'text', class: 'big', placeholder: 'What are you in the mood for?', maxlength: 300 });
+    const run = async () => {
+      if (!input.value.trim()) return;
+      results.replaceChildren(spinner());
+      try { const r = await api('/api/mood', { text: input.value });
+        show(r.items, h('div', { class: 'understood' }, r.understood.length ? ['Looking for: ', r.understood.map((c) => h('span', { class: 'chip' }, c))]
+          : 'No specific mood recognised, so these are your best matches overall.'));
+      } catch (ex) { results.replaceChildren(empty('Could not search', ex.message)); }
+    };
+    form = h('form', { class: 'moodform', onsubmit: (e) => { e.preventDefault(); run(); } },
+      h('div', { class: 'moodrow' }, input, h('button', { class: 'primary', type: 'submit' }, 'Find something')),
+      h('div', { class: 'chips small' }, MOOD_EXAMPLES.map((ex) => h('button', { type: 'button', class: 'chip', onclick: () => { input.value = ex; run(); } }, ex))),
+      h('p', { class: 'hint' }, 'Describe it in your own words: a feeling, a genre, a theme, an era, a language or a length. Results are ordered by your taste and skip what you have seen.'));
+  } else {
+    const f = { type: '', genres: {}, langs: {}, match: 'any', sort: 'for_you', hide_seen: true };
+    const sel = (key, opts) => { const s = h('select', { onchange: () => (f[key] = s.value) }, opts.map(([v, l]) => h('option', { value: v }, l))); return s; };
+    const num = (key, ph) => { const i = h('input', { type: 'number', placeholder: ph, min: 1900, max: 2100, oninput: () => (f[key] = i.value) }); return i; };
+    const field = (label, ...c) => h('label', { class: 'field' }, h('span', {}, label), c);
+    const hide = h('input', { type: 'checkbox', checked: true, onchange: () => (f.hide_seen = hide.checked) });
+    form = h('form', { class: 'panel filters', onsubmit: async (e) => {
+      e.preventDefault(); results.replaceChildren(spinner());
+      const body = { ...f, genres: Object.keys(f.genres).filter((g) => f.genres[g]), langs: Object.keys(f.langs).filter((l) => f.langs[l]) };
+      try { show((await api('/api/filter', body)).items); } catch (ex) { results.replaceChildren(empty('Could not filter', ex.message)); }
+    } },
+      h('div', { class: 'fieldrow' }, field('Type', sel('type', [['', 'Movies and series'], ['movie', 'Movies'], ['tv', 'Series']])),
+        field('Sort by', sel('sort', [['for_you', 'Best for me'], ['popular', 'Most popular'], ['rating', 'Highest rated'], ['newest', 'Newest']])),
+        field('From year', num('year_from', '1990')), field('To year', num('year_to', '2026')),
+        field('Minimum rating', sel('min_rating', [['', 'Any'], ['6', '6+'], ['7', '7+'], ['7.5', '7.5+'], ['8', '8+']])),
+        field('Length', sel('runtime_max', [['', 'Any'], ['100', 'Under 100 min'], ['120', 'Under 2 hours'], ['150', 'Under 2.5 hours']]))),
+      field('Genres', chipSet(Object.entries(GENRES), f.genres, (v) => (v ? 0 : 1)),
+        h('div', { class: 'inline' }, 'Match', sel('match', [['any', 'any of these'], ['all', 'all of these']]))),
+      field('Original language', chipSet(Object.entries(CFG.languages), f.langs, (v) => (v ? 0 : 1))),
+      h('div', { class: 'inline' }, h('label', { class: 'check' }, hide, 'Hide what I have watched'), h('button', { class: 'primary', type: 'submit' }, 'Show results')));
+  }
+  shell(h('div', { class: 'pad' }, h('h1', { class: 'pagetitle' }, 'Discover'), tabs, form, results));
+}
+
+// ------------------------------------------------------------------ catalogs
+async function viewCatalogs(kind, id) {
+  const main = shell(spinner());
+  let c;
+  try { c = await api('/api/catalogs'); } catch (ex) { return main.replaceChildren(empty('Could not load catalogs', ex.message)); }
+  if (!kind && c.remux.length) { kind = 'remux'; id = c.remux[0].id; }
+  if (!kind && c.lists.length) { kind = 'list'; id = String(c.lists[0].id); }
+  const grid = h('div', { class: 'grid' });
+  const more = h('button', { hidden: true }, 'Load more');
+  const head = h('h2', { class: 'section' });
+  const cur = kind === 'remux' ? c.remux.find((v) => v.id === id) : c.lists.find((l) => String(l.id) === id);
+  let page = 0;
+  const load = async () => {
+    more.disabled = true;
+    try {
+      const r = await api(`/api/catalogs/${kind}/${id}?page=${page}`);
+      grid.querySelector('.spinner')?.remove();
+      grid.append(...r.items.map((it) => card(it)));
+      head.textContent = `${cur.name} (${r.total})`;
+      if (!r.items.length && !page) grid.append(empty('This catalog is empty'));
+      more.hidden = !r.more; more.disabled = false; page++;
+    } catch (ex) { grid.replaceChildren(empty('Could not load this catalog', ex.message)); }
+  };
+  more.onclick = load;
+  const link = (k, v, label) => h('a', { href: `#/catalogs/${k}/${v}`, class: k === kind && String(v) === String(id) ? 'on' : '' }, label);
+  const url = h('input', { type: 'text', placeholder: 'https://mdblist.com/lists/user/list-name' });
+  const add = h('form', { class: 'addlist', onsubmit: async (e) => {
+    e.preventDefault();
+    try { const r = await api('/api/catalogs/lists', { url: url.value }); toast(`List added with ${r.count} titles`); route(true); }
+    catch (ex) { toast(ex.message, 5000); }
+  } }, url, h('button', { type: 'submit' }, 'Add list'));
+  main.replaceChildren(h('div', { class: 'catalogs pad' },
+    h('aside', { class: 'side' }, h('h3', {}, 'Remux libraries'),
+      c.remux.length ? c.remux.map((v) => link('remux', v.id, v.name)) : h('p', { class: 'hint' }, 'No libraries visible to your account.'),
+      h('h3', {}, 'My lists'), c.lists.map((l) => h('div', { class: 'listlink' }, link('list', l.id, l.name),
+        h('button', { class: 'ghost', title: 'Remove list', onclick: async () => { await api('/api/catalogs/lists/remove', { id: l.id }); location.hash = '#/catalogs'; route(true); } }, icon(IC.x)))),
+      h('p', { class: 'hint' }, 'Add any public MDBList list. Only you see your lists.'), add),
+    h('div', { class: 'catmain' }, cur ? [head, grid, h('div', { class: 'centerline' }, more)] : empty('Pick a catalog', 'Choose a library on the left or add a list.'))));
+  if (cur) { grid.append(spinner()); load(); }
+}
+
+// ------------------------------------------------------------------ history
+async function viewHistory() {
+  const main = shell(spinner());
+  const data = await api('/api/history');
+  let filter = '';
+  const list = h('div', { class: 'list' });
+  const chips = h('div', { class: 'chips small' });
+  const paint = () => {
+    chips.replaceChildren(h('button', { class: 'chip' + (filter ? '' : ' s2'), onclick: () => { filter = ''; paint(); } }, `All (${data.items.length})`),
+      ...data.counts.map((c) => h('button', { class: 'chip' + (filter === c.source ? ' s2' : ''), onclick: () => { filter = c.source; paint(); } }, `${c.label} (${c.n})`)));
+    const rows = data.items.filter((i) => !filter || i.source === filter);
+    list.replaceChildren(...rows.map((i) => h('a', { class: 'listrow', href: `#/title/${i.type}/${i.id}` },
+      i.poster ? h('img', { src: IMG + 'w92' + i.poster, alt: '', loading: 'lazy' }) : h('span', { class: 'noimg' }),
+      h('span', { class: 'grow' }, h('b', {}, i.title), h('small', {}, [i.year, i.type === 'tv' ? 'Series' : 'Movie', langName(i.lang)].filter(Boolean).join(' · '))),
+      h('span', { class: 'tag ' + (i.weight < 0 ? 'neg' : '') }, i.label + (i.detail ? ` · ${i.detail}` : '')), h('time', {}, day(i.ts)))));
+    if (!rows.length) list.replaceChildren(empty('Nothing here yet'));
+  };
+  paint();
+  main.replaceChildren(h('div', { class: 'pad' }, h('h1', { class: 'pagetitle' }, 'History'),
+    h('p', { class: 'dim' }, `Everything SwiftRecs knows about what you have watched and rated. ` +
+      (data.synced_at ? `Last read from Remux on ${new Date(data.synced_at * 1000).toLocaleString()}.` : 'Not read from Remux yet.') +
+      (data.unmatched ? ` ${data.unmatched} entries could not be matched to a title.` : '')), chips, list));
+}
+
+// ------------------------------------------------------------------ my taste
+async function viewTaste() {
   const main = shell(spinner());
   const p = await api('/api/profile');
-  const meter = (label, v, max = 1) => h('div', { class: 'meter' }, h('span', {}, label),
-    h('span', {}, h('i', { class: v < 0 ? 'neg' : '', style: `width:${Math.round(Math.min(1, Math.abs(v) / max) * 100)}%` })),
-    h('span', { class: 'dim' }, max === 1 && v <= 1 && v >= 0 && label in {} ? '' : (Math.round(v * 100) + '%')));
-  const label = { onboard: 'You said', thumb: 'Feedback', watch: 'Watched', favorite: 'Favourite', abandon: 'Stopped early',
-    progress: 'In progress', rating: 'Rated', watchlist: 'Watchlist', rewatch: 'Rewatched' };
-  const titles = p.titles.map((t) => poster(t, () => openTitle(t), {
-    cls: t.weight >= 0.8 ? 'love' : t.weight < 0 ? 'no' : 'ok',
-    kids: h('div', { class: 'mark' }, label[t.source] || t.source) }));
+  const meter = (label, v) => h('div', { class: 'meter' }, h('span', {}, label),
+    h('span', { class: 'track' }, h('i', { class: v < 0 ? 'neg' : '', style: `width:${Math.round(Math.min(1, Math.abs(v)) * 100)}%` })),
+    h('span', { class: 'dim' }, Math.round(v * 100) + '%'));
+  const loved = p.titles.filter((t) => t.weight >= 0.8), no = p.titles.filter((t) => t.weight < 0);
   main.replaceChildren(h('div', { class: 'pad' },
-    h('h1', {}, `${ME.name}'s taste`),
-    h('div', { class: 'dim' }, `${p.profile.liked || 0} liked, ${p.profile.disliked || 0} disliked. Built from what you told us and what you watch.`),
-    h('div', { class: 'actions', style: 'margin-top:14px' },
-      h('button', { class: 'primary', onclick: () => viewOnboarding(3) }, 'Rate more titles'),
-      h('button', { onclick: () => viewOnboarding(1) }, 'Change languages and moods'),
-      h('button', { onclick: () => viewHome(true) }, 'Rebuild my picks')),
+    h('h1', { class: 'pagetitle' }, `${ME.name}'s taste`),
+    h('p', { class: 'dim' }, `${p.profile.liked || 0} liked and ${p.profile.disliked || 0} disliked titles shape your picks.` +
+      (ME.dub?.enabled ? ' You watch dubbed content, so titles from any language can appear.' : '')),
+    h('div', { class: 'actions' }, h('button', { class: 'primary', onclick: () => viewOnboarding(3) }, 'Rate more titles'),
+      h('button', { onclick: () => viewOnboarding(1) }, 'Languages, dubs and moods'), h('button', { onclick: () => { location.hash = '#/home'; viewHome('foryou', true); } }, 'Rebuild my picks')),
     h('div', { class: 'cols' },
-      h('div', { class: 'box' }, h('h3', {}, 'Language mix'), p.profile.languages?.length
-        ? p.profile.languages.map((l) => meter(l.name, l.share)) : h('div', { class: 'dim' }, 'Not set yet')),
-      h('div', { class: 'box' }, h('h3', {}, 'Genres'), p.profile.genres?.length
-        ? p.profile.genres.slice(0, 12).map((g) => meter(g.name, g.score)) : h('div', { class: 'dim' }, 'Not enough data yet'))),
-    h('h2', { style: 'margin-top:26px' }, 'What this is based on'),
-    titles.length ? h('div', { class: 'grid' }, titles) : h('div', { class: 'empty' }, 'Nothing yet')));
+      h('div', { class: 'panel' }, h('h3', {}, 'Language mix'), p.profile.languages?.length ? p.profile.languages.map((l) => meter(l.name, l.share)) : h('p', { class: 'dim' }, 'Not set yet')),
+      h('div', { class: 'panel' }, h('h3', {}, 'Genres'), p.profile.genres?.length ? p.profile.genres.slice(0, 12).map((g) => meter(g.name, g.score)) : h('p', { class: 'dim' }, 'Not enough data yet'))),
+    loved.length ? rowEl({ title: 'Loved', items: loved }, { quick: false }) : null,
+    no.length ? rowEl({ title: 'Not for you', items: no }, { quick: false }) : null));
 }
 
-// ------------------------------------------------------------------ boot
+// ------------------------------------------------------------------ admin
+async function viewAdmin() {
+  const main = shell(spinner());
+  let a;
+  try { a = await api('/api/admin/overview'); } catch (ex) { return main.replaceChildren(empty('Administrators only', ex.message)); }
+  const act = (label, path, done, body = {}) => { const b = h('button', { onclick: async () => {
+    b.disabled = true; const old = b.textContent; b.textContent = 'Working...';
+    try { await api(path, body); toast(done); route(true); } catch (ex) { toast(ex.message, 5000); b.disabled = false; b.textContent = old; } } }, label); return b; };
+  const hook = h('input', { type: 'text', readonly: true, value: a.webhook.url, onclick: (e) => e.target.select() });
+  main.replaceChildren(h('div', { class: 'pad' }, h('h1', { class: 'pagetitle' }, 'Admin'),
+    h('div', { class: 'cols' },
+      h('div', { class: 'panel' }, h('h3', {}, 'Remux connection'), h('p', {}, a.remux_url), h('p', { class: 'hint' }, `Watch history is read every ${a.sync_minutes} minutes.`),
+        h('div', { class: 'actions' }, h('button', { onclick: () => viewSetup(true) }, 'Change connection'), act('Read history now', '/api/admin/sync', 'History read from Remux'))),
+      h('div', { class: 'panel' }, h('h3', {}, 'Recommendations'), h('p', { class: 'hint' }, `Picks rebuild automatically when someone's taste changes. ${a.cache_entries} cached TMDB lookups.`),
+        h('div', { class: 'actions' }, act('Rebuild everyone\'s picks', '/api/admin/rebuild', 'Picks will rebuild on next visit'))),
+      h('div', { class: 'panel' }, h('h3', {}, 'Instant updates (optional)'),
+        h('p', { class: 'hint' }, 'Add this address as a webhook in the Remux dashboard for the PlaybackStop and UserDataSaved events, sending all properties. It makes updates immediate and counts rewatches.'),
+        hook, h('p', { class: 'hint' }, a.webhook.events ? `${a.webhook.events} events received, last on ${day(a.webhook.last)}.` : 'No events received yet.'))),
+    h('h2', { class: 'section' }, 'People'),
+    h('div', { class: 'tablewrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['Name', 'Role', 'Taste setup', 'Watched', 'Favourites', 'Told us', 'Languages', 'Last read', ''].map((c) => h('th', {}, c)))),
+      h('tbody', {}, a.users.map((u) => h('tr', {}, h('td', {}, h('b', {}, u.name)), h('td', {}, u.is_admin ? 'Admin' : 'Viewer'),
+        h('td', {}, u.onboarded ? 'Done' : (u.signed_in ? 'Started' : 'Not yet')), h('td', {}, String(u.watched)), h('td', {}, String(u.favorites)), h('td', {}, String(u.told_us)),
+        h('td', {}, u.languages.map(langName).join(', ') || '-'), h('td', {}, u.synced_at ? day(u.synced_at) : '-'),
+        h('td', {}, h('button', { class: 'ghost', onclick: async () => {
+          if (!confirm(`Clear ${u.name}'s taste answers and feedback? Their Remux history is read again automatically.`)) return;
+          await api('/api/admin/reset-user', { user_id: u.id }); toast('Cleared'); route(true); } }, 'Reset taste')))))))));
+}
+
+// ------------------------------------------------------------------ router + boot
+function route(force) {
+  if (!ME) return;
+  SEARCHSEQ++;
+  const [, page = 'home', a, b] = (location.hash || '#/home').split('/');
+  if (page === 'home') return viewHome(a || 'foryou');
+  if (page === 'discover') return viewDiscover(a || 'mood');
+  if (page === 'catalogs') return viewCatalogs(a, b);
+  if (page === 'history') return viewHistory();
+  if (page === 'taste') return viewTaste();
+  if (page === 'admin') return viewAdmin();
+  if (page === 'title' && a && b) return viewTitle(a, b);
+  if (page === 'search' && a) return viewSearch(decodeURIComponent(a));
+  viewHome('foryou');
+}
+window.addEventListener('hashchange', () => route());
 async function start() {
   try { ME = await api('/api/me'); } catch { return; }
-  HEAD = null;
-  // Skip the setup for people who already have a watch history to learn from.
-  if (!ME.onboarded && ME.signals < 5) viewOnboarding(1); else viewHome();
+  // People with no history and no answers yet go through the taste setup first.
+  if (!ME.onboarded && ME.signals < 5) viewOnboarding(1); else route();
 }
 (async () => {
   try { CFG = await (await fetch('/api/config')).json(); document.title = CFG.name; } catch {}

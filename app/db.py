@@ -33,9 +33,16 @@ CREATE TABLE IF NOT EXISTS events(
 CREATE INDEX IF NOT EXISTS events_user ON events(user_id, ts);
 CREATE TABLE IF NOT EXISTS tmdb_cache(key TEXT PRIMARY KEY, body TEXT, ts REAL);
 CREATE TABLE IF NOT EXISTS rec_cache(user_id TEXT PRIMARY KEY, sigver INT, body TEXT, ts REAL);
+CREATE TABLE IF NOT EXISTS user_lists(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT, name TEXT, url TEXT, created REAL);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS idmap(ext TEXT PRIMARY KEY, media_type TEXT, tmdb_id INT);
 """)
+
+
+# Small migrations for databases created by earlier versions.
+if "dub" not in [r["name"] for r in _conn.execute("PRAGMA table_info(users)")]:
+    _conn.execute("ALTER TABLE users ADD COLUMN dub TEXT DEFAULT '{}'")
+_conn.execute("DELETE FROM rec_cache")  # recommendations are rebuilt after every upgrade/restart
 
 
 def q(sql, args=()):

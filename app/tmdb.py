@@ -12,7 +12,7 @@ IMG = "https://image.tmdb.org/t/p/"
 
 
 async def get(path, params=None, ttl=7 * DAY):
-    params = dict(params or {})
+    params = {k: str(v) for k, v in (params or {}).items()}
     key = path + "?" + "&".join(f"{k}={params[k]}" for k in sorted(params))
     hit = db.cache_get(key, ttl)
     if hit is not None:
@@ -52,7 +52,7 @@ def compact(item, media_type=None):
         "lang": item.get("original_language") or "",
         "genres": genres,
         "vote": item.get("vote_average") or 0.0, "votes": item.get("vote_count") or 0,
-        "pop": item.get("popularity") or 0.0,
+        "pop": item.get("popularity") or 0.0, "date": date,
     }
 
 

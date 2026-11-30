@@ -1,0 +1,536 @@
+"""Extra pages: new releases, tracked shows, trailers, discovery (mood + filters), history, stats, admin."""
+import asyncio
+import json
+import re
+import time
+from collections import Counter
+from datetime import date, timedelta
+
+from fastapi import APIRouter, Body, Depends, HTTPException, Request
+
+from . import config, db, engine, remux, settings, sync, tmdb
+
+router = APIRouter()
+COOKIE = "swiftrecs_session"
+
+
+def current(request: Request):
+    sid = request.cookies.get(COOKIE)
+    row = db.one("SELECT s.user_id, s.remux_token, u.name, u.is_admin, u.onboarded, u.langs, u.groups, u.dub "
+                 "FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.sid = ?", (sid,)) if sid else None
+    if not row:
+        raise HTTPException(401, "Not signed in")
+    return row
+
+
+def admin(me=Depends(current)):
+    if not me["is_admin"]:
+        raise HTTPException(403, "Administrators only")
+    return me
+
+
+def user_langs(me):
+    langs = [l for l, _ in sorted(json.loads(me["langs"] or "{}").items(), key=lambda x: -x[1])]
+    return langs or ["en"]
+
+
+async def ranked(me, items, hide=True, limit=60, by_score=True):
+    """Attach the person's own score to arbitrary TMDB titles, drop what they have seen."""
+    model = await engine.model_for(me["user_id"])
+    hidden = engine.hidden_keys(me["user_id"]) if hide else set()
+    seen, out = set(), []
+    for it in items:
+        k = (it["type"], it["id"])
+        if k in seen or k in hidden or not it.get("poster"):
+            continue
+        seen.add(k)
+        out.append({**it, "score": round(engine.personal_score(model, it), 3)})
+    if by_score:
+        out.sort(key=lambda x: -x["score"])
+    return out[:limit]
+
+
+# ---------------------------------------------------------------- dubbed preference
+@router.post("/api/profile/dub")
+async def set_dub(body: dict = Body(...), me=Depends(current)):
+    dub = {"enabled": bool(body.get("enabled")),
+           "langs": [l for l in body.get("langs") or [] if l in engine.LANG_NAMES]}
+    db.run("UPDATE users SET dub=? WHERE id=?", (json.dumps(dub), me["user_id"]))
+    db.bump(me["user_id"])
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- new releases
+async def _new(me):
+    today = date.today()
+    since, soon = today - timedelta(days=75), today + timedelta(days=75)
+    langs = user_langs(me)[:4]
+    dub = json.loads(me["dub"] or "{}").get("enabled")
+    lang_sets = [{"with_original_language": l} for l in langs] + ([{}] if dub else [])
+    jobs = []
+    for ls in lang_sets:
+        jobs.append(tmdb.discover("movie", pages=2, sort_by="popularity.desc", **ls,
+                                  **{"primary_release_date.gte": since, "primary_release_date.lte": today, "vote_count.gte": 5}))
+        jobs.append(tmdb.discover("tv", pages=2, sort_by="popularity.desc", **ls,
+                                  **{"first_air_date.gte": since, "first_air_date.lte": today, "vote_count.gte": 3}))
+        jobs.append(tmdb.discover("movie", pages=1, sort_by="popularity.desc", **ls,
+                                  **{"primary_release_date.gte": today + timedelta(days=1), "primary_release_date.lte": soon}))
+    res = await asyncio.gather(*jobs)
+    movies = [x for i, r in enumerate(res) if i % 3 == 0 for x in r]
+    shows = [x for i, r in enumerate(res) if i % 3 == 1 for x in r]
+    coming = [x for i, r in enumerate(res) if i % 3 == 2 for x in r]
+    return (await ranked(me, movies, limit=40), await ranked(me, shows, limit=40),
+            sorted(await ranked(me, coming, limit=30), key=lambda x: x.get("date") or ""))
+
+
+@router.get("/api/new")
+async def new_releases(me=Depends(current)):
+    movies, shows, coming = await _new(me)
+    rows = [{"id": "new-movies", "title": "New movies for you", "subtitle": "Released in the last 10 weeks, ordered by your taste", "items": movies},
+            {"id": "new-tv", "title": "New series for you", "subtitle": "", "items": shows},
+            {"id": "coming", "title": "Coming soon", "subtitle": "Sorted by release date", "items": coming}]
+    return {"rows": [r for r in rows if r["items"]]}
+
+
+# ---------------------------------------------------------------- things you follow
+@router.get("/api/tracking")
+async def tracking(me=Depends(current)):
+    sig = engine.load_signals(me["user_id"])
+    liked = [(k, s) for k, s in sig.items() if s["w"] > 0.15]
+    today = date.today().isoformat()
+    month_ago = (date.today() - timedelta(days=45)).isoformat()
+    shows = [k for k, _ in liked if k[0] == "tv"][:80]
+    dets = await asyncio.gather(*[tmdb.get(f"/tv/{k[1]}", {}, ttl=tmdb.DAY) for k in shows])
+    new_eps, upcoming = [], []
+
+    def ep_label(e):
+        return f"S{e.get('season_number')} E{e.get('episode_number')}" + (f" - {e['name']}" if e.get("name") else "")
+    for d in dets:
+        if not d.get("id"):
+            continue
+        base = tmdb.compact(d, "tv")
+        nxt, last = d.get("next_episode_to_air"), d.get("last_episode_to_air")
+        if nxt and nxt.get("air_date"):
+            upcoming.append({**base, "note": ep_label(nxt), "date": nxt["air_date"]})
+        if last and month_ago <= (last.get("air_date") or "") <= today:
+            new_eps.append({**base, "note": ep_label(last), "date": last["air_date"]})
+
+    films = [k for k, s in liked if k[0] == "movie" and s["w"] >= 0.6][:60]
+    fdets = await asyncio.gather(*[tmdb.details("movie", k[1]) for k in films])
+    coll_ids = list({d["belongs_to_collection"]["id"]: d["belongs_to_collection"]["name"]
+                     for d in fdets if d.get("belongs_to_collection")}.items())[:25]
+    colls = await asyncio.gather(*[tmdb.get(f"/collection/{cid}", {}, ttl=7 * tmdb.DAY) for cid, _ in coll_ids])
+    hidden = engine.hidden_keys(me["user_id"])
+    franchise = []
+    for (cid, name), c in zip(coll_ids, colls):
+        for p in c.get("parts") or []:
+            it = tmdb.compact(p, "movie")
+            if ("movie", it["id"]) in hidden or not it["poster"]:
+                continue
+            if it["date"] and it["date"] > today:
+                upcoming.append({**it, "note": name})
+            elif it["date"]:
+                franchise.append({**it, "note": name})
+    upcoming.sort(key=lambda x: x["date"])
+    new_eps.sort(key=lambda x: x["date"], reverse=True)
+    franchise.sort(key=lambda x: x["date"], reverse=True)
+    return {"new_episodes": new_eps, "upcoming": upcoming, "franchise": franchise[:40],
+            "following": len(shows) + len(coll_ids)}
+
+
+# ---------------------------------------------------------------- trailers
+def pick_trailer(videos):
+    vids = [v for v in (videos.get("results") or []) if v.get("site") == "YouTube" and v.get("key")]
+    for kind in ("Trailer", "Teaser"):
+        best = sorted([v for v in vids if v.get("type") == kind], key=lambda v: (not v.get("official"), v.get("published_at") or ""))
+        if best:
+            return best[0]["key"]
+    return None
+
+
+@router.get("/api/trailers")
+async def trailers(me=Depends(current)):
+    movies, shows, coming = await _new(me)
+    recs = await engine.build(me["user_id"])
+    picks = [it for row in recs["rows"][:2] for it in row["items"][:6]]
+    pool, seen = [], set()
+    for it in movies[:10] + coming[:8] + shows[:6] + picks:
+        if (it["type"], it["id"]) not in seen:
+            seen.add((it["type"], it["id"]))
+            pool.append(it)
+    vids = await asyncio.gather(*[tmdb.get(f"/{it['type']}/{it['id']}/videos", {}, ttl=3 * tmdb.DAY) for it in pool])
+    out = [{**it, "youtube": key} for it, v in zip(pool, vids) if (key := pick_trailer(v))]
+    return {"items": out}
+
+
+@router.get("/api/title/{media_type}/{tmdb_id}/extra")
+async def title_extra(media_type: str, tmdb_id: int, me=Depends(current)):
+    if media_type not in ("movie", "tv"):
+        raise HTTPException(404)
+    d, vids, similar = await asyncio.gather(
+        tmdb.details(media_type, tmdb_id), tmdb.get(f"/{media_type}/{tmdb_id}/videos", {}, ttl=3 * tmdb.DAY),
+        tmdb.recommendations(media_type, tmdb_id))
+    cast = [{"name": p["name"], "role": p.get("character") or "", "photo": p.get("profile_path")}
+            for p in ((d.get("credits") or {}).get("cast") or [])[:14]]
+    mine = [{"source": r["source"], "weight": r["weight"], "detail": r["detail"], "ts": r["ts"]} for r in db.q(
+        "SELECT source, weight, detail, ts FROM signals WHERE user_id=? AND media_type=? AND tmdb_id=? ORDER BY ts DESC",
+        (me["user_id"], media_type, tmdb_id))]
+    plays = [{"kind": r["kind"], "device": r["device"], "ts": r["ts"], "completed": bool(r["completed"])} for r in db.q(
+        "SELECT kind, device, ts, completed FROM events WHERE user_id=? AND media_type=? AND tmdb_id=? ORDER BY ts DESC LIMIT 20",
+        (me["user_id"], media_type, tmdb_id))]
+    return {"trailer": pick_trailer(vids), "cast": cast, "activity": mine, "plays": plays,
+            "similar": await ranked(me, similar, hide=False, limit=14, by_score=False),
+            "collection": (d.get("belongs_to_collection") or {}).get("name"),
+            "status": d.get("status"), "networks": [n["name"] for n in d.get("networks") or []][:2]}
+
+
+# ---------------------------------------------------------------- discovery
+def disc_params(mt, f):
+    p = {}
+    genres = [int(g) for g in f.get("genres") or [] if int(g) in engine.GENRES]
+    if genres:
+        ids = [str(engine.TV_UNFOLD.get(g, g) if mt == "tv" else g) for g in genres]
+        p["with_genres"] = ("," if f.get("match") == "all" else "|").join(dict.fromkeys(ids))
+    dk = "primary_release_date" if mt == "movie" else "first_air_date"
+    if f.get("year_from"):
+        p[f"{dk}.gte"] = f"{int(f['year_from'])}-01-01"
+    if f.get("year_to"):
+        p[f"{dk}.lte"] = f"{int(f['year_to'])}-12-31"
+    if f.get("min_rating"):
+        p["vote_average.gte"] = float(f["min_rating"])
+    p["vote_count.gte"] = int(f.get("min_votes") or 40)
+    if f.get("max_votes"):
+        p["vote_count.lte"] = int(f["max_votes"])
+    if f.get("runtime_max"):
+        p["with_runtime.lte"] = int(f["runtime_max"])
+    if f.get("runtime_min"):
+        p["with_runtime.gte"] = int(f["runtime_min"])
+    if f.get("keywords"):
+        p["with_keywords"] = "|".join(str(k) for k in f["keywords"])
+    return p
+
+
+async def run_filter(me, f):
+    types = [f["type"]] if f.get("type") in ("movie", "tv") else ["movie", "tv"]
+    langs = [l for l in f.get("langs") or [] if l in engine.LANG_NAMES] or [None]
+    sort = f.get("sort") or "for_you"
+    sorts = {"popular": ["popularity.desc"], "rating": ["vote_average.desc"], "newest": ["DATE.desc"],
+             "for_you": ["vote_count.desc", "popularity.desc"]}[sort if sort in ("popular", "rating", "newest") else "for_you"]
+    jobs = []
+    for mt in types:
+        for l in langs[:5]:
+            for s in sorts:
+                s = s.replace("DATE", "primary_release_date" if mt == "movie" else "first_air_date")
+                extra = {"with_original_language": l} if l else {}
+                if sort == "newest":
+                    extra[("primary_release_date" if mt == "movie" else "first_air_date") + ".lte"] = date.today()
+                jobs.append(tmdb.discover(mt, pages=2, sort_by=s, **extra, **disc_params(mt, f)))
+    lists = await asyncio.gather(*jobs)
+    items = [x for l in lists for x in l]
+    return await ranked(me, items, hide=bool(f.get("hide_seen", True)), limit=72, by_score=(sort not in ("popular", "rating", "newest")))
+
+
+@router.post("/api/filter")
+async def filter_titles(body: dict = Body(...), me=Depends(current)):
+    try:
+        return {"items": await run_filter(me, body)}
+    except (ValueError, TypeError):
+        raise HTTPException(400, "Bad filter")
+
+
+MOODS = [  # phrase pattern -> (label, genre ids)
+    (r"funny|laugh|hilarious|light[- ]?hearted|feel[- ]?good|comed", "Comedy", [35]),
+    (r"scar(y|e)|horror|creepy|spooky|terrif", "Horror", [27]),
+    (r"thrill|tense|suspens|edge of (my|the) seat|gripping|nail[- ]?bit", "Thriller", [53]),
+    (r"mind[- ]?bending|twist|trippy|puzzl|cerebral|clever", "Mind-bending", [9648]),
+    (r"romanti|love story|romance|date night", "Romance", [10749]),
+    (r"action|adrenaline|explosi|fight", "Action", [28]),
+    (r"cry|emotional|sad|tear|moving|heart[- ]?(break|warm)|deep|serious", "Drama", [18]),
+    (r"famil|kids|children", "Family", [10751]),
+    (r"crime|gangster|mafia|heist|cop|detective", "Crime", [80]),
+    (r"sci[- ]?fi|science fiction|space|futur|alien|robot", "Sci-Fi", [878]),
+    (r"fantasy|magic|dragon|myth", "Fantasy", [14]),
+    (r"true stor|based on (a )?(true|real)|biopic|real life|histor", "True stories", [36]),
+    (r"documentar", "Documentary", [99]),
+    (r"\bwar\b|soldier|military", "War", [10752]),
+    (r"animat|anime|cartoon", "Animation", [16]),
+    (r"myster|whodunn?it|investigat", "Mystery", [9648]),
+    (r"adventur|journey|quest", "Adventure", [12]),
+    (r"musical|\bmusic\b", "Music", [10402]),
+    (r"western|cowboy", "Western", [37]),
+]
+STOP = set("a an the and or of in on for to with about something anything some any that is im i am want watch like me my "
+           "show movie movies film films series tv not too very really bit kind really good great but mood feeling feel "
+           "tonight today night evening weekend please give find need looking look up it its be can you we us one more "
+           "from this have has just so than then who what when where which while will would".split())
+
+
+@router.post("/api/mood")
+async def mood(body: dict = Body(...), me=Depends(current)):
+    """Turn a plain sentence into a search, then order the results by the person's own taste."""
+    text = " " + str(body.get("text") or "").lower().strip()[:300] + " "
+    if not text.strip():
+        raise HTTPException(400, "Tell us what you are in the mood for")
+    f, chips, used = {"genres": [], "sort": "for_you", "hide_seen": True}, [], text
+    for pat, label, gids in MOODS:
+        if re.search(pat, text):
+            f["genres"] += [g for g in gids if g not in f["genres"]]
+            chips.append(label)
+            used = re.sub(pat, " ", used)
+    now = date.today().year
+    rules = [
+        (r"\b(short|quick|under 90|90 min)", "Under 100 minutes", {"runtime_max": 100}),
+        (r"under (2|two) hours", "Under 2 hours", {"runtime_max": 120}),
+        (r"\b(long|epic)\b", "Long and epic", {"runtime_min": 150}),
+        (r"\b(classic|old|vintage|retro)\b", "Classics", {"year_to": 1995}),
+        (r"\b(new|recent|latest|modern)\b", "Recent", {"year_from": now - 3}),
+        (r"\b(hidden|underrated|lesser[- ]known|obscure|overlooked)\b", "Lesser known", {"max_votes": 2500, "min_rating": 6.8}),
+        (r"\b(acclaimed|best|masterpiece|award|top[- ]rated|great)\b", "Highly rated", {"min_rating": 7.5, "min_votes": 300}),
+        (r"\b(series|show|binge|episodes)\b", "Series", {"type": "tv"}),
+        (r"\b(movie|film)s?\b", "Movies", {"type": "movie"}),
+    ]
+    for pat, label, upd in rules:
+        if re.search(pat, text):
+            f.update(upd)
+            chips.append(label)
+            used = re.sub(pat, " ", used)
+    m = re.search(r"\b(19|20)?(\d0)s\b", text)
+    if m:
+        decade = int((m.group(1) or ("19" if int(m.group(2)) >= 30 else "20")) + m.group(2))
+        f.update({"year_from": decade, "year_to": decade + 9})
+        chips.append(f"{decade}s")
+        used = used.replace(m.group(0), " ")
+    langs = [code for code, name in engine.LANG_NAMES.items() if re.search(rf"\b{name.lower()}\b", text)]
+    if re.search(r"bollywood", text):
+        langs.append("hi")
+    if re.search(r"south indian", text):
+        langs += ["ta", "te", "ml", "kn"]
+    for l in dict.fromkeys(langs):
+        chips.append(engine.LANG_NAMES[l])
+        used = used.replace(engine.LANG_NAMES[l].lower(), " ")
+    f["langs"] = list(dict.fromkeys(langs)) or user_langs(me)[:3]
+    # Whatever is left may name a theme ("time travel", "zombie", "heist"): look it up as a TMDB keyword.
+    words = [w for w in re.findall(r"[a-z][a-z'-]+", used) if w not in STOP and len(w) > 2]
+    phrases = [" ".join(words[i:i + 2]) for i in range(len(words) - 1)] + words
+    found = await asyncio.gather(*[tmdb.get("/search/keyword", {"query": p}, ttl=30 * tmdb.DAY) for p in phrases[:8]])
+    kws, taken = [], set()
+    for p, res in zip(phrases[:8], found):
+        hit = next((r for r in res.get("results") or [] if r["name"].lower() == p), None)
+        if hit and not (set(p.split()) & taken):
+            kws.append(hit["id"])
+            taken |= set(p.split())
+            chips.append(f'"{p}"')
+    if kws:
+        f["keywords"] = kws
+    if len(f["genres"]) > 1:
+        f["match"] = "all" if len(f["genres"]) == 2 else "any"
+    items = await run_filter(me, f)
+    if len(items) < 8 and f.get("match") == "all":  # too strict: relax to "any of these genres"
+        f["match"] = "any"
+        items = await run_filter(me, f)
+    return {"understood": chips, "items": items}
+
+
+# ---------------------------------------------------------------- history + stats
+SOURCE_LABEL = {"watch": "Watched in Remux", "favorite": "Favourite in Remux", "watchlist": "Remux watchlist",
+                "progress": "In progress", "abandon": "Stopped early", "rating": "Rated in Remux", "rewatch": "Rewatched",
+                "onboard": "You told us", "thumb": "Your feedback", "seen": "Marked as seen"}
+
+
+@router.get("/api/history")
+async def history(me=Depends(current)):
+    rows = db.q("SELECT media_type, tmdb_id, source, weight, detail, ts FROM signals WHERE user_id=? ORDER BY ts DESC LIMIT 1500",
+                (me["user_id"],))
+    dets = await asyncio.gather(*[tmdb.details(r["media_type"], r["tmdb_id"]) for r in rows])
+    items = [{**tmdb.compact(d, r["media_type"]), "source": r["source"], "label": SOURCE_LABEL.get(r["source"], r["source"]),
+              "weight": r["weight"], "detail": r["detail"], "ts": r["ts"]} for r, d in zip(rows, dets) if d.get("id")]
+    u = db.one("SELECT synced_at FROM users WHERE id=?", (me["user_id"],))
+    counts = Counter(i["source"] for i in items)
+    return {"items": items, "synced_at": u["synced_at"] if u else 0,
+            "counts": [{"source": s, "label": SOURCE_LABEL.get(s, s), "n": n} for s, n in counts.most_common()],
+            "unmatched": len(rows) - len(items)}
+
+
+@router.get("/api/stats")
+async def stats(me=Depends(current)):
+    rows = db.q("SELECT media_type, tmdb_id, source, detail, ts FROM signals WHERE user_id=? AND source IN "
+                "('watch','rewatch','seen','favorite','onboard','progress')", (me["user_id"],))
+    keys = {}
+    for r in rows:
+        keys.setdefault((r["media_type"], r["tmdb_id"]), []).append(r)
+    dets = await asyncio.gather(*[tmdb.details(k[0], k[1]) for k in keys])
+    genres, langs, decades, actors, directors = Counter(), Counter(), Counter(), Counter(), Counter()
+    minutes, movies, shows, episodes = 0, 0, 0, 0
+    for (k, rs), d in zip(keys.items(), dets):
+        if not d.get("id"):
+            continue
+        watched = [r for r in rs if r["source"] == "watch"]
+        if k[0] == "movie":
+            movies += 1
+            if watched:
+                minutes += d.get("runtime") or 0
+        else:
+            shows += 1
+            for r in watched:
+                n = int((re.match(r"(\d+)", r["detail"] or "") or [0, 0])[1])
+                episodes += n
+                minutes += n * ((d.get("episode_run_time") or [40])[0] or 40)
+        c = tmdb.compact(d, k[0])
+        for g in engine.fold(c["genres"]):
+            genres[engine.GENRES[g]] += 1
+        if c["lang"]:
+            langs[engine.LANG_NAMES.get(c["lang"], c["lang"].upper())] += 1
+        if c["year"]:
+            decades[f"{c['year'] // 10 * 10}s"] += 1
+        for p in ((d.get("credits") or {}).get("cast") or [])[:5]:
+            actors[p["name"]] += 1
+        for p in (d.get("credits") or {}).get("crew") or []:
+            if p.get("job") == "Director":
+                directors[p["name"]] += 1
+    top = lambda c, n=8: [{"name": a, "n": b} for a, b in c.most_common(n)]
+    return {"titles": len(keys), "movies": movies, "shows": shows, "episodes": episodes, "hours": round(minutes / 60),
+            "genres": top(genres), "languages": top(langs, 6), "decades": sorted(top(decades, 12), key=lambda x: x["name"]),
+            "actors": [a for a in top(actors, 10) if a["n"] > 1], "directors": [a for a in top(directors, 8) if a["n"] > 1]}
+
+
+# ---------------------------------------------------------------- admin
+@router.get("/api/admin/overview")
+async def admin_overview(request: Request, me=Depends(admin)):
+    users = []
+    for u in db.q("SELECT id, name, is_admin, onboarded, synced_at, langs FROM users ORDER BY name COLLATE NOCASE"):
+        by = {r["source"]: r["n"] for r in db.q("SELECT source, COUNT(*) n FROM signals WHERE user_id=? GROUP BY source", (u["id"],))}
+        users.append({"id": u["id"], "name": u["name"], "is_admin": bool(u["is_admin"]), "onboarded": bool(u["onboarded"]),
+                      "synced_at": u["synced_at"], "languages": list(json.loads(u["langs"] or "{}")),
+                      "watched": by.get("watch", 0), "favorites": by.get("favorite", 0),
+                      "told_us": by.get("onboard", 0) + by.get("thumb", 0) + by.get("seen", 0),
+                      "signed_in": bool(db.one("SELECT 1 FROM sessions WHERE user_id=?", (u["id"],)))})
+    events = db.one("SELECT COUNT(*) c, MAX(ts) last FROM events")
+    base = str(request.base_url).rstrip("/")
+    return {"users": users, "sync_minutes": config.SYNC_MINUTES,
+            "remux_url": settings.get("remux_url"),
+            "webhook": {"url": f"{base}/webhook/remux?secret={config.WEBHOOK_SECRET}", "events": events["c"], "last": events["last"]},
+            "cache_entries": db.one("SELECT COUNT(*) c FROM tmdb_cache")["c"]}
+
+
+@router.post("/api/admin/sync")
+async def admin_sync(me=Depends(admin)):
+    try:
+        await sync.sync_all()
+    except remux.RemuxError as e:
+        raise HTTPException(502, str(e))
+    return {"ok": True}
+
+
+@router.post("/api/admin/rebuild")
+async def admin_rebuild(me=Depends(admin)):
+    db.run("DELETE FROM rec_cache")
+    return {"ok": True}
+
+
+@router.post("/api/admin/reset-user")
+async def admin_reset(body: dict = Body(...), me=Depends(admin)):
+    """Forget what a person told SwiftRecs (their answers and feedback). Remux history is re-read on the next sync."""
+    uid = str(body.get("user_id") or "")
+    db.run("DELETE FROM signals WHERE user_id=?", (uid,))
+    db.run("UPDATE users SET onboarded=0, langs='{}', groups='[]', dub='{}', synced_at=0 WHERE id=?", (uid,))
+    db.bump(uid)
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- catalogs (Remux libraries + personal MDBList lists)
+PAGE = 48
+
+
+async def _cards(pairs):
+    """(media_type, tmdb_id) pairs -> display cards, keeping the catalog's own order."""
+    dets = await asyncio.gather(*[tmdb.details(mt, tid) for mt, tid in pairs])
+    return [tmdb.compact(d, mt) for (mt, tid), d in zip(pairs, dets) if d.get("id") and d.get("poster_path")]
+
+
+@router.get("/api/catalogs")
+async def catalogs(me=Depends(current)):
+    """The libraries this person sees in Remux (their own permissions apply), plus lists they added."""
+    try:
+        _, body = await remux.call("GET", "/UserViews", me["remux_token"], {"userId": me["user_id"]})
+    except remux.RemuxError as e:
+        raise HTTPException(502, str(e))
+    views = [{"id": v["Id"], "name": v.get("Name") or "Library", "kind": v.get("CollectionType") or ""}
+             for v in (body or {}).get("Items") or [] if (v.get("CollectionType") or "") not in ("music", "livetv", "playlists")]
+    lists = [{"id": r["id"], "name": r["name"], "url": r["url"]} for r in db.q(
+        "SELECT id, name, url FROM user_lists WHERE user_id=? ORDER BY name COLLATE NOCASE", (me["user_id"],))]
+    return {"remux": views, "lists": lists}
+
+
+@router.get("/api/catalogs/remux/{view_id}")
+async def catalog_remux(view_id: str, page: int = 0, me=Depends(current)):
+    if not re.fullmatch(r"[0-9a-fA-F-]{32,36}", view_id):
+        raise HTTPException(404)
+    _, body = await remux.call("GET", "/Items", me["remux_token"], {
+        "ParentId": view_id, "Recursive": "true", "IncludeItemTypes": "Movie,Series", "Fields": "ProviderIds",
+        "StartIndex": max(0, page) * PAGE, "Limit": PAGE, "EnableTotalRecordCount": "true"})
+    raw = (body or {}).get("Items") or []
+    pairs = []
+    for it in raw:
+        mt, tid = await sync._tmdb_key(it, "movie" if it.get("Type") == "Movie" else "tv")
+        if tid:
+            pairs.append((mt, tid))
+    total = (body or {}).get("TotalRecordCount") or len(raw)
+    return {"items": await _cards(pairs), "total": total, "more": (max(0, page) + 1) * PAGE < total}
+
+
+def _mdblist_url(url):
+    m = re.fullmatch(r"https?://(?:www\.)?mdblist\.com/lists/([\w.-]+)/([\w.-]+)/?(?:json/?)?", url.strip())
+    return f"https://mdblist.com/lists/{m.group(1)}/{m.group(2)}" if m else None
+
+
+async def _mdblist(url):
+    hit = db.cache_get("mdblist:" + url, 6 * 3600)
+    if hit is not None:
+        return hit
+    import httpx
+    async with httpx.AsyncClient(timeout=20, follow_redirects=True) as c:
+        try:
+            r = await c.get(url + "/json")
+        except httpx.HTTPError:
+            raise HTTPException(502, "Could not reach MDBList")
+    if r.status_code != 200:
+        raise HTTPException(400, "MDBList did not return that list. Check that it is public.")
+    try:
+        data = r.json()
+    except ValueError:
+        raise HTTPException(400, "That address did not return a list")
+    rows = data if isinstance(data, list) else (data.get("movies") or []) + (data.get("shows") or [])
+    pairs = [["tv" if x.get("mediatype") == "show" else "movie", x["id"]] for x in rows
+             if isinstance(x, dict) and isinstance(x.get("id"), int)]
+    db.cache_put("mdblist:" + url, pairs)
+    return pairs
+
+
+@router.post("/api/catalogs/lists")
+async def add_list(body: dict = Body(...), me=Depends(current)):
+    url = _mdblist_url(str(body.get("url") or ""))
+    if not url:
+        raise HTTPException(400, "Paste a list address like https://mdblist.com/lists/username/list-name")
+    pairs = await _mdblist(url)
+    if not pairs:
+        raise HTTPException(400, "That list is empty or private")
+    name = str(body.get("name") or "").strip()[:60] or url.rsplit("/", 1)[1].replace("-", " ").title()
+    db.run("INSERT INTO user_lists(user_id, name, url, created) VALUES(?,?,?,?)", (me["user_id"], name, url, time.time()))
+    return {"ok": True, "count": len(pairs)}
+
+
+@router.post("/api/catalogs/lists/remove")
+async def remove_list(body: dict = Body(...), me=Depends(current)):
+    db.run("DELETE FROM user_lists WHERE id=? AND user_id=?", (int(body.get("id") or 0), me["user_id"]))
+    return {"ok": True}
+
+
+@router.get("/api/catalogs/list/{list_id}")
+async def catalog_list(list_id: int, page: int = 0, me=Depends(current)):
+    row = db.one("SELECT url FROM user_lists WHERE id=? AND user_id=?", (list_id, me["user_id"]))
+    if not row:
+        raise HTTPException(404)
+    pairs = await _mdblist(row["url"])
+    start = max(0, page) * PAGE
+    return {"items": await _cards([tuple(x) for x in pairs[start:start + PAGE]]), "total": len(pairs),
+            "more": start + PAGE < len(pairs)}

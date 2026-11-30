@@ -47,7 +47,7 @@ GROUPS = [
 GROUP_BY_KEY = {g["key"]: g for g in GROUPS}
 
 EXPLICIT = ("thumb", "onboard", "rating")          # what the person told us directly
-HIDE_SOURCES = ("watch", "thumb", "onboard", "favorite", "rating", "abandon", "rewatch", "progress")
+HIDE_SOURCES = ("watch", "thumb", "onboard", "favorite", "rating", "abandon", "rewatch", "progress", "seen")
 YEAR = 365 * 86400
 
 
@@ -101,6 +101,8 @@ async def build(user_id, force=False):
 
     sig = load_signals(user_id)
     prior_langs = json.loads(user["langs"] or "{}")
+    # People who watch dubs are open to titles from any original language.
+    dub_on = bool(json.loads(user["dub"] or "{}").get("enabled"))
     groups = [GROUP_BY_KEY[k] for k in json.loads(user["groups"] or "[]") if k in GROUP_BY_KEY]
     pos = sorted([(k, s) for k, s in sig.items() if s["eff"] > 0.15], key=lambda x: -x[1]["eff"])[:40]
     neg = sorted([(k, s) for k, s in sig.items() if s["eff"] < -0.15], key=lambda x: x[1]["eff"])[:20]
@@ -209,7 +211,10 @@ async def build(user_id, force=False):
     for k in hidden:
         cand.pop(k, None)
     # Quality floor: weakly rated or barely voted titles never reach a row.
-    cand = {k: it for k, it in cand.items() if it["poster"] and it["votes"] >= 30 and quality(it) >= 6.35}
+    # Unreleased titles cannot be watched yet: they live under "Coming soon", not in the pick rows.
+    today = time.strftime("%Y-%m-%d")
+    cand = {k: it for k, it in cand.items() if it["poster"] and it["votes"] >= 30 and quality(it) >= 6.35
+            and (it.get("date") or "9999") <= today}
 
     # --- scoring ------------------------------------------------------------
     cmax = {mt: max((collab[k] for k in cand if k[0] == mt), default=0) or 1.0 for mt in ("movie", "tv")}
@@ -220,7 +225,7 @@ async def build(user_id, force=False):
         c = max(-1.0, collab[k] / cmax[k[0]])
         if lang_share:
             ls = lang_share.get(it["lang"], 0) / top_lang
-            lang_term = 0.3 * ls if ls > 0 else -0.25
+            lang_term = 0.3 * ls if ls > 0 else (-0.05 if dub_on else -0.25)
         else:
             lang_term = 0
         q = max(-1.0, min(1.0, (quality(it) - 6.4) / 1.6))
@@ -247,7 +252,7 @@ async def build(user_id, force=False):
                 it = cand[k]
                 pen = 0.0
                 if lang_share:
-                    target = lang_share.get(it["lang"], 0.03)
+                    target = lang_share.get(it["lang"], 0.12 if dub_on else 0.03)
                     over = (lang_n[it["lang"]] + 1) / (len(picked) + 1) - target - 0.12
                     pen += 1.5 * max(0.0, over) if len(picked) >= 3 else 0
                 g = (fold(it["genres"]) or [0])[0]
@@ -316,7 +321,10 @@ async def build(user_id, force=False):
         "disliked": len([1 for s in sig.values() if s["w"] < -0.15]),
         "sources": dict(Counter(src for s in sig.values() for src in s["sources"])),
     }
-    result = {"rows": rows, "profile": profile, "built_at": time.time()}
+    top_c = sorted(((k, collab[k] / cmax[k[0]]) for k in cand), key=lambda x: -x[1])[:900]
+    model = {"genre_aff": {str(g): round(v, 3) for g, v in genre_aff.items()}, "lang_share": lang_share, "dub": dub_on,
+             "collab": {f"{k[0]}:{k[1]}": round(c, 3) for k, c in top_c if c > 0.02}}
+    result = {"rows": rows, "profile": profile, "built_at": time.time(), "model": model}
     db.run("INSERT OR REPLACE INTO rec_cache(user_id, sigver, body, ts) VALUES(?,?,?,?)",
            (user_id, user["sigver"], json.dumps(result), time.time()))
     return result
@@ -366,3 +374,30 @@ async def group_previews(langs):
             i += 1
         return {"key": g["key"], "label": g["label"], "examples": posters}
     return await asyncio.gather(*[one(g) for g in GROUPS])
+
+
+async def model_for(user_id):
+    """The person's taste in a compact form, for scoring titles outside the prepared rows."""
+    return (await build(user_id)).get("model") or {"genre_aff": {}, "lang_share": {}, "collab": {}, "dub": False}
+
+
+def personal_score(model, it):
+    """Same formula the rows use, for any TMDB title (new releases, search and filter results)."""
+    gs = fold(it.get("genres"))
+    aff = model["genre_aff"]
+    content = sum(aff.get(str(g), 0) for g in gs) / len(gs) if gs else 0
+    shares = model["lang_share"]
+    if shares:
+        ls = shares.get(it.get("lang"), 0) / (max(shares.values()) or 1)
+        lang_term = 0.3 * ls if ls > 0 else (-0.05 if model.get("dub") else -0.25)
+    else:
+        lang_term = 0
+    q = max(-1.0, min(1.0, (quality(it) - 6.4) / 1.6))
+    return model["collab"].get(f"{it['type']}:{it['id']}", 0) + 0.4 * content + 0.25 * q + lang_term
+
+
+def hidden_keys(user_id):
+    """Titles the person has already watched, rated or dismissed."""
+    marks = ",".join("?" * len(HIDE_SOURCES))
+    return {(r["media_type"], r["tmdb_id"]) for r in db.q(
+        f"SELECT DISTINCT media_type, tmdb_id FROM signals WHERE user_id=? AND source IN ({marks})", (user_id, *HIDE_SOURCES))}

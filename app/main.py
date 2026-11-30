@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 
 import httpx
 
-from . import config, db, engine, remux, settings, sync, tmdb
+from . import config, db, engine, extras, remux, settings, sync, tmdb
 
 STATIC = Path(__file__).parent / "static"
 COOKIE = "swiftrecs_session"
@@ -30,7 +30,7 @@ app = FastAPI(title=config.APP_NAME, lifespan=lifespan, docs_url=None, redoc_url
 
 def current(request: Request):
     sid = request.cookies.get(COOKIE)
-    row = db.one("SELECT s.user_id, s.remux_token, u.name, u.is_admin, u.onboarded, u.langs, u.groups "
+    row = db.one("SELECT s.user_id, s.remux_token, u.name, u.is_admin, u.onboarded, u.langs, u.groups, u.dub "
                  "FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.sid = ?", (sid,)) if sid else None
     if not row:
         raise HTTPException(401, "Not signed in")
@@ -130,7 +130,7 @@ async def logout(response: Response, me=Depends(current)):
 async def me_(me=Depends(current)):
     n = db.one("SELECT COUNT(*) c FROM signals WHERE user_id=?", (me["user_id"],))["c"]
     return {"id": me["user_id"], "name": me["name"], "is_admin": bool(me["is_admin"]), "onboarded": bool(me["onboarded"]),
-            "langs": json.loads(me["langs"] or "{}"), "groups": json.loads(me["groups"] or "[]"), "signals": n}
+            "langs": json.loads(me["langs"] or "{}"), "groups": json.loads(me["groups"] or "[]"), "dub": json.loads(me["dub"] or "{}"), "signals": n}
 
 
 # ---------------------------------------------------------------- taste profile
@@ -173,6 +173,13 @@ async def rate(body: dict = Body(...), me=Depends(current)):
     source = "thumb" if body.get("source") == "thumb" else "onboard"
     value = body.get("value")
     weights = {"love": 1.0, "ok": 0.25, "no": -0.8}
+    if value in ("seen", "unseen"):  # "I have already watched this": hide it without calling it a favourite
+        if value == "seen":
+            db.set_signal(me["user_id"], mt, tid, "seen", 0.3)
+        else:
+            db.del_signal(me["user_id"], mt, tid, "seen")
+        db.bump(me["user_id"])
+        return {"ok": True}
     if value == "clear":
         db.del_signal(me["user_id"], mt, tid, "thumb")
         db.del_signal(me["user_id"], mt, tid, "onboard")
@@ -205,7 +212,8 @@ async def profile(me=Depends(current)):
 # ---------------------------------------------------------------- recommendations
 @app.get("/api/recs")
 async def recs(refresh: int = 0, me=Depends(current)):
-    return await engine.build(me["user_id"], force=bool(refresh))
+    result = await engine.build(me["user_id"], force=bool(refresh))
+    return {k: v for k, v in result.items() if k != "model"}
 
 
 @app.get("/api/search")
@@ -315,6 +323,7 @@ async def health():
     return {"ok": True, "users": db.one("SELECT COUNT(*) c FROM users")["c"]}
 
 
+app.include_router(extras.router)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
