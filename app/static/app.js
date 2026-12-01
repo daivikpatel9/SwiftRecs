@@ -249,7 +249,7 @@ async function viewOnboarding(step = 1) {
 }
 
 // ------------------------------------------------------------------ home (tabs)
-const TABS = [['foryou', 'For you'], ['new', 'New releases'], ['following', 'Your shows'], ['trailers', 'Trailers'], ['stats', 'Stats']];
+const TABS = [['foryou', 'For you'], ['new', 'New releases'], ['following', 'Your stuff'], ['trailers', 'Trailers'], ['stats', 'Stats']];
 async function viewHome(tab = 'foryou', refresh = false) {
   const body = h('div', {}, spinner());
   shell(h('div', { class: 'tabs' }, TABS.map(([k, label]) => h('a', { href: '#/home/' + k, class: k === tab ? 'on' : '' }, label))), body);
@@ -283,12 +283,10 @@ async function viewHome(tab = 'foryou', refresh = false) {
         : [empty('Nothing new found', 'Check your languages in My taste.')]));
     } else if (tab === 'following') {
       const t = await api('/api/tracking');
-      const rows = [['New episodes', 'Aired in the last 6 weeks', t.new_episodes], ['Coming up', 'Next episodes and sequels', t.upcoming],
-        ['From franchises you like', 'Films in the same series you have not marked as seen', t.franchise]]
-        .filter((r) => r[2].length).map(([title, subtitle, items]) => rowEl({ title, subtitle, items },
-          (it) => ({ note: [it.note, it.date ? day(it.date) : ''].filter(Boolean).join(' · '), quick: title.startsWith('From') })));
-      body.replaceChildren(...(rows.length ? rows : [empty('Nothing to follow yet',
-        'Series you watch, favourite or love appear here with their new and upcoming episodes, along with sequels to films you liked.')]));
+      const rows = t.rows.map((r) => rowEl(r, (it) => ({ quick: r.quick,
+        note: [it.note, ['upcoming', 'new-eps'].includes(r.id) && it.date ? day(it.date) : (r.id === 'revisit' ? '' : it.year)].filter(Boolean).join(' · ') })));
+      body.replaceChildren(...(rows.length ? rows : [empty('Nothing here yet',
+        'Once you have watched or rated a few films and series, this page fills with new episodes, the latest films from franchises you follow, and older favourites worth revisiting.')]));
     } else if (tab === 'trailers') {
       const { items } = await api('/api/trailers');
       body.replaceChildren(items.length ? h('div', { class: 'trailers pad' }, items.map((it) => h('article', { class: 'trailer' },

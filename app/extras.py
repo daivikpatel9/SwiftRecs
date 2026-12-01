@@ -95,11 +95,17 @@ async def new_releases(me=Depends(current)):
 # ---------------------------------------------------------------- things you follow
 @router.get("/api/tracking")
 async def tracking(me=Depends(current)):
-    sig = engine.load_signals(me["user_id"])
-    liked = [(k, s) for k, s in sig.items() if s["w"] > 0.15]
+    """Your stuff: what is new, next and worth revisiting in the series and film franchises this person watches."""
+    import random
+    uid = me["user_id"]
+    sig = engine.load_signals(uid)
+    now = time.time()
     today = date.today().isoformat()
-    month_ago = (date.today() - timedelta(days=45)).isoformat()
-    shows = [k for k, _ in liked if k[0] == "tv"][:80]
+    recent_cut = (date.today() - timedelta(days=45)).isoformat()
+    hidden = engine.hidden_keys(uid)
+
+    # ---- series: new and upcoming episodes
+    shows = [k for k, s in sig.items() if k[0] == "tv" and s["w"] > 0.15][:80]
     dets = await asyncio.gather(*[tmdb.get(f"/tv/{k[1]}", {}, ttl=tmdb.DAY) for k in shows])
     new_eps, upcoming = [], []
 
@@ -112,30 +118,64 @@ async def tracking(me=Depends(current)):
         nxt, last = d.get("next_episode_to_air"), d.get("last_episode_to_air")
         if nxt and nxt.get("air_date"):
             upcoming.append({**base, "note": ep_label(nxt), "date": nxt["air_date"]})
-        if last and month_ago <= (last.get("air_date") or "") <= today:
+        if last and recent_cut <= (last.get("air_date") or "") <= today:
             new_eps.append({**base, "note": ep_label(last), "date": last["air_date"]})
 
-    films = [k for k, s in liked if k[0] == "movie" and s["w"] >= 0.6][:60]
-    fdets = await asyncio.gather(*[tmdb.details("movie", k[1]) for k in films])
-    coll_ids = list({d["belongs_to_collection"]["id"]: d["belongs_to_collection"]["name"]
-                     for d in fdets if d.get("belongs_to_collection")}.items())[:25]
-    colls = await asyncio.gather(*[tmdb.get(f"/collection/{cid}", {}, ttl=7 * tmdb.DAY) for cid, _ in coll_ids])
-    hidden = engine.hidden_keys(me["user_id"])
-    franchise = []
-    for (cid, name), c in zip(coll_ids, colls):
-        for p in c.get("parts") or []:
-            it = tmdb.compact(p, "movie")
-            if ("movie", it["id"]) in hidden or not it["poster"]:
-                continue
-            if it["date"] and it["date"] > today:
-                upcoming.append({**it, "note": name})
-            elif it["date"]:
-                franchise.append({**it, "note": name})
+    # ---- film franchises: every collection the person has watched (and not disliked) something from
+    films = sorted([(k, s) for k, s in sig.items() if k[0] == "movie" and s["w"] > 0 and k in hidden],
+                   key=lambda x: -x[1]["ts"])[:160]
+    fdets = await asyncio.gather(*[tmdb.details("movie", k[1]) for k, _ in films])
+    franchises = {}
+    for (k, s), d in zip(films, fdets):
+        c = d.get("belongs_to_collection")
+        if c:
+            franchises.setdefault(c["id"], {"name": c["name"], "seen": []})["seen"].append((k, s))
+    ids = list(franchises)[:40]
+    colls = await asyncio.gather(*[tmdb.get(f"/collection/{cid}", {}, ttl=7 * tmdb.DAY) for cid in ids])
+    latest, rest, revisit = [], [], []
+    rng = random.Random(f"{uid}:{today}")   # the "revisit" picks change daily, not on every refresh
+    for cid, c in zip(ids, colls):
+        fr = franchises[cid]
+        name = fr["name"].replace(" Collection", "")
+        parts = sorted([tmdb.compact(x, "movie") for x in c.get("parts") or [] if x.get("poster_path")], key=lambda x: x["date"] or "9999")
+        unseen = [x for x in parts if ("movie", x["id"]) not in hidden]
+        for x in unseen:
+            if not x["date"] or x["date"] > today:
+                if x["date"]:
+                    upcoming.append({**x, "note": name})
+        released = [x for x in unseen if x["date"] and x["date"] <= today]
+        if released:
+            latest.append({**released[-1], "note": name})
+            rest += [{**x, "note": name} for x in released[:-1]]
+        # Seen long ago (or rated without a play on record) and liked: a candidate to revisit.
+        old = [(k, s) for k, s in fr["seen"] if s["w"] >= 0.5 and not ("watch" in s["sources"] and now - s["ts"] < 200 * 86400)]
+        if old:
+            k, s = max(old, key=lambda x: x[1]["w"] + rng.random() * 0.3)
+            part = next((x for x in parts if x["id"] == k[1]), None)
+            if part:
+                since = "" if not ("watch" in s["sources"]) else f" - last watched {time.strftime('%b %Y', time.localtime(s['ts']))}"
+                revisit.append((s["w"] + rng.random() * 0.5, {**part, "note": name + since}))
+    latest.sort(key=lambda x: x["date"], reverse=True)
+    rest.sort(key=lambda x: x["date"], reverse=True)
+    revisit = [x for _, x in sorted(revisit, key=lambda t: -t[0])][:10]
     upcoming.sort(key=lambda x: x["date"])
     new_eps.sort(key=lambda x: x["date"], reverse=True)
-    franchise.sort(key=lambda x: x["date"], reverse=True)
-    return {"new_episodes": new_eps, "upcoming": upcoming, "franchise": franchise[:40],
-            "following": len(shows) + len(coll_ids)}
+
+    # ---- watchlist (from Remux)
+    wl = [(r["media_type"], r["tmdb_id"]) for r in db.q(
+        "SELECT media_type, tmdb_id FROM signals WHERE user_id=? AND source='watchlist' ORDER BY ts DESC LIMIT 40", (uid,))]
+    wdets = await asyncio.gather(*[tmdb.details(mt, tid) for mt, tid in wl])
+    watchlist = [tmdb.compact(d, mt) for (mt, tid), d in zip(wl, wdets) if d.get("id") and (mt, tid) not in hidden]
+
+    rows = [
+        {"id": "new-eps", "title": "New episodes", "subtitle": "From series you watch, aired in the last 6 weeks", "items": new_eps, "quick": False},
+        {"id": "latest", "title": "Latest from franchises you watch", "subtitle": "The newest film in each that you have not seen", "items": latest, "quick": True},
+        {"id": "rest", "title": "Catch up on the rest", "subtitle": "Earlier films you have missed from the same franchises", "items": rest[:40], "quick": True},
+        {"id": "revisit", "title": "Been a while", "subtitle": "Films from your franchises you might want to rewatch", "items": revisit, "quick": False},
+        {"id": "upcoming", "title": "Coming up", "subtitle": "Next episodes and sequels on the way", "items": upcoming, "quick": False},
+        {"id": "watchlist", "title": "On your watchlist", "subtitle": "From your Remux watchlist", "items": watchlist, "quick": True},
+    ]
+    return {"rows": [r for r in rows if r["items"]], "franchises": len(ids), "series": len(shows)}
 
 
 # ---------------------------------------------------------------- trailers
