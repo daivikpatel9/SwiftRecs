@@ -314,3 +314,7 @@ a.person { display: block; } a.person:hover .name { color: #ff6b72; } a.person i
 .months .chip { padding: 7px 0; text-align: center; border-radius: var(--r); font-size: 13px; }
 .months .chip:disabled { opacity: .3; }
 .viewings .chip { color: var(--dim); }
+
+/* rating overlay: five choices and a link to the title page must fit on a poster */
+.votes { gap: 4px; padding: 8px; align-content: center; } .votes button { padding: 5px 4px; font-size: 12.5px; }
+.votes .open { color: #ff8a90; font-size: 12px; padding: 3px; } .votes .open:hover { color: #fff; background: none; text-decoration: underline; }

@@ -84,10 +84,18 @@ function rateCard(it, onChange) {
     await rate(it, value, 'onboard');
   };
   const btn = (label, v) => h('button', { onclick: (e) => { e.stopPropagation(); set(v); } }, label);
-  const votes = h('div', { class: 'votes' }, btn('Loved it', 'love'), btn('Liked it', 'like'), btn('It was fine', 'ok'), btn('Not for me', 'no'), btn("Haven't seen", 'clear'));
-  // Here a tap means "rate this", not "open the title page".
+  // Opening the title page from the setup wizard uses a new tab, so the wizard is not lost.
+  const open = h('button', { class: 'ghost open', onclick: (e) => { e.stopPropagation();
+    const hash = `#/title/${it.type}/${it.id}`;
+    document.querySelector('header.top') ? go(hash) : window.open(location.pathname + hash, '_blank'); } }, 'Open page');
+  const votes = h('div', { class: 'votes' }, btn('Loved it', 'love'), btn('Liked it', 'like'), btn('It was fine', 'ok'), btn('Not for me', 'no'), btn("Haven't seen", 'clear'), open);
+  // Here the poster is for rating, not for opening the title: tap on touch screens, hover with a mouse.
   const el = card(it, { quick: false, onclick: () => { if (!art.querySelector('.votes')) art.append(votes); } });
   const art = el.querySelector('.art');
+  if (matchMedia('(hover: hover)').matches) {
+    art.addEventListener('mouseenter', () => art.append(votes));
+    art.addEventListener('mouseleave', () => votes.remove());
+  }
   return el;
 }
 const rowEl = (row, opts) => h('section', { class: 'row', 'data-row': row.id || '' },
