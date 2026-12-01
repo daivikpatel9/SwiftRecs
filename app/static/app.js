@@ -37,7 +37,10 @@ function toast(msg, ms = 3200, action) {
 const put = (el, ...kids) => el.replaceChildren(...kids.flat(3).filter((k) => k != null && k !== false));
 const spinner = () => h('div', { class: 'spinner' });
 const empty = (title, text) => h('div', { class: 'empty' }, h('b', {}, title), text ? h('div', {}, text) : null);
-const logo = () => { const m = CFG.name.match(/^(.*?)([A-Z][a-z]+)$/) || [0, CFG.name, '']; return h('span', { class: 'logo' }, h('img', { class: 'mark', src: '/static/mark.png', alt: '' }), m[1], h('em', {}, m[2])); };
+const logo = () => { const m = CFG.name.match(/^(.*?)([A-Z][a-z]+)$/) || [0, CFG.name, '']; const mark = h('img', { class: 'mark', src: '/static/mark.png', alt: '' });
+  // The drawn wordmark says "SwiftRecs"; an install that renamed the app keeps the text version.
+  return CFG.name === 'SwiftRecs' ? h('span', { class: 'logo' }, mark, h('img', { class: 'wordmark', src: '/static/wordmark.png', alt: 'SwiftRecs' }))
+    : h('span', { class: 'logo' }, mark, m[1], h('em', {}, m[2])); };
 const go = (hash) => { location.hash = hash; };
 const day = (ts) => (typeof ts === 'number' && ts < 100000) ? 'date not recorded' : new Date(typeof ts === 'number' ? ts * 1000 : ts).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 const monthYear = (ts) => (typeof ts === 'number' && ts < 100000) ? 'date not recorded' : new Date(ts * 1000).toLocaleDateString(undefined, { month: 'short', year: 'numeric' });

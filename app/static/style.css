@@ -61,6 +61,7 @@ header.top::after { content: ""; position: absolute; left: 0; right: 0; bottom: 
 .brand { flex: none; }
 .logo { font-size: 19px; font-weight: 700; letter-spacing: -.02em; white-space: nowrap; display: inline-flex; align-items: center; }
 .logo .mark { height: 1.5em; width: 1.5em; margin-right: .4em; flex: none; object-fit: contain; }
+.logo .wordmark { height: 1.12em; width: auto; flex: none; display: block; }
 .logo em { font-style: normal; background: var(--gold-shine); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: sheen 7s ease-in-out infinite; }
 @keyframes sheen { 0%, 100% { background-position: 0% 0; } 50% { background-position: 100% 0; } }
 .back { margin-right: -10px; color: var(--text); flex: none; }

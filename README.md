@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/logo.png" alt="SwiftRecs" width="128"></p>
+<p align="center"><img src="docs/banner.png" alt="SwiftRecs" width="520"></p>
 
 # SwiftRecs
 
