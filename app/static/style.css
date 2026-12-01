@@ -1,7 +1,7 @@
 /* SwiftRecs. Dark, quiet, poster-led: the artwork carries the colour, the chrome stays out of the way. */
 :root {
   --bg: #0f0f0f; --surface: #181818; --raised: #222222; --line: #303030;
-  --text: #f2f0ea; --dim: #a09c92; --faint: #6d6a62;
+  --text: #f4f4f4; --dim: #a6a6a6; --faint: #707070;
   --accent: #d81e28; --accent-ink: #fff; --good: #f0b429; --bad: #8c8c8c;
   --gold: #f0b429; --gold-shine: linear-gradient(120deg, #c9820a 0%, #ffd66b 30%, #f0b429 50%, #ffe7a3 70%, #d18f0f 100%);
   --r: 8px; --gutter: clamp(16px, 3.5vw, 48px);
@@ -57,7 +57,7 @@ main { padding-bottom: 72px; } .pad { padding: 0 var(--gutter); }
 .hero { position: relative; min-height: min(56vh, 520px); display: flex; align-items: flex-end; background: var(--surface) center 20% / cover; margin-bottom: 8px; }
 .hero::before { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, rgba(0,0,0,.94) 0%, rgba(0,0,0,.55) 45%, rgba(0,0,0,.1) 75%), linear-gradient(0deg, var(--bg) 0%, transparent 38%); }
 .heroin { position: relative; padding: 0 var(--gutter) 34px; max-width: 640px; display: grid; gap: 12px; }
-.heroin h1 { font-size: clamp(28px, 4vw, 44px); } .heroin p { color: #d8d4ca; }
+.heroin h1 { font-size: clamp(28px, 4vw, 44px); } .heroin p { color: #d6d6d6; }
 .kicker { font-size: 12px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--accent); }
 .why { color: var(--dim); font-size: 13px; align-self: center; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 4px; }
@@ -103,7 +103,7 @@ main { padding-bottom: 72px; } .pad { padding: 0 var(--gutter); }
 .info h1 { font-size: clamp(26px, 3.6vw, 40px); } .tagline { color: var(--dim); font-style: italic; }
 .facts { display: flex; flex-wrap: wrap; gap: 6px 16px; color: var(--dim); font-size: 14px; align-items: baseline; }
 .score { color: var(--text); font-weight: 600; } .score small { color: var(--faint); font-weight: 400; }
-.overview { max-width: 76ch; color: #d8d4ca; }
+.overview { max-width: 76ch; color: #d6d6d6; }
 .credits { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; margin: 0; font-size: 14px; } .credits dt { color: var(--faint); } .credits dd { margin: 0; }
 .devices { display: grid; gap: 6px; max-width: 520px; } .devices button { display: flex; justify-content: space-between; gap: 12px; text-align: left; }
 .activity { list-style: none; margin: 10px 0 0; padding: 0; max-width: 640px; border: 1px solid var(--line); border-radius: var(--r); }
@@ -177,7 +177,7 @@ th { color: var(--faint); font-weight: 500; font-size: 12px; text-transform: upp
 /* overlays */
 .modal { position: fixed; inset: 0; z-index: 30; background: rgba(0,0,0,.82); display: grid; place-items: center; }
 .modal[hidden], .toast[hidden], [hidden] { display: none !important; }
-.toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 40; max-width: 90vw; padding: 10px 16px; border-radius: var(--r); background: #f2f0ea; color: #000; font-weight: 500; box-shadow: 0 8px 26px rgba(0,0,0,.5); }
+.toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 40; max-width: 90vw; padding: 10px 16px; border-radius: var(--r); background: #f4f4f4; color: #000; font-weight: 500; box-shadow: 0 8px 26px rgba(0,0,0,.5); }
 .spinner { width: 28px; height: 28px; margin: 56px auto; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; grid-column: 1 / -1; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } .spinner { animation-duration: 2s; } }
@@ -260,3 +260,10 @@ header.top::after { background: linear-gradient(90deg, transparent, rgba(240,180
 .b-like { background: #3d1418; color: #ffb9bd; } .rated-like .art { box-shadow: 0 0 0 2px #a3262d; }
 .b-love { color: #2b1a00; }
 .playbtn { border-color: rgba(255,255,255,.4); color: #fff; }
+
+
+/* ---- no olive: neutral greys, no dim gold light on black; a faint red warmth instead ---- */
+.hero::after { background: radial-gradient(ellipse 40% 50% at 96% 0%, rgba(216,30,40,.18), transparent 70%); mix-blend-mode: normal; }
+.titlehero::before { background: radial-gradient(ellipse 40% 55% at 96% 0%, rgba(216,30,40,.14), transparent 70%); mix-blend-mode: normal; }
+body { background: radial-gradient(ellipse 90% 420px at 50% 0, rgba(216,30,40,.07), transparent 75%) no-repeat, var(--bg); }
+.posterbox img { box-shadow: 0 0 0 1px rgba(255,255,255,.08), 0 18px 44px rgba(0,0,0,.8); }
