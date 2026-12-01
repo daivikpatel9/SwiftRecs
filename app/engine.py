@@ -297,6 +297,29 @@ async def build(user_id, force=False):
                 add(f"because-{k[0]}-{k[1]}", f"Because you liked {info[k]['title']}", keys,
                     why=f"Similar audiences to {info[k]['title']}")
                 shown_seed += 1
+        # Worth a rewatch: things they rated highly, not watched lately, that fit what they are into now.
+        now = time.time()
+        again = []
+        for k, s in pos:
+            it = info.get(k)
+            if not it or s["w"] < 0.55 or not it["poster"]:
+                continue
+            if "watch" in s["sources"] and now - s["ts"] < 120 * 86400:
+                continue  # watched in the last four months: too soon
+            gs = fold(it["genres"])
+            fit = sum(genre_aff.get(g, 0) for g in gs) / len(gs) if gs else 0
+            rest = 1.0 if s["sources"] & set(EXPLICIT) else min(3.0, (now - s["ts"]) / YEAR) / 3
+            loved = "rewatch" in s["sources"] or "favorite" in s["sources"] or s["w"] >= 0.95
+            why = ("You have come back to this before" if "rewatch" in s["sources"] else
+                   "A favourite of yours" if "favorite" in s["sources"] else
+                   "You loved this" if s["w"] >= 0.95 else "You liked this")
+            again.append((0.6 * s["w"] + 0.3 * fit + 0.2 * rest + 0.15 * (quality(it) - 6.4) + 0.1 * loved,
+                          {**it, "score": round(s["w"], 3), "why": why}))
+        again.sort(key=lambda x: -x[0])
+        if len(again) >= 4:
+            rows.append({"id": "rewatch", "title": "Worth a rewatch", "subtitle": "Favourites that fit what you are into now",
+                         "items": [it for _, it in again[:20]]})
+
         def taste_fit(k):
             gs = fold(cand[k]["genres"])
             return sum(genre_aff.get(g, 0) for g in gs) / len(gs) if gs else 0

@@ -534,3 +534,53 @@ async def catalog_list(list_id: int, page: int = 0, me=Depends(current)):
     start = max(0, page) * PAGE
     return {"items": await _cards([tuple(x) for x in pairs[start:start + PAGE]]), "total": len(pairs),
             "more": start + PAGE < len(pairs)}
+
+
+# ---------------------------------------------------------------- continue watching
+@router.get("/api/continue")
+async def continue_watching(me=Depends(current)):
+    """Unfinished films and episodes, plus the next episode of series in progress. Read live from Remux."""
+    tok, uid = me["remux_token"], me["user_id"]
+    try:
+        (_, res), (_, nxt) = await asyncio.gather(
+            remux.call("GET", "/Items", tok, {"userId": uid, "Filters": "IsResumable", "Recursive": "true",
+                                              "IncludeItemTypes": "Movie,Episode", "Fields": "ProviderIds",
+                                              "SortBy": "DatePlayed", "SortOrder": "Descending", "Limit": 24}),
+            remux.call("GET", "/Shows/NextUp", tok, {"userId": uid, "Limit": 24, "Fields": "ProviderIds"}))
+    except remux.RemuxError:
+        return {"items": []}
+    entries, seen_series = [], set()   # (remux item carrying provider ids | series id, media_type, note, progress)
+
+    def ep(it):
+        s, e = it.get("ParentIndexNumber"), it.get("IndexNumber")
+        return f"S{s} E{e}" if s is not None and e is not None else (it.get("Name") or "Episode")
+    for it in (res or {}).get("Items") or []:
+        run = it.get("RunTimeTicks") or 0
+        pct = min(1.0, ((it.get("UserData") or {}).get("PlaybackPositionTicks") or 0) / run) if run else 0
+        if it.get("Type") == "Movie":
+            entries.append((it, "movie", f"{round(pct * 100)}% watched", pct))
+        elif it.get("SeriesId") and it["SeriesId"] not in seen_series:
+            seen_series.add(it["SeriesId"])
+            entries.append((it["SeriesId"], "tv", f"{ep(it)} - {round(pct * 100)}% watched", pct))
+    for it in (nxt or {}).get("Items") or []:
+        if it.get("SeriesId") and it["SeriesId"] not in seen_series:
+            seen_series.add(it["SeriesId"])
+            entries.append((it["SeriesId"], "tv", f"Next: {ep(it)}", 0))
+    series = {}
+    ids = list(seen_series)
+    for i in range(0, len(ids), 50):
+        _, body = await remux.call("GET", "/Items", tok, {"userId": uid, "Ids": ",".join(ids[i:i + 50]), "Fields": "ProviderIds"})
+        for s in (body or {}).get("Items") or []:
+            series[s["Id"]] = s
+    out = []
+    for src, mt, note, pct in entries:
+        item = series.get(src) if isinstance(src, str) else src
+        if not item:
+            continue
+        kind, tid = await sync._tmdb_key(item, mt)
+        if not tid:
+            continue
+        d = await tmdb.details(kind, tid)
+        if d.get("id"):
+            out.append({**tmdb.compact(d, kind), "note": note, "progress": round(pct, 3)})
+    return {"items": out[:24]}

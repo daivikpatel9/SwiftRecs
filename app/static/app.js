@@ -55,7 +55,8 @@ function card(it, opts = {}) {
       e.stopPropagation(); await rate(it, 'no'); el.remove(); toast('Got it - fewer like this'); } }, icon(IC.x)));
   el.append(h('div', { class: 'art', onclick: opts.onclick || (() => go(`#/title/${it.type}/${it.id}`)) },
       it.poster ? h('img', { src: IMG + 'w342' + it.poster, alt: '', loading: 'lazy' }) : h('div', { class: 'noart' }, it.title),
-      opts.badge ? h('span', { class: 'badge ' + (opts.badgeCls || '') }, opts.badge) : null, quick),
+      opts.badge ? h('span', { class: 'badge ' + (opts.badgeCls || '') }, opts.badge) : null, quick,
+      opts.progress ? h('span', { class: 'prog' }, h('i', { style: `width:${Math.max(4, Math.round(opts.progress * 100))}%` })) : null),
     h('div', { class: 'name', title: it.title }, it.title),
     h('div', { class: 'sub' }, opts.note || [it.year, it.type === 'tv' ? 'Series' : 'Movie'].filter(Boolean).join(' · ')));
   return el;
@@ -79,7 +80,7 @@ function rateCard(it, onChange) {
   const art = el.querySelector('.art');
   return el;
 }
-const rowEl = (row, opts) => h('section', { class: 'row' },
+const rowEl = (row, opts) => h('section', { class: 'row', 'data-row': row.id || '' },
   h('div', { class: 'rowhead' }, h('h2', {}, row.title), row.subtitle ? h('span', {}, row.subtitle) : null),
   h('div', { class: 'strip' }, row.items.map((it) => card(it, typeof opts === 'function' ? opts(it) : opts))));
 const gridEl = (items, opts) => h('div', { class: 'grid' }, items.map((it) => card(it, typeof opts === 'function' ? opts(it) : opts)));
@@ -262,13 +263,19 @@ async function viewHome(tab = 'foryou', refresh = false) {
           h('p', {}, (hero.overview || '').slice(0, 210) + ((hero.overview || '').length > 210 ? '...' : '')),
           h('div', { class: 'actions' }, h('button', { class: 'primary', onclick: () => go(`#/title/${hero.type}/${hero.id}`) }, 'View details'),
             h('span', { class: 'why' }, hero.why || '')))),
-        ...rows.map((r) => rowEl(r)));
+        ...rows.map((r) => rowEl(r, r.id === 'rewatch' ? (it) => ({ quick: false, note: it.why }) : undefined)));
+      // Continue watching always comes first, read live from Remux.
+      api('/api/continue').then(({ items }) => {
+        if (!items.length || !body.isConnected) return;
+        body.querySelector('.hero').after(rowEl({ id: 'continue', title: 'Continue watching', items },
+          (it) => ({ quick: false, note: it.note, progress: it.progress })));
+      }).catch(() => {});
       api('/api/onboarding/titles').then(({ items }) => {
         if (items.length < 6 || !body.isConnected) return;
         const strip = h('div', { class: 'strip' }, items.slice(0, 24).map((it) => rateCard(it)));
         const section = h('section', { class: 'row' }, h('div', { class: 'rowhead' }, h('h2', {}, 'Seen any of these?'),
           h('span', {}, 'Tap a poster to rate it. Every rating sharpens your picks.')), strip);
-        (body.querySelectorAll('.row')[1] || body.lastChild).after(section);
+        (body.querySelector('[data-row="top-tv"]') || body.querySelector('[data-row="top-movies"]') || body.lastChild).after(section);
       }).catch(() => {});
     } else if (tab === 'new') {
       const { rows } = await api('/api/new');

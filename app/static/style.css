@@ -83,6 +83,7 @@ main { padding-bottom: 72px; } .pad { padding: 0 var(--gutter); }
 .badge { position: absolute; left: 6px; top: 6px; font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 4px; background: rgba(16,17,20,.86); }
 .b-soon { background: #e8b339; color: #2a1e00; } .soon { color: #e8b339; font-weight: 500; }
 .b-like { background: #8fd3b4; color: #05291a; } .rated-like .art { box-shadow: 0 0 0 2px #8fd3b4; }
+.prog { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(255,255,255,.22); } .prog i { display: block; height: 100%; background: var(--accent); }
 .b-love { background: var(--good); color: #05291a; } .b-ok { background: var(--accent); color: #fff; } .b-no { background: var(--bad); color: #2b0806; }
 .rated-love .art { box-shadow: 0 0 0 2px var(--good); } .rated-ok .art { box-shadow: 0 0 0 2px var(--accent); } .rated-no .art { box-shadow: 0 0 0 2px var(--bad); } .rated-no img { opacity: .45; }
 .votes { position: absolute; inset: 0; display: grid; align-content: center; gap: 6px; padding: 10px; background: rgba(16,17,20,.9); }
