@@ -499,6 +499,7 @@ async def admin_overview(request: Request, me=Depends(admin)):
     base = str(request.base_url).rstrip("/")
     return {"users": users, "sync_minutes": config.SYNC_MINUTES, "remux_url": settings.get("remux_url"),
             "version": config.VERSION, "latest": await latest_release(), "buttons": settings.buttons(),
+            "has_omdb_key": bool(settings.get("omdb_api_key")),
             "viewings": db.one("SELECT COUNT(*) c FROM plays")["c"],
             "last_sync": db.one("SELECT MAX(synced_at) m FROM users")["m"] or 0,
             "webhook": {"url": f"{base}/webhook/remux?secret={config.WEBHOOK_SECRET}", "events": events["c"], "last": events["last"]},
@@ -1068,3 +1069,25 @@ async def admin_buttons(body: dict = Body(...), me=Depends(admin)):
     """Choose which "Open in ..." buttons everyone sees on title pages."""
     settings.put({"show_" + name: "1" if body.get(name) else "0" for name in settings.BUTTON_DEFAULTS if name in body})
     return {"ok": True, "buttons": settings.buttons()}
+
+
+@router.post("/api/admin/omdb")
+async def admin_omdb(body: dict = Body(...), me=Depends(admin)):
+    """Save (after testing) or remove the OMDb key that supplies Rotten Tomatoes, IMDb and Metacritic scores."""
+    key = str(body.get("key") or "").strip()
+    if not key:
+        settings.put({"omdb_api_key": ""})
+        return {"ok": True, "has_key": False}
+    import httpx
+    try:
+        async with httpx.AsyncClient(timeout=12) as c:
+            r = await c.get("https://www.omdbapi.com/", params={"i": "tt0111161", "apikey": key})
+        data = r.json() if r.status_code in (200, 401) else {}
+    except (httpx.HTTPError, ValueError):
+        raise HTTPException(502, "Could not reach OMDb to check the key. Try again in a moment.")
+    if data.get("Response") != "True":
+        raise HTTPException(400, "OMDb did not accept that key" + (f": {data['Error']}" if data.get("Error") else ". Check it and try again."))
+    settings.put({"omdb_api_key": key})
+    db.run("DELETE FROM tmdb_cache WHERE key LIKE 'omdb:%'")   # forget earlier misses so scores appear straight away
+    rt = next((x.get("Value") for x in data.get("Ratings") or [] if x.get("Source") == "Rotten Tomatoes"), None)
+    return {"ok": True, "has_key": True, "sample": rt}

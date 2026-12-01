@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.6 - unreleased
+
+### Added
+- A **Rotten Tomatoes scores** card in the admin panel, to add, test and remove the OMDb key in one place. Before
+  this the key could only be entered on the connection form, where it was easy to miss.
+
 ## 0.2.5 - 2026-11-30
 
 ### Added

@@ -1066,6 +1066,22 @@ async function viewAdmin() {
             catch (ex) { box.checked = !box.checked; toast(ex.message, 5000); } } });
           return h('label', { class: 'switch' }, box, h('i', {}), h('span', {}, h('b', {}, label), h('small', {}, text)));
         }))),
+      (() => {
+        const keyIn = h('input', { type: 'password', placeholder: a.has_omdb_key ? 'Key saved - paste a new one to replace it' : 'Paste your OMDb API key', autocomplete: 'off' });
+        const save = h('button', { class: 'primary', onclick: async () => {
+          if (!keyIn.value.trim()) return toast('Paste the key first');
+          save.disabled = true; save.textContent = 'Checking...';
+          try { const r = await api('/api/admin/omdb', { key: keyIn.value }); toast(r.sample ? `Key works. Test title scored ${r.sample} on Rotten Tomatoes.` : 'Key saved.', 5000); route(true); }
+          catch (ex) { toast(ex.message, 6000); save.disabled = false; save.textContent = 'Save key'; } } }, 'Save key');
+        const remove = a.has_omdb_key ? h('button', { class: 'ghost', onclick: async () => {
+          if (!await confirmBox('Remove the OMDb key?', 'Title pages will go back to showing only the TMDB score.', 'Remove key')) return;
+          await api('/api/admin/omdb', { key: '' }); toast('Key removed'); route(true); } }, 'Remove key') : null;
+        return box('Rotten Tomatoes scores', null,
+          h('p', { class: 'connline' }, h('i', { class: 'dot' + (a.has_omdb_key ? '' : ' off') }), a.has_omdb_key ? 'On: title pages show Rotten Tomatoes, IMDb and Metacritic' : 'Off: title pages show only the TMDB score'),
+          h('p', { class: 'hint' }, 'These scores come from OMDb. Get a free key at ', h('a', { class: 'link', href: 'https://www.omdbapi.com/apikey.aspx', target: '_blank', rel: 'noopener' }, 'omdbapi.com'),
+            ' (choose the free tier and confirm the email it sends), then paste it here.'),
+          h('div', { class: 'copyline' }, keyIn, save), remove);
+      })(),
       box('SwiftRecs version', null,
         h('p', { class: 'versionline' }, h('b', {}, a.version), newer(a.latest, a.version)
           ? h('span', { class: 'role admin' }, `${a.latest} available`) : h('span', { class: 'role' }, a.latest ? 'Up to date' : 'Could not check for updates')),
