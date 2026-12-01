@@ -1,0 +1,34 @@
+name: Publish release
+# Creates a GitHub Release, with notes taken from CHANGELOG.md, whenever a version tag is pushed.
+# It also fills in a release for any earlier version tag that does not have one yet.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Create missing releases
+        run: |
+          newest=$(git tag -l 'v*' | sort -V | tail -1)
+          for tag in $(git tag -l 'v*' | sort -V); do
+            if gh release view "$tag" >/dev/null 2>&1; then
+              echo "$tag already has a release"
+              continue
+            fi
+            ver=${tag#v}
+            awk -v v="$ver" '$0 ~ "^## "v" " {p=1; next} /^## / {p=0} p' CHANGELOG.md > notes.md
+            [ -s notes.md ] || echo "SwiftRecs $ver" > notes.md
+            printf '\n---\n\nDocker image: `ghcr.io/daivikpatel9/swiftrecs:%s`\n\nUnraid: update the container, or see the README to install.\n' "$ver" >> notes.md
+            if [ "$tag" = "$newest" ]; then latest=--latest; else latest=--latest=false; fi
+            gh release create "$tag" --title "SwiftRecs $ver" --notes-file notes.md --verify-tag $latest
+            echo "created release for $tag"
+          done

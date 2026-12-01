@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.1 - 2026-11-30
+
+### Added
+- Each version is now published as a GitHub Release, with its notes taken from this changelog.
+
+No changes to the app itself since 0.2.0.
+
 ## 0.2.0 - 2026-11-30
 
 ### Added
