@@ -46,6 +46,11 @@ GROUPS = [
 ]
 GROUP_BY_KEY = {g["key"]: g for g in GROUPS}
 
+# Franchises whose films mostly stand on their own, so a later, better entry is a fair first pick.
+EPISODIC = ("mission: impossible", "james bond", "dhoom", "golmaal", "housefull", "fast and the furious", "jurassic",
+            "indiana jones", "die hard", "mad max", "predator", "final destination", "conjuring", "pink panther",
+            "singham", "hera pheri", "dabangg", "tiger", "jack reacher", "jack ryan")
+
 EXPLICIT = ("thumb", "onboard", "rating")          # what the person told us directly
 HIDE_SOURCES = ("watch", "thumb", "onboard", "favorite", "rating", "abandon", "rewatch", "progress", "seen")
 YEAR = 365 * 86400
@@ -231,11 +236,81 @@ async def build(user_id, force=False):
         q = max(-1.0, min(1.0, (quality(it) - 6.4) / 1.6))
         scores[k] = 1.0 * c + 0.4 * content + 0.25 * q + lang_term
 
+    # --- franchise order -------------------------------------------------------
+    # Recommend the film this person should watch next in a series, not whichever part happens to score highest:
+    # the first one for a story told in order (Harry Potter, The Lord of the Rings), their next unseen one if they
+    # have started. For series whose films stand alone (Mission: Impossible), a clearly better later entry may lead.
+    franchise_note = {}
+    top_m = sorted([k for k in cand if k[0] == "movie"], key=lambda k: -scores[k])[:90]
+    mdets = await asyncio.gather(*[tmdb.details("movie", k[1]) for k in top_m])
+    coll_of = {k: d["belongs_to_collection"]["id"] for k, d in zip(top_m, mdets) if d.get("belongs_to_collection")}
+    cids = list(dict.fromkeys(coll_of.values()))
+    cdata = await asyncio.gather(*[tmdb.get(f"/collection/{cid}", {}, ttl=7 * tmdb.DAY) for cid in cids])
+    for cid, c in zip(cids, cdata):
+        parts = sorted([tmdb.compact(x, "movie") for x in c.get("parts") or [] if x.get("poster_path")
+                        and x.get("release_date") and x["release_date"] <= today], key=lambda x: x["date"])
+        entry = next((x for x in parts if ("movie", x["id"]) not in hidden), None)
+        if len(parts) < 2 or not entry:
+            continue
+        name = (c.get("name") or "").replace(" Collection", "")
+        members = [k for k in top_m if coll_of.get(k) == cid and k in cand]
+        if not members:
+            continue
+        best = max(members, key=lambda k: scores[k])
+        ek = ("movie", entry["id"])
+        gset = set(fold(entry["genres"]))
+        episodic = any(w in name.lower() for w in EPISODIC) or (
+            len(parts) >= 5 and not gset & {14, 878} and bool(gset & {28, 53, 80, 35, 27}))
+        keep = ek
+        # Stand-alone series: lead with the strongest unseen film, leaning modern, rather than a decades-old opener.
+        pick = max([x for x in parts if ("movie", x["id"]) not in hidden],
+                   key=lambda x: quality(x) + 0.012 * max(0, (x["year"] or 1990) - 1990)) if episodic else entry
+        if episodic and pick["id"] != entry["id"]:
+            keep = ("movie", pick["id"])
+            cand.setdefault(keep, pick)
+            scores[keep] = max(scores.get(keep, -9.0), scores[best])
+            franchise_note[keep] = f"A high point of {name} that works on its own"
+        else:
+            cand.setdefault(ek, entry)
+            scores[ek] = max(scores.get(ek, -9.0), scores[best])
+            franchise_note[ek] = f"Start of {name}" if parts[0]["id"] == entry["id"] else f"Next for you in {name}"
+        for k in members:
+            if k != keep:
+                cand.pop(k, None)   # later parts wait their turn
+
+    # Team-up films (The Avengers, Justice League) assume the earlier films of their universe. Until the person has
+    # seen a few of those, offer the universe's first unseen film in their place.
+    for kw, uname in ((180547, "the Marvel Cinematic Universe"), (229266, "the DC Extended Universe")):
+        def in_universe(d):
+            k = d.get("keywords") or {}
+            return any(x["id"] == kw for x in (k.get("keywords") or k.get("results") or []))
+        teamups = [k for k, d in zip(top_m, mdets) if k in cand and in_universe(d)
+                   and any(w in (d.get("belongs_to_collection") or {}).get("name", "") for w in ("Avengers", "Justice League"))]
+        if not teamups:
+            continue
+        films = await tmdb.discover("movie", pages=6, with_keywords=str(kw), sort_by="primary_release_date.asc",
+                                    without_genres="99", **{"vote_count.gte": 60, "with_runtime.gte": 60})
+        films = [f for f in films if f["poster"] and f["date"] and f["date"] <= today]
+        if len([f for f in films if ("movie", f["id"]) in hidden]) >= 4:
+            continue   # they know this universe well enough
+        first = next((f for f in films if ("movie", f["id"]) not in hidden), None)
+        if not first:
+            continue
+        fk = ("movie", first["id"])
+        cand.setdefault(fk, first)
+        scores[fk] = max(scores.get(fk, -9.0), max(scores[k] for k in teamups))
+        franchise_note[fk] = f"Where {uname} begins" if films[0]["id"] == first["id"] else f"Next for you in {uname}"
+        for k in teamups:
+            if k != fk:
+                cand.pop(k, None)
+
     def out(k, why=None):
         it = dict(cand[k])
         it["score"] = round(scores[k], 3)
         if why:
             it["why"] = why
+        elif k in franchise_note:
+            it["why"] = franchise_note[k]
         elif k in reason and collab[k] / cmax[k[0]] > 0.25:
             it["why"] = f"Because you liked {reason[k]}"
         else:
