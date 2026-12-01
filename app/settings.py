@@ -8,7 +8,7 @@ import os
 from . import db
 
 ENV = {"remux_url": "REMUX_URL", "remux_external_url": "REMUX_EXTERNAL_URL",
-       "remux_api_key": "REMUX_API_KEY", "tmdb_api_key": "TMDB_API_KEY"}
+       "remux_api_key": "REMUX_API_KEY", "tmdb_api_key": "TMDB_API_KEY", "omdb_api_key": "OMDB_API_KEY"}
 
 
 def get(key):

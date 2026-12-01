@@ -109,7 +109,7 @@ const TABBAR = [['#/home', 'Home', 'M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 
   ['#/discover', 'Discover', 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM21 21l-4.3-4.3'],
   ['#/catalogs', 'Catalogs', 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z'],
   ['#/history', 'History', 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2'],
-  ['#/taste', 'Me', 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0']];
+  ['#/profile', 'Me', 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0']];
 const NAV = [['#/home', 'Home'], ['#/discover', 'Discover'], ['#/catalogs', 'Catalogs'], ['#/history', 'History'], ['#/taste', 'My taste']];
 let HEAD = null;
 let SEARCHSEQ = 0;
@@ -126,17 +126,18 @@ function buildHeader() {
   search.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(run, 500); });   // waits for a pause in typing
   search.addEventListener('keydown', (e) => { if (e.key === 'Enter') { clearTimeout(timer); run(); } });
   const nav = h('nav', {});
-  const head = h('header', { class: 'top' }, h('a', { href: '#/home', class: 'brand' }, logo()), nav, search,
-    h('button', { class: 'user', title: 'Sign out', onclick: async () => { await api('/api/logout', {}); ME = null; viewLogin(); } },
-      h('b', {}, (ME?.name || '?')[0].toUpperCase()), h('span', {}, 'Sign out')));
-  return { head, nav, search, tabbar: h('nav', { class: 'tabbar', 'aria-label': 'Main' }) };
+  const back = h('button', { class: 'back ghost', 'aria-label': 'Back', title: 'Back', onclick: () => (history.length > 1 ? history.back() : go('#/home')) }, icon('M15 5l-7 7 7 7'));
+  const head = h('header', { class: 'top' }, back, h('a', { href: '#/home', class: 'brand', title: 'Home' }, logo()), nav, search,
+    h('a', { class: 'user', href: '#/profile', title: 'Your profile' }, h('b', {}, (ME?.name || '?')[0].toUpperCase()), h('span', {}, ME?.name || '')));
+  return { head, nav, search, back, tabbar: h('nav', { class: 'tabbar', 'aria-label': 'Main' }) };
 }
 function shell(...content) {
   HEAD = HEAD || buildHeader();
   const links = [...NAV, ...(ME?.is_admin ? [['#/admin', 'Admin']] : [])];
   const cur = location.hash || '#/home';
   HEAD.nav.replaceChildren(...links.map(([href, label]) => h('a', { href, class: cur.startsWith(href) ? 'on' : '' }, label)));
-  HEAD.tabbar.replaceChildren(...TABBAR.map(([href, label, d]) => h('a', { href, class: cur.startsWith(href) || (href === '#/taste' && cur.startsWith('#/admin')) ? 'on' : '' }, icon(d), h('span', {}, label))));
+  HEAD.tabbar.replaceChildren(...TABBAR.map(([href, label, d]) => h('a', { href, class: cur.startsWith(href) || (href === '#/profile' && (cur.startsWith('#/admin') || cur.startsWith('#/taste'))) ? 'on' : '' }, icon(d), h('span', {}, label))));
+  HEAD.back.hidden = cur === '#/home' || cur.startsWith('#/home/') || cur === '#/';   // nothing to go back to from the start page
   if (!cur.startsWith('#/search') && document.activeElement !== HEAD.search) HEAD.search.value = '';
   const main = h('main', {}, content);
   if (HEAD.head.parentNode === $app) { while (HEAD.head.nextSibling) HEAD.head.nextSibling.remove(); $app.append(main, HEAD.tabbar); }
@@ -152,20 +153,22 @@ async function viewSetup(editing = false) {
   const url = f('Remux address, e.g. http://192.168.1.10:3020', cur.remux_url);
   const key = f(cur.has_remux_api_key ? 'Remux API key (saved - leave blank to keep)' : 'Remux API key', '', 'password');
   const tm = f(cur.has_tmdb_api_key ? 'TMDB API key (saved - leave blank to keep)' : 'TMDB API key (free)', '', 'password');
+  const omdb = f(cur.has_omdb_api_key ? 'OMDb API key (saved - leave blank to keep)' : 'Optional: OMDb API key', '', 'password');
   const ext = f('Optional: Remux address from outside your home', cur.remux_external_url !== cur.remux_url ? cur.remux_external_url : '');
   const err = h('div', { class: 'err' });
   const btn = h('button', { class: 'primary', type: 'submit' }, 'Test and save');
   const form = h('form', { class: 'panel form', onsubmit: async (e) => {
     e.preventDefault(); btn.disabled = true; err.textContent = ''; btn.textContent = 'Checking...';
     try {
-      const r = await api('/api/setup', { remux_url: url.value, remux_api_key: key.value, tmdb_api_key: tm.value, remux_external_url: ext.value });
+      const r = await api('/api/setup', { remux_url: url.value, remux_api_key: key.value, tmdb_api_key: tm.value, omdb_api_key: omdb.value, remux_external_url: ext.value });
       CFG.configured = true; toast(`Connected. Found ${r.users} Remux users.`);
       editing ? go('#/admin') : viewLogin();
     } catch (ex) { err.textContent = ex.message; }
     btn.disabled = false; btn.textContent = 'Test and save';
   } }, h('h1', {}, logo()), h('p', { class: 'dim' }, editing ? 'Connection settings' : 'Connect SwiftRecs to your Remux server to get started.'),
     url, h('p', { class: 'hint' }, 'Create the API key in the Remux dashboard under API keys. It lets SwiftRecs read watch history for every user.'), key,
-    h('p', { class: 'hint' }, 'A free TMDB key supplies posters, details and discovery.'), tm, ext, err, btn,
+    h('p', { class: 'hint' }, 'A free TMDB key supplies posters, details and discovery.'), tm,
+    h('p', { class: 'hint' }, 'A free OMDb key (omdbapi.com) adds Rotten Tomatoes, IMDb and Metacritic scores to title pages. Leave blank to skip.'), omdb, ext, err, btn,
     editing ? h('button', { class: 'ghost', type: 'button', onclick: () => go('#/admin') }, 'Cancel') : null);
   $app.replaceChildren(h('div', { class: 'center' }, form));
 }
@@ -324,24 +327,119 @@ async function viewHome(tab = 'foryou', refresh = false) {
         h('div', { class: 'sub' }, [it.year, it.type === 'tv' ? 'Series' : 'Movie', langName(it.lang)].filter(Boolean).join(' · ')))))
         : empty('No trailers found'));
     } else if (tab === 'stats') {
-      const s = await api('/api/stats');
-      const tile = (n, label) => h('div', { class: 'tile' }, h('b', {}, String(n)), h('span', {}, label));
-      const bars = (title, list) => h('div', { class: 'panel' }, h('h3', {}, title), list.length ? list.map((x) => h('div', { class: 'meter' },
-        h('span', {}, x.name), h('span', { class: 'track' }, h('i', { style: `width:${Math.round(x.n / Math.max(...list.map((y) => y.n)) * 100)}%` })),
-        h('span', { class: 'dim' }, String(x.n)))) : h('p', { class: 'dim' }, 'Not enough data yet'));
-      body.replaceChildren(h('div', { class: 'pad' },
-        h('div', { class: 'tiles' }, tile(s.titles, 'titles in your profile'), tile(s.movies, 'movies'), tile(s.shows, 'series'),
-          tile(s.episodes, 'episodes watched'), tile(s.hours, 'hours watched in Remux')),
-        h('div', { class: 'cols' }, bars('Genres', s.genres), bars('Languages', s.languages), bars('Decades', s.decades),
-          bars('Actors you keep watching', s.actors), bars('Directors you keep watching', s.directors)),
-        h('p', { class: 'hint' }, 'Hours and episodes count only what was played in Remux. Titles you rated or marked as seen count towards the rest.')));
+      await renderStats(body);
     }
   } catch (ex) { body.replaceChildren(empty('Could not load this', ex.message)); }
 }
+// ------------------------------------------------------------------ stats
+async function renderStats(body) {
+  const s = await api('/api/stats');
+  const DAY = 86400000, now = new Date();
+  const dayKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const RANGES = [['all', 'All time'], ['year', String(now.getFullYear())], ['90', 'Last 90 days'], ['30', 'Last 30 days']];
+  let range = 'all';
+  const out = h('div', {});
+  const plural = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? '' : (w.endsWith('s') ? 'es' : 's')}`;
+  // One vertical bar chart: thin rounded bars on a shared baseline, value on hover and above the tallest.
+  const columns = (data, opts = {}) => {
+    const max = Math.max(1, ...data.map((d) => d.v));
+    return h('div', { class: 'cols-chart' + (opts.dense ? ' dense' : '') }, data.map((d) => h('div', { class: 'col', title: `${d.full || d.label}: ${opts.fmt ? opts.fmt(d.v) : d.v}` },
+      h('span', { class: 'val' + (d.v === max && d.v ? ' peak' : '') }, d.v ? (opts.fmt ? opts.fmt(d.v) : d.v) : ''),
+      h('i', { style: `height:${d.v ? Math.max(3, Math.round(d.v / max * 100)) : 0}%` }), h('span', { class: 'lab' }, d.label))));
+  };
+  const hbars = (list) => { const max = Math.max(1, ...list.map((x) => x.n)); const total = list.reduce((a, x) => a + x.n, 0) || 1;
+    return h('div', { class: 'hbars' }, list.map((x) => h('div', { class: 'hbar', title: `${x.name}: ${x.n}` }, h('span', { class: 'nm' }, x.name),
+      h('span', { class: 'track' }, h('i', { style: `width:${Math.max(2, Math.round(x.n / max * 100))}%` })), h('span', { class: 'n' }, String(x.n)),
+      h('span', { class: 'pc' }, Math.round(x.n / total * 100) + '%')))); };
+  const card = (title, sub, ...kids) => h('section', { class: 'statcard' }, h('header', {}, h('h3', {}, title), sub ? h('span', {}, sub) : null), kids);
+  const people = (list) => h('div', { class: 'faces' }, list.map((p) => h('a', { class: 'face', href: `#/person/${p.id}`, title: `${p.name}: ${p.n} titles` },
+    p.photo ? h('img', { src: IMG + 'w185' + p.photo, alt: '', loading: 'lazy' }) : h('span', { class: 'ph' }, p.name[0]), h('b', {}, p.name), h('small', {}, `${p.n} titles`))));
+
+  const paint = () => {
+    const since = range === 'all' ? 0 : range === 'year' ? new Date(now.getFullYear(), 0, 1).getTime() : Date.now() - (+range) * DAY;
+    const plays = s.plays.filter((p) => p[0] * 1000 >= since);
+    const minutes = plays.reduce((a, p) => a + (p[3] || 0), 0);
+    const days = new Set(plays.map((p) => dayKey(new Date(p[0] * 1000))));
+    // streaks: runs of consecutive days with at least one viewing
+    const sorted = [...days].sort(); let best = 0, run = 0, prev = null;
+    for (const k of sorted) { const d = new Date(k + 'T12:00:00').getTime(); run = prev !== null && Math.round((d - prev) / DAY) === 1 ? run + 1 : 1; best = Math.max(best, run); prev = d; }
+    let current = 0; for (let d = new Date(now); days.has(dayKey(d)) || (current === 0 && dayKey(d) === dayKey(now) && days.has(dayKey(new Date(d.getTime() - DAY)))); d = new Date(d.getTime() - DAY)) { if (days.has(dayKey(d))) current++; }
+    const tile = (big, label, sub) => h('div', { class: 'stat' }, h('b', {}, big), h('span', {}, label), sub ? h('small', {}, sub) : null);
+    const hrs = minutes / 60;
+    // activity over time: months for long ranges, days for the last 30
+    let series;
+    if (range === '30') {
+      series = Array.from({ length: 30 }, (_, i) => { const d = new Date(Date.now() - (29 - i) * DAY); const k = dayKey(d);
+        return { label: d.getDate() === 1 || i === 0 || i === 29 ? `${d.getDate()}/${d.getMonth() + 1}` : '', full: d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' }), v: plays.filter((p) => dayKey(new Date(p[0] * 1000)) === k).length }; });
+    } else {
+      const first = plays.length ? new Date(Math.min(...plays.map((p) => p[0])) * 1000) : now;
+      const span = range === 'all' ? Math.min(24, Math.max(12, (now.getFullYear() - first.getFullYear()) * 12 + now.getMonth() - first.getMonth() + 1)) : range === 'year' ? now.getMonth() + 1 : 3;
+      series = Array.from({ length: span }, (_, i) => { const d = new Date(now.getFullYear(), now.getMonth() - (span - 1 - i), 1);
+        return { label: d.toLocaleDateString(undefined, { month: 'short' }) + (d.getMonth() === 0 || i === 0 ? ` ${String(d.getFullYear()).slice(2)}` : ''), full: d.toLocaleDateString(undefined, { month: 'long', year: 'numeric' }),
+          v: plays.filter((p) => { const q = new Date(p[0] * 1000); return q.getFullYear() === d.getFullYear() && q.getMonth() === d.getMonth(); }).length }; });
+    }
+    const WD = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    const weekdays = WD.map((label, i) => ({ label, v: plays.filter((p) => (new Date(p[0] * 1000).getDay() + 6) % 7 === i).length }));
+    const hours = Array.from({ length: 24 }, (_, i) => ({ label: i % 6 === 0 ? `${i}:00` : '', full: `${i}:00-${i}:59`, v: plays.filter((p) => new Date(p[0] * 1000).getHours() === i).length }));
+    // calendar: the last 26 weeks, one cell per day, darker red = more viewings
+    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7) - 25 * 7);
+    const byDay = {}; s.plays.forEach((p) => { const k = dayKey(new Date(p[0] * 1000)); byDay[k] = (byDay[k] || 0) + 1; });
+    const peak = Math.max(1, ...Object.values(byDay));
+    const cells = Array.from({ length: 26 * 7 }, (_, i) => { const d = new Date(start.getTime() + i * DAY + 3600000); const k = dayKey(d); const v = byDay[k] || 0;
+      return d > now ? h('i', { class: 'future' }) : h('i', { class: 'l' + (v ? Math.min(4, Math.ceil(v / peak * 4)) : 0), title: `${d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}: ${plural(v, 'viewing')}` }); });
+    const rated = s.ratings.love + s.ratings.like + s.ratings.ok + s.ratings.no;
+    const R = [['love', 'Loved'], ['like', 'Liked'], ['ok', 'Fine'], ['no', 'Not for me']];
+    out.replaceChildren(
+      h('div', { class: 'stats-hero' },
+        tile(hrs >= 10 ? Math.round(hrs).toLocaleString() : hrs.toFixed(1), 'hours watched', hrs >= 48 ? `about ${(hrs / 24).toFixed(1)} days` : null),
+        tile(plays.length.toLocaleString(), 'viewings', [[`film`, 'm'], [`episode`, 'e'], [`full series`, 's']].map(([w, k]) => [plays.filter((p) => p[1] === k).length, w]).filter(([n]) => n).map(([n, w]) => `${n} ${w}${n === 1 || w === 'full series' ? '' : 's'}`).join(', ') || null),
+        tile(new Set(plays.map((p) => p[2])).size.toLocaleString(), 'different titles', range === 'all' ? `${s.titles} in your profile` : null),
+        tile(days.size.toLocaleString(), 'days with a viewing', null),
+        tile(String(best), 'longest streak', best === 1 ? 'day' : 'days in a row'),
+        tile(String(current), 'current streak', current ? 'keep it going' : 'watch something today')),
+      plays.length ? h('div', { class: 'statgrid' },
+        h('div', { class: 'wide' }, card(range === '30' ? 'Viewings per day' : 'Viewings per month', null, columns(series, { dense: series.length > 14 }))),
+        card('By day of the week', null, columns(weekdays)),
+        card('By time of day', 'your local time', columns(hours, { dense: true })),
+        h('div', { class: 'wide' }, card('Viewing calendar', 'last 26 weeks', h('div', { class: 'heat' }, h('div', { class: 'heatdays' }, ['Mon', '', 'Wed', '', 'Fri', '', 'Sun'].map((d) => h('span', {}, d))), h('div', { class: 'heatgrid' }, cells)),
+          h('div', { class: 'heatkey' }, 'Fewer', [0, 1, 2, 3, 4].map((l) => h('i', { class: 'l' + l })), 'More'))))
+        : empty('No viewings in this period', s.plays.length ? 'Try a longer range.' : 'Viewings appear here once something is finished in Remux or logged on a title page.'),
+      h('h2', { class: 'section pad0' }, 'Your taste', h('small', { class: 'dim' }, '  from everything you have watched and rated')),
+      h('div', { class: 'statgrid' },
+        card('Genres', null, s.genres.length ? hbars(s.genres) : h('p', { class: 'dim' }, 'Not enough data yet')),
+        card('Languages', null, s.languages.length ? hbars(s.languages) : h('p', { class: 'dim' }, 'Not enough data yet')),
+        card('Decades', null, s.decades.length ? columns(s.decades.map((d) => ({ label: d.name.slice(2), full: d.name, v: d.n }))) : h('p', { class: 'dim' }, 'Not enough data yet')),
+        card('How you rate', rated ? `${rated} rated` : null, rated ? hbars(R.map(([k, name]) => ({ name, n: s.ratings[k] }))) : h('p', { class: 'dim' }, 'Rate a few titles in My taste'))),
+      s.actors.length ? card('Actors you keep watching', null, people(s.actors)) : null,
+      s.directors.length ? card('Directors you keep watching', null, people(s.directors)) : null,
+      s.rewatched.length ? rowEl({ title: 'Most rewatched', items: s.rewatched }, (it) => ({ quick: false, note: `Watched ${it.count} times` })) : null,
+      s.recent.length ? rowEl({ title: 'Recently watched', items: s.recent }, (it) => ({ quick: false, note: monthYear(it.ts) })) : null,
+      s.undated ? h('p', { class: 'hint pad0' }, `${plural(s.undated, 'viewing')} without a date ${s.undated === 1 ? 'is' : 'are'} not shown in the charts.`) : '');
+  };
+  const seg = h('div', { class: 'segmented' }, RANGES.map(([k, label]) => { const a = h('a', { href: 'javascript:void 0', class: k === range ? 'on' : '', onclick: () => {
+    range = k; [...a.parentNode.children].forEach((c) => c.classList.toggle('on', c === a)); paint(); } }, label); return a; }));
+  body.replaceChildren(h('div', { class: 'pad statspage' }, h('div', { class: 'statshead' }, h('h1', {}, 'Your stats'), seg), out));
+  paint();
+}
+
 function playTrailer(key, title) {
   $modal.replaceChildren(h('div', { class: 'video' }, h('iframe', { src: `https://www.youtube-nocookie.com/embed/${key}?autoplay=1&rel=0`, title,
     allow: 'autoplay; encrypted-media; fullscreen', allowfullscreen: true })));
   $modal.hidden = false;
+}
+function confirmBox(title, text, okLabel = 'Confirm', typed = '') {
+  return new Promise((resolve) => {
+    const done = (v) => { closeModal(); resolve(v); };
+    const ok = h('button', { class: 'primary', disabled: !!typed, onclick: () => done(true) }, okLabel);
+    const input = typed ? h('input', { type: 'text', placeholder: `Type ${typed} to confirm`, autocomplete: 'off', oninput: () => (ok.disabled = input.value.trim().toLowerCase() !== typed.toLowerCase()) }) : null;
+    $modal.replaceChildren(h('div', { class: 'dialog', role: 'dialog', 'aria-modal': 'true' }, h('h2', {}, title), h('p', { class: 'dim' }, text), input || '',
+      h('div', { class: 'actions' }, h('button', { onclick: () => done(false) }, 'Cancel'), ok)));
+    $modal.hidden = false; (input || ok).focus();
+  });
+}
+async function signOut() {
+  if (!await confirmBox('Sign out?', 'You will need your Remux username and password to sign back in.', 'Sign out')) return;
+  await api('/api/logout', {}); ME = null; viewLogin();
 }
 function closeModal() { $modal.hidden = true; $modal.replaceChildren(); }
 $modal.addEventListener('click', (e) => { if (e.target === $modal) closeModal(); });
@@ -457,6 +555,14 @@ async function viewTitle(type, id) {
     draw();
   };
   paintWatch();
+  const sc = x.scores || {};
+  const chip = (label, value, cls = '') => (value ? h('span', { class: 'scorechip ' + cls, title: label }, h('small', {}, label), h('b', {}, value)) : null);
+  const scores = h('div', { class: 'scores' }, chip('TMDB', t.vote ? t.vote.toFixed(1) : null),
+    chip('Rotten Tomatoes', sc.rt, sc.rt ? (parseInt(sc.rt, 10) >= 60 ? 'fresh' : 'rotten') : ''), chip('IMDb', sc.imdb), chip('Metacritic', sc.metacritic));
+  const universes = x.franchises.length ? h('div', { class: 'universes' }, x.franchises.map((f) => h('a', { class: 'universe', href: `#/franchise/${f.kind}/${f.id}` },
+    h('span', { class: 'glyph' }, icon(f.kind === 'universe' ? 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.8 2.6 2.8 15.400 0 18M12 3c-2.800 2.600-2.800 15.400 0 18' : 'M4 6h12v12H4zM8 3h12v12')),
+    h('span', { class: 'txt' }, h('small', {}, f.kind === 'universe' ? 'Part of a universe' : 'Part of a film series'), h('b', {}, f.name), h('em', {}, 'See every title in order')),
+    icon('M9 5l7 7-7 7')))) : null;
   const panel = h('div', { class: 'devicepanel' });
   // Series: "which episode are you up to?" - sets where Play starts and counts as watching it.
   let upto = null;
@@ -489,8 +595,9 @@ async function viewTitle(type, id) {
       h('div', { class: 'info' },
         h('h1', {}, t.title), t.tagline ? h('p', { class: 'tagline' }, t.tagline) : null,
         unreleased(t) ? h('p', { class: 'soon' }, `Not released yet. Expected ${day(t.date)}.`) : null,
-        h('div', { class: 'facts' }, facts.map((f) => h('span', {}, String(f))), t.vote ? h('span', { class: 'score' }, t.vote.toFixed(1), h('small', {}, ' / 10')) : null),
+        h('div', { class: 'facts' }, facts.map((f) => h('span', {}, String(f)))), scores,
         h('div', { class: 'chips small' }, t.genre_names.map((g) => h('span', { class: 'chip' }, g))),
+        universes,
         h('div', { class: 'actions' },
           h('button', { class: 'primary', onclick: () => showDevices(t, panel) }, 'Play on...'),
           h('button', { onclick: (e) => openInRemux(t, e.currentTarget) }, 'Open in Remux'),
@@ -498,8 +605,7 @@ async function viewTitle(type, id) {
         panel, upto, h('p', { class: 'overview' }, t.overview || 'No description available.'),
         h('dl', { class: 'credits' }, x.makers.length ? [h('dt', {}, t.type === 'tv' ? 'Created by' : 'Director'),
           h('dd', {}, x.makers.map((m, i) => [i ? ', ' : '', h('a', { class: 'link', href: `#/person/${m.id}` }, m.name)]))] : null,
-          x.franchises.length ? [h('dt', {}, 'Part of'), h('dd', {}, x.franchises.map((f, i) => [i ? ', ' : '', h('a', { class: 'link', href: `#/franchise/${f.kind}/${f.id}` }, f.name)]),
-            h('span', { class: 'dim' }, '  - see every title in order'))] : null))),
+          null))),
     x.trailer ? h('section', { class: 'pad' }, h('div', { class: 'rowhead flat' }, h('h2', {}, 'Trailer')),
       h('div', { class: 'video inline' }, h('iframe', { src: `https://www.youtube-nocookie.com/embed/${x.trailer}?rel=0`, title: `${t.title} trailer`,
         loading: 'lazy', allow: 'encrypted-media; fullscreen; picture-in-picture', allowfullscreen: true }))) : null,
@@ -658,7 +764,8 @@ async function viewCatalogs(kind, id) {
       c.remux.length ? c.remux.map((v) => link('remux', v.id, v.name)) : h('p', { class: 'hint' }, 'No libraries visible to your account.'),
       h('h3', {}, 'Universes'), uni.items.map((u) => h('a', { href: `#/franchise/universe/${u.id}` }, u.name)),
       h('h3', {}, 'My lists'), c.lists.map((l) => h('div', { class: 'listlink' }, link('list', l.id, l.name),
-        h('button', { class: 'ghost', title: 'Remove list', onclick: async () => { await api('/api/catalogs/lists/remove', { id: l.id }); location.hash = '#/catalogs'; route(true); } }, icon(IC.x)))),
+        h('button', { class: 'ghost', title: 'Remove list', onclick: async () => { if (!await confirmBox(`Remove "${l.name}"?`, 'The list is removed from your catalogs. You can add it again with its address.', 'Remove list')) return;
+          await api('/api/catalogs/lists/remove', { id: l.id }); location.hash = '#/catalogs'; route(true); } }, icon(IC.x)))),
       h('p', { class: 'hint' }, 'Add any public MDBList list. Only you see your lists.'), add),
     h('div', { class: 'catmain' }, cur ? [head, grid, h('div', { class: 'centerline' }, more)] : empty('Pick a catalog', 'Choose a library on the left or add a list.'))));
   if (cur) { grid.append(spinner()); load(); }
@@ -773,8 +880,7 @@ async function viewTaste() {
       (ME.dub?.enabled ? ' You watch dubbed content, so titles from any language can appear.' : '')),
     h('div', { class: 'actions' }, h('button', { class: 'primary', onclick: () => viewOnboarding(3) }, 'Rate more titles'),
       h('button', { onclick: () => go('#/taste/history') }, 'Rate from my history'),
-      ME.is_admin ? h('button', { class: 'mobileonly', onclick: () => go('#/admin') }, 'Admin') : null,
-      h('button', { class: 'mobileonly', onclick: async () => { await api('/api/logout', {}); ME = null; viewLogin(); } }, 'Sign out'),
+
       h('button', { onclick: () => viewOnboarding(1) }, 'Languages, dubs and moods'), h('button', { onclick: () => { location.hash = '#/home'; viewHome('foryou', true); } }, 'Rebuild my picks')),
     h('div', { class: 'cols' },
       h('div', { class: 'panel' }, h('h3', {}, 'Language mix'), p.profile.languages?.length ? p.profile.languages.map((l) => meter(l.name, l.share)) : h('p', { class: 'dim' }, 'Not set yet')),
@@ -782,6 +888,25 @@ async function viewTaste() {
     loved.length ? rowEl({ title: 'Loved', items: loved }, { quick: false }) : null,
     likedOnes.length ? rowEl({ title: 'Liked', items: likedOnes }, { quick: false }) : null,
     no.length ? rowEl({ title: 'Not for you', items: no }, { quick: false }) : null));
+}
+
+// ------------------------------------------------------------------ profile
+async function viewProfile() {
+  const link = (href, title, text) => h('a', { class: 'linkcard', href }, h('span', {}, h('b', {}, title), h('small', {}, text)), icon('M9 5l7 7-7 7'));
+  shell(h('div', { class: 'pad profilepage' },
+    h('div', { class: 'profilehead' }, h('span', { class: 'avatar big' + (ME.is_admin ? ' gold' : '') }, (ME.name || '?')[0].toUpperCase()),
+      h('div', {}, h('h1', {}, ME.name), h('span', { class: 'role' + (ME.is_admin ? ' admin' : '') }, ME.is_admin ? 'Admin' : 'Viewer'),
+        h('p', { class: 'dim' }, 'Signed in with your Remux account.'))),
+    h('div', { class: 'linkgrid' },
+      link('#/taste', 'My taste', 'Languages, moods and the titles that shape your picks'),
+      link('#/taste/history', 'Rate from my history', 'Tell SwiftRecs how you felt about what you have watched'),
+      link('#/history', 'History', 'Everything you have watched and rated'),
+      link('#/home/stats', 'Stats', 'Hours, streaks and what you watch most'),
+      link('#/home/following', 'Your stuff', 'New episodes and the franchises you follow'),
+      ME.is_admin ? link('#/admin', 'Admin', 'People, the Remux connection and maintenance') : null),
+    h('section', { class: 'statcard' }, h('header', {}, h('h3', {}, 'Account')),
+      h('p', { class: 'hint' }, 'Signing out only affects this browser profile. Your taste and history are kept.'),
+      h('div', { class: 'actions' }, h('button', { onclick: signOut }, 'Sign out')))));
 }
 
 // ------------------------------------------------------------------ rate what you have already watched
@@ -812,28 +937,46 @@ async function viewRateHistory() {
 async function viewAdmin() {
   const main = shell(spinner());
   let a;
-  try { a = await api('/api/admin/overview'); } catch (ex) { return main.replaceChildren(empty('Administrators only', ex.message)); }
-  const act = (label, path, done, body = {}) => { const b = h('button', { onclick: async () => {
+  try { a = await api('/api/admin/overview'); } catch (ex) { return main.replaceChildren(empty('Admins only', ex.message)); }
+  const act = (label, path, done, body = {}, cls = '', ask = null) => { const b = h('button', { class: cls, onclick: async () => {
+    if (ask && !await confirmBox(...ask)) return;
     b.disabled = true; const old = b.textContent; b.textContent = 'Working...';
     try { await api(path, body); toast(done); route(true); } catch (ex) { toast(ex.message, 5000); b.disabled = false; b.textContent = old; } } }, label); return b; };
+  const tile = (big, label, sub) => h('div', { class: 'stat' }, h('b', {}, String(big)), h('span', {}, label), sub ? h('small', {}, sub) : null);
   const hook = h('input', { type: 'text', readonly: true, value: a.webhook.url, onclick: (e) => e.target.select() });
-  main.replaceChildren(h('div', { class: 'pad' }, h('h1', { class: 'pagetitle' }, 'Admin'),
-    h('div', { class: 'cols' },
-      h('div', { class: 'panel' }, h('h3', {}, 'Remux connection'), h('p', {}, a.remux_url), h('p', { class: 'hint' }, `Watch history is read every ${a.sync_minutes} minutes.`),
-        h('div', { class: 'actions' }, h('button', { onclick: () => viewSetup(true) }, 'Change connection'), act('Read history now', '/api/admin/sync', 'History read from Remux'))),
-      h('div', { class: 'panel' }, h('h3', {}, 'Recommendations'), h('p', { class: 'hint' }, `Picks rebuild automatically when someone's taste changes. ${a.cache_entries} cached TMDB lookups.`),
-        h('div', { class: 'actions' }, act('Rebuild everyone\'s picks', '/api/admin/rebuild', 'Picks will rebuild on next visit'))),
-      h('div', { class: 'panel' }, h('h3', {}, 'Instant updates (optional)'),
-        h('p', { class: 'hint' }, 'Add this address as a webhook in the Remux dashboard for the PlaybackStop and UserDataSaved events, sending all properties. It makes updates immediate and counts rewatches.'),
-        hook, h('p', { class: 'hint' }, a.webhook.events ? `${a.webhook.events} events received, last on ${day(a.webhook.last)}.` : 'No events received yet.'))),
-    h('h2', { class: 'section' }, 'People'),
-    h('div', { class: 'tablewrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['Name', 'Role', 'Taste setup', 'Watched', 'Favourites', 'Told us', 'Languages', 'Last read', ''].map((c) => h('th', {}, c)))),
-      h('tbody', {}, a.users.map((u) => h('tr', {}, h('td', {}, h('b', {}, u.name)), h('td', {}, u.is_admin ? 'Admin' : 'Viewer'),
-        h('td', {}, u.onboarded ? 'Done' : (u.signed_in ? 'Started' : 'Not yet')), h('td', {}, String(u.watched)), h('td', {}, String(u.favorites)), h('td', {}, String(u.told_us)),
-        h('td', {}, u.languages.map(langName).join(', ') || '-'), h('td', {}, u.synced_at ? day(u.synced_at) : '-'),
-        h('td', {}, h('button', { class: 'ghost', onclick: async () => {
-          if (!confirm(`Clear ${u.name}'s taste answers and feedback? Their Remux history is read again automatically.`)) return;
-          await api('/api/admin/reset-user', { user_id: u.id }); toast('Cleared'); route(true); } }, 'Reset taste')))))))));
+  const copy = h('button', { onclick: async () => { try { await navigator.clipboard.writeText(a.webhook.url); toast('Address copied'); } catch { hook.select(); } } }, 'Copy');
+  const box = (title, text, ...kids) => h('section', { class: 'statcard' }, h('header', {}, h('h3', {}, title)), text ? h('p', { class: 'hint' }, text) : null, kids);
+  const person = (u) => h('div', { class: 'personrow' },
+    h('span', { class: 'avatar' + (u.is_admin ? ' gold' : '') }, (u.name || '?')[0].toUpperCase()),
+    h('div', { class: 'who' }, h('b', {}, u.name, u.me ? h('small', {}, '  you') : null),
+      h('small', {}, [u.onboarded ? 'Taste set up' : (u.signed_in ? 'Signed in, taste not set up' : 'Has not signed in'),
+        `${u.watched} watched`, `${u.rated} rated`, `${u.viewings} viewings logged`, u.languages.map(langName).join(', ') || null,
+        u.synced_at ? `history read ${day(u.synced_at)}` : null].filter(Boolean).join('  ·  '))),
+    h('span', { class: 'role' + (u.is_admin ? ' admin' : '') }, u.is_admin ? 'Admin' : 'Viewer'),
+    h('div', { class: 'rowactions' },
+      u.is_admin ? (u.me && a.users.filter((x) => x.is_admin).length === 1 ? null : act('Remove admin', '/api/admin/set-admin', `${u.name} is now a viewer`, { user_id: u.id, admin: false }, 'ghost',
+          [`Remove admin from ${u.name}?`, 'They will no longer be able to open this page or change the connection.', 'Remove admin']))
+        : act('Make admin', '/api/admin/set-admin', `${u.name} is now an admin`, { user_id: u.id, admin: true }, '',
+          [`Make ${u.name} an admin?`, 'Admins can change the Remux connection, reset anyone\'s taste and manage other admins.', 'Make admin']),
+      h('button', { class: 'ghost', onclick: async () => {
+        if (!await confirmBox(`Reset ${u.name}'s taste?`, `This permanently clears their languages, moods, every rating and their logged viewings in SwiftRecs. It cannot be undone. Their Remux history is read again automatically.`, 'Reset taste', u.name)) return;
+        await api('/api/admin/reset-user', { user_id: u.id }); toast('Cleared'); route(true); } }, 'Reset taste')));
+  main.replaceChildren(h('div', { class: 'pad adminpage' },
+    h('div', { class: 'statshead' }, h('h1', {}, 'Admin')),
+    h('div', { class: 'stats-hero' }, tile(a.users.length, 'people on Remux', `${a.users.filter((u) => u.signed_in).length} signed in here`),
+      tile(a.users.filter((u) => u.onboarded).length, 'taste profiles set up'), tile(a.viewings.toLocaleString(), 'viewings logged'),
+      tile(a.last_sync ? new Date(a.last_sync * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '-', 'last history read', `every ${a.sync_minutes} minutes`)),
+    h('div', { class: 'statgrid' },
+      box('Remux connection', null, h('p', { class: 'connline' }, h('i', { class: 'dot' }), a.remux_url),
+        h('div', { class: 'actions' }, h('button', { onclick: async () => { if (await confirmBox('Change the connection?', 'A wrong address or key stops sign-in and history for everyone until it is corrected. The new details are tested before they are saved.', 'Continue')) viewSetup(true); } }, 'Change connection'), act('Read history now', '/api/admin/sync', 'History read from Remux'))),
+      box('Recommendations', `Picks rebuild on their own whenever someone's taste changes. ${a.cache_entries.toLocaleString()} TMDB lookups are cached.`,
+        h('div', { class: 'actions' }, act("Rebuild everyone's picks", '/api/admin/rebuild', 'Picks will rebuild on next visit', {}, '', ['Rebuild everyone\'s picks?', 'Nothing is lost. Each person\'s home page takes a few seconds longer the next time they open it.', 'Rebuild']))),
+      h('div', { class: 'wide' }, box('Instant updates (optional)',
+        'Add this address as a webhook in the Remux dashboard for the PlaybackStop and UserDataSaved events, sending all properties. Updates become immediate instead of waiting for the next history read.',
+        h('div', { class: 'copyline' }, hook, copy),
+        h('p', { class: 'hint' }, a.webhook.events ? `${a.webhook.events} events received, last on ${day(a.webhook.last)}.` : 'No events received yet.')))),
+    h('h2', { class: 'section pad0' }, 'People', h('small', { class: 'dim' }, '  the first person to sign in is the admin; admins can add more here')),
+    h('div', { class: 'peoplelist' }, a.users.map(person))));
 }
 
 // ------------------------------------------------------------------ router + boot
@@ -849,6 +992,7 @@ function route(force) {
   if (page === 'history') return viewHistory();
   if (page === 'taste') return a === 'history' ? viewRateHistory() : viewTaste();
   if (page === 'admin') return viewAdmin();
+  if (page === 'profile') return viewProfile();
   if (page === 'title' && a && b) return viewTitle(a, b);
   if (page === 'search' && a) return viewSearch(decodeURIComponent(a));
   viewHome('foryou');

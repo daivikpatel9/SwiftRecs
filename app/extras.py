@@ -16,7 +16,7 @@ COOKIE = "swiftrecs_session"
 
 def current(request: Request):
     sid = request.cookies.get(COOKIE)
-    row = db.one("SELECT s.user_id, s.remux_token, u.name, u.is_admin, u.onboarded, u.langs, u.groups, u.dub "
+    row = db.one("SELECT s.user_id, s.remux_token, u.name, u.is_admin, u.app_admin, u.onboarded, u.langs, u.groups, u.dub "
                  "FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.sid = ?", (sid,)) if sid else None
     if not row:
         raise HTTPException(401, "Not signed in")
@@ -24,8 +24,8 @@ def current(request: Request):
 
 
 def admin(me=Depends(current)):
-    if not me["is_admin"]:
-        raise HTTPException(403, "Administrators only")
+    if not me["app_admin"]:
+        raise HTTPException(403, "Admins only")
     return me
 
 
@@ -231,7 +231,7 @@ async def title_extra(media_type: str, tmdb_id: int, me=Depends(current)):
         (me["user_id"], media_type, tmdb_id))]
     return {"trailer": pick_trailer(vids), "cast": cast, "activity": mine, "plays": plays,
             "similar": await ranked(me, similar, hide=False, limit=14, by_score=False),
-            "collection": (d.get("belongs_to_collection") or {}).get("name"), "franchises": franchise_links(d),
+            "collection": (d.get("belongs_to_collection") or {}).get("name"), "franchises": franchise_links(d), "scores": await outside_scores(d),
             "season_list": [{"n": s["season_number"], "episodes": s.get("episode_count") or 0} for s in d.get("seasons") or []
                             if s.get("season_number") and s.get("episode_count")] if media_type == "tv" else [],
             "progress": saved_progress(me["user_id"], tmdb_id) if media_type == "tv" else None,
@@ -410,28 +410,33 @@ async def history(me=Depends(current)):
 
 @router.get("/api/stats")
 async def stats(me=Depends(current)):
-    rows = db.q("SELECT media_type, tmdb_id, source, detail, ts FROM signals WHERE user_id=? AND source IN "
-                "('watch','rewatch','seen','favorite','onboard','progress')", (me["user_id"],))
+    """Everything the Stats page draws. Time-based charts are computed in the browser from `plays`, so they use
+    the viewer's own time zone and can be re-cut by date range without another request."""
+    uid = me["user_id"]
+    rows = db.q("SELECT media_type, tmdb_id, source, weight, detail, ts FROM signals WHERE user_id=? AND source IN "
+                "('watch','rewatch','seen','favorite','onboard','thumb','progress','manual_progress')", (uid,))
     keys = {}
     for r in rows:
         keys.setdefault((r["media_type"], r["tmdb_id"]), []).append(r)
-    dets = await asyncio.gather(*[tmdb.details(k[0], k[1]) for k in keys])
-    genres, langs, decades, actors, directors = Counter(), Counter(), Counter(), Counter(), Counter()
-    minutes, movies, shows, episodes = 0, 0, 0, 0
-    for (k, rs), d in zip(keys.items(), dets):
+    play_rows = db.q("SELECT media_type, tmdb_id, season, episode, ts FROM plays WHERE user_id=? ORDER BY ts DESC LIMIT 20000", (uid,))
+    for r in play_rows:
+        keys.setdefault((r["media_type"], r["tmdb_id"]), [])
+    order = list(keys)
+    dets = dict(zip(order, await asyncio.gather(*[tmdb.details(k[0], k[1]) for k in order])))
+
+    genres, langs, decades = Counter(), Counter(), Counter()
+    actors, directors, people = Counter(), Counter(), {}
+    ratings = Counter()
+    for k, rs in keys.items():
+        d = dets[k]
         if not d.get("id"):
             continue
-        watched = [r for r in rs if r["source"] == "watch"]
-        if k[0] == "movie":
-            movies += 1
-            if watched:
-                minutes += d.get("runtime") or 0
-        else:
-            shows += 1
-            for r in watched:
-                n = int((re.match(r"(\d+)", r["detail"] or "") or [0, 0])[1])
-                episodes += n
-                minutes += n * ((d.get("episode_run_time") or [40])[0] or 40)
+        explicit = [r for r in rs if r["source"] in ("onboard", "thumb")]
+        if explicit:
+            w = max(explicit, key=lambda r: r["ts"])["weight"]
+            ratings["love" if w >= 0.8 else "like" if w >= 0.5 else "no" if w < 0 else "ok"] += 1
+        if not any(r["source"] != "thumb" or r["weight"] > 0 for r in rs) and rs:
+            continue   # only a "not for me": it says nothing about what they watch
         c = tmdb.compact(d, k[0])
         for g in engine.fold(c["genres"]):
             genres[engine.GENRES[g]] += 1
@@ -439,34 +444,76 @@ async def stats(me=Depends(current)):
             langs[engine.LANG_NAMES.get(c["lang"], c["lang"].upper())] += 1
         if c["year"]:
             decades[f"{c['year'] // 10 * 10}s"] += 1
-        for p in ((d.get("credits") or {}).get("cast") or [])[:5]:
-            actors[p["name"]] += 1
-        for p in (d.get("credits") or {}).get("crew") or []:
-            if p.get("job") == "Director":
-                directors[p["name"]] += 1
-    top = lambda c, n=8: [{"name": a, "n": b} for a, b in c.most_common(n)]
-    return {"titles": len(keys), "movies": movies, "shows": shows, "episodes": episodes, "hours": round(minutes / 60),
-            "genres": top(genres), "languages": top(langs, 6), "decades": sorted(top(decades, 12), key=lambda x: x["name"]),
-            "actors": [a for a in top(actors, 10) if a["n"] > 1], "directors": [a for a in top(directors, 8) if a["n"] > 1]}
+        for person in ((d.get("credits") or {}).get("cast") or [])[:5]:
+            actors[person["id"]] += 1
+            people[person["id"]] = person
+        for person in (d.get("credits") or {}).get("crew") or []:
+            if person.get("job") == "Director":
+                directors[person["id"]] += 1
+                people[person["id"]] = person
+
+    def runtime(k, episode):
+        d = dets.get(k) or {}
+        if k[0] == "movie":
+            return d.get("runtime") or 0
+        per = (d.get("episode_run_time") or [0])[0] or 40
+        return per if episode else per * (d.get("number_of_episodes") or 1)
+    plays = [[r["ts"], "m" if r["media_type"] == "movie" else ("s" if r["season"] == 0 and r["episode"] == 0 else "e"),
+              f"{r['media_type']}:{r['tmdb_id']}", runtime((r["media_type"], r["tmdb_id"]), not (r["season"] == 0 and r["episode"] == 0))]
+             for r in play_rows if r["ts"] > 100000]
+    undated = len([1 for r in play_rows if r["ts"] <= 100000])
+
+    recent, seen_recent = [], set()
+    for r in play_rows:
+        k = (r["media_type"], r["tmdb_id"])
+        if r["ts"] > 100000 and k not in seen_recent and dets[k].get("id"):
+            seen_recent.add(k)
+            recent.append({**tmdb.compact(dets[k], k[0]), "ts": r["ts"]})
+        if len(recent) >= 16:
+            break
+    again = Counter((r["media_type"], r["tmdb_id"]) for r in play_rows if r["season"] == 0 and r["episode"] == 0)
+    rewatched = [{**tmdb.compact(dets[k], k[0]), "count": n} for k, n in again.most_common(10) if n >= 2 and dets[k].get("id")]
+
+    top = lambda c, n: [{"name": a, "n": b} for a, b in c.most_common(n)]
+    who = lambda c, n: [{"id": pid, "name": people[pid]["name"], "photo": people[pid].get("profile_path"), "n": k}
+                        for pid, k in c.most_common(n) if k > 1]
+    return {"plays": plays, "undated": undated, "titles": len([k for k in keys if dets[k].get("id")]),
+            "ratings": {k: ratings.get(k, 0) for k in ("love", "like", "ok", "no")},
+            "genres": top(genres, 10), "languages": top(langs, 8), "decades": sorted(top(decades, 14), key=lambda x: x["name"]),
+            "actors": who(actors, 12), "directors": who(directors, 8), "recent": recent, "rewatched": rewatched}
 
 
 # ---------------------------------------------------------------- admin
 @router.get("/api/admin/overview")
 async def admin_overview(request: Request, me=Depends(admin)):
     users = []
-    for u in db.q("SELECT id, name, is_admin, onboarded, synced_at, langs FROM users ORDER BY name COLLATE NOCASE"):
+    for u in db.q("SELECT id, name, is_admin, app_admin, onboarded, synced_at, langs FROM users ORDER BY app_admin DESC, name COLLATE NOCASE"):
         by = {r["source"]: r["n"] for r in db.q("SELECT source, COUNT(*) n FROM signals WHERE user_id=? GROUP BY source", (u["id"],))}
-        users.append({"id": u["id"], "name": u["name"], "is_admin": bool(u["is_admin"]), "onboarded": bool(u["onboarded"]),
-                      "synced_at": u["synced_at"], "languages": list(json.loads(u["langs"] or "{}")),
+        users.append({"id": u["id"], "name": u["name"], "is_admin": bool(u["app_admin"]), "remux_admin": bool(u["is_admin"]),
+                      "onboarded": bool(u["onboarded"]), "synced_at": u["synced_at"], "languages": list(json.loads(u["langs"] or "{}")),
                       "watched": by.get("watch", 0), "favorites": by.get("favorite", 0),
-                      "told_us": by.get("onboard", 0) + by.get("thumb", 0) + by.get("seen", 0),
-                      "signed_in": bool(db.one("SELECT 1 FROM sessions WHERE user_id=?", (u["id"],)))})
+                      "rated": by.get("onboard", 0) + by.get("thumb", 0),
+                      "viewings": db.one("SELECT COUNT(*) c FROM plays WHERE user_id=?", (u["id"],))["c"],
+                      "signed_in": bool(db.one("SELECT 1 FROM sessions WHERE user_id=?", (u["id"],))), "me": u["id"] == me["user_id"]})
     events = db.one("SELECT COUNT(*) c, MAX(ts) last FROM events")
     base = str(request.base_url).rstrip("/")
-    return {"users": users, "sync_minutes": config.SYNC_MINUTES,
-            "remux_url": settings.get("remux_url"),
+    return {"users": users, "sync_minutes": config.SYNC_MINUTES, "remux_url": settings.get("remux_url"),
+            "viewings": db.one("SELECT COUNT(*) c FROM plays")["c"],
+            "last_sync": db.one("SELECT MAX(synced_at) m FROM users")["m"] or 0,
             "webhook": {"url": f"{base}/webhook/remux?secret={config.WEBHOOK_SECRET}", "events": events["c"], "last": events["last"]},
             "cache_entries": db.one("SELECT COUNT(*) c FROM tmdb_cache")["c"]}
+
+
+@router.post("/api/admin/set-admin")
+async def admin_set(body: dict = Body(...), me=Depends(admin)):
+    """Give or remove SwiftRecs admin rights. There must always be at least one admin."""
+    uid, make = str(body.get("user_id") or ""), bool(body.get("admin"))
+    if not db.one("SELECT 1 FROM users WHERE id=?", (uid,)):
+        raise HTTPException(404, "No such person")
+    if not make and db.one("SELECT COUNT(*) c FROM users WHERE app_admin=1 AND id<>?", (uid,))["c"] == 0:
+        raise HTTPException(400, "There has to be at least one admin")
+    db.run("UPDATE users SET app_admin=? WHERE id=?", (int(make), uid))
+    return {"ok": True}
 
 
 @router.post("/api/admin/sync")
@@ -969,3 +1016,27 @@ async def set_play_count(body: dict = Body(...), me=Depends(current)):
         db.del_signal(uid, mt, tid, "rewatch")
     db.bump(uid)
     return {"ok": True, "count": total, "from_remux": auto["c"]}
+
+
+# ---------------------------------------------------------------- Rotten Tomatoes, IMDb and Metacritic scores (optional)
+async def outside_scores(d):
+    """Critic and audience scores from OMDb, when an OMDb key has been entered in the settings. Cached for a week."""
+    key = settings.get("omdb_api_key")
+    imdb = (d.get("external_ids") or {}).get("imdb_id") or d.get("imdb_id")
+    if not key or not imdb:
+        return None
+    hit = db.cache_get("omdb:" + imdb, 7 * 86400)
+    if hit is None:
+        import httpx
+        try:
+            async with httpx.AsyncClient(timeout=10) as c:
+                r = await c.get("https://www.omdbapi.com/", params={"i": imdb, "apikey": key})
+            hit = r.json() if r.status_code == 200 else {}
+        except (httpx.HTTPError, ValueError):
+            return None   # try again next time rather than caching a failure
+        db.cache_put("omdb:" + imdb, hit)
+    if hit.get("Response") != "True":
+        return None
+    by = {x.get("Source"): x.get("Value") for x in hit.get("Ratings") or []}
+    ok = lambda v: v if v and v != "N/A" else None
+    return {"rt": ok(by.get("Rotten Tomatoes")), "imdb": ok(hit.get("imdbRating")), "metacritic": ok(hit.get("Metascore"))}

@@ -48,6 +48,10 @@ CREATE TABLE IF NOT EXISTS idmap(ext TEXT PRIMARY KEY, media_type TEXT, tmdb_id 
 # Small migrations for databases created by earlier versions.
 if "dub" not in [r["name"] for r in _conn.execute("PRAGMA table_info(users)")]:
     _conn.execute("ALTER TABLE users ADD COLUMN dub TEXT DEFAULT '{}'")
+if "app_admin" not in [r["name"] for r in _conn.execute("PRAGMA table_info(users)")]:
+    _conn.execute("ALTER TABLE users ADD COLUMN app_admin INT DEFAULT 0")
+    # Upgrading from a version where Remux administrators were the admins: keep the ones who actually used the app.
+    _conn.execute("UPDATE users SET app_admin=1 WHERE is_admin=1 AND (onboarded=1 OR id IN (SELECT user_id FROM sessions))")
 _conn.execute("DELETE FROM rec_cache")  # recommendations are rebuilt after every upgrade/restart
 
 

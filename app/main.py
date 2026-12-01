@@ -39,7 +39,7 @@ async def fresh_pages(request: Request, call_next):
 
 def current(request: Request):
     sid = request.cookies.get(COOKIE)
-    row = db.one("SELECT s.user_id, s.remux_token, u.name, u.is_admin, u.onboarded, u.langs, u.groups, u.dub "
+    row = db.one("SELECT s.user_id, s.remux_token, u.name, u.is_admin, u.app_admin, u.onboarded, u.langs, u.groups, u.dub "
                  "FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.sid = ?", (sid,)) if sid else None
     if not row:
         raise HTTPException(401, "Not signed in")
@@ -68,18 +68,19 @@ def _optional_user(request: Request):
 
 @app.get("/api/settings")
 async def get_settings(me=Depends(current)):
-    if not me["is_admin"]:
-        raise HTTPException(403, "Only a Remux administrator can view settings")
+    if not me["app_admin"]:
+        raise HTTPException(403, "Only a SwiftRecs admin can view settings")
     return {"remux_url": settings.get("remux_url"), "remux_external_url": settings.get("remux_external_url"),
-            "has_remux_api_key": bool(settings.get("remux_api_key")), "has_tmdb_api_key": bool(settings.get("tmdb_api_key"))}
+            "has_remux_api_key": bool(settings.get("remux_api_key")), "has_tmdb_api_key": bool(settings.get("tmdb_api_key")),
+            "has_omdb_api_key": bool(settings.get("omdb_api_key"))}
 
 
 @app.post("/api/setup")
 async def setup(request: Request, body: dict = Body(...)):
     """First-run connection setup. Open until configured; afterwards only for Remux administrators."""
     me = _optional_user(request)
-    if settings.configured() and not (me and me["is_admin"]):
-        raise HTTPException(403, "Only a Remux administrator can change settings")
+    if settings.configured() and not (me and me["app_admin"]):
+        raise HTTPException(403, "Only a SwiftRecs admin can change settings")
     url = str(body.get("remux_url") or "").strip().rstrip("/")
     if url and not url.startswith(("http://", "https://")):
         url = "http://" + url
@@ -101,6 +102,16 @@ async def setup(request: Request, body: dict = Body(...)):
             raise HTTPException(400, "Could not reach TMDB to check the key")
         if t.status_code != 200:
             raise HTTPException(400, "TMDB rejected the key. Use the v3 API key from your TMDB account settings.")
+        omdb = str(body.get("omdb_api_key") or "").strip()
+        if omdb:   # optional: only checked when one is entered
+            try:
+                o = await c.get("https://www.omdbapi.com/", params={"i": "tt0111161", "apikey": omdb})
+            except httpx.HTTPError:
+                raise HTTPException(400, "Could not reach OMDb to check the key")
+            if o.status_code != 200 or o.json().get("Response") != "True":
+                raise HTTPException(400, "OMDb rejected the key. Check it, or leave the field blank.")
+    if omdb:
+        settings.put({"omdb_api_key": omdb})
     settings.put({"remux_url": url, "remux_api_key": key, "tmdb_api_key": tm,
                   "remux_external_url": str(body.get("remux_external_url") or "").strip()})
     asyncio.create_task(sync.sync_all())
@@ -117,6 +128,9 @@ async def login(response: Response, body: dict = Body(...)):
         raise HTTPException(401, "Wrong username or password")
     db.run("INSERT INTO users(id, name, is_admin) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, "
            "is_admin=excluded.is_admin", (u["id"], u["name"], int(u["is_admin"])))
+    # The first person to sign in becomes the SwiftRecs admin. Others are added from the admin panel.
+    if not db.one("SELECT 1 FROM users WHERE app_admin=1"):
+        db.run("UPDATE users SET app_admin=1 WHERE id=?", (u["id"],))
     db.run("DELETE FROM sessions WHERE user_id=?", (u["id"],))  # Remux replaced the old token for this device
     sid = secrets.token_urlsafe(32)
     db.run("INSERT INTO sessions(sid, user_id, remux_token, created) VALUES(?,?,?,?)", (sid, u["id"], u["token"], time.time()))
@@ -138,7 +152,7 @@ async def logout(response: Response, me=Depends(current)):
 @app.get("/api/me")
 async def me_(me=Depends(current)):
     n = db.one("SELECT COUNT(*) c FROM signals WHERE user_id=?", (me["user_id"],))["c"]
-    return {"id": me["user_id"], "name": me["name"], "is_admin": bool(me["is_admin"]), "onboarded": bool(me["onboarded"]),
+    return {"id": me["user_id"], "name": me["name"], "is_admin": bool(me["app_admin"]), "onboarded": bool(me["onboarded"]),
             "langs": json.loads(me["langs"] or "{}"), "groups": json.loads(me["groups"] or "[]"), "dub": json.loads(me["dub"] or "{}"), "signals": n}
 
 
