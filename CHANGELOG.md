@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.2 - 2026-11-30
+
+### Fixed
+- The container restarted in a loop when Unraid's Tailscale integration was enabled. The start command relied on
+  shell quoting that Unraid's Tailscale wrapper does not preserve, so the server never started. It is now a plain
+  `python -m app`.
+
 ## 0.2.1 - 2026-11-30
 
 ### Added
