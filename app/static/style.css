@@ -298,3 +298,19 @@ a.person { display: block; } a.person:hover .name { color: #ff6b72; } a.person i
 .activity li { align-items: center; } .activity li button { padding: 4px; margin-left: 6px; }
 .setcount label { display: flex; align-items: center; gap: 8px; } .setcount input[type=number] { width: 76px; padding: 7px 10px; }
 .watchlog input[type=month] { width: auto; padding: 7px 10px; background: #161616; border: 1px solid var(--line); border-radius: var(--r); color: inherit; color-scheme: dark; }
+
+/* watch counter */
+.watchlog { max-width: 560px; padding: 16px 18px; border: 1px solid #2a2a2a; border-radius: 12px; background: linear-gradient(180deg, #1c1c1c, #151515); gap: 14px; }
+.counter { display: grid; gap: 10px; } .counter .q { font-weight: 600; }
+.stepper { display: flex; align-items: center; gap: 12px; }
+.stepper .num { font-size: 30px; font-weight: 650; min-width: 34px; text-align: center; font-variant-numeric: tabular-nums; }
+.step { width: 38px; height: 38px; padding: 0; border-radius: 50%; font-size: 20px; line-height: 1; display: grid; place-items: center; }
+.step.small { width: 26px; height: 26px; font-size: 13px; }
+.saved { color: var(--gold); font-size: 13px; margin-left: 4px; }
+.when { display: grid; gap: 10px; padding-top: 12px; border-top: 1px solid #2a2a2a; }
+.whenhead { display: flex; justify-content: space-between; align-items: center; color: var(--dim); font-size: 14px; }
+.yearpick { display: flex; align-items: center; gap: 10px; color: var(--text); }
+.months { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+.months .chip { padding: 7px 0; text-align: center; border-radius: var(--r); font-size: 13px; }
+.months .chip:disabled { opacity: .3; }
+.viewings .chip { color: var(--dim); }

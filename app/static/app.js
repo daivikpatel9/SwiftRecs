@@ -396,27 +396,50 @@ async function viewTitle(type, id) {
   const paintWatch = () => {
     const isWhole = (pl) => pl.season === 0 && pl.episode === 0;
     const whole = x.plays.filter(isWhole), eps = x.plays.filter((pl) => !isWhole(pl));
-    const dateIn = h('input', { type: 'month', value: TODAY.slice(0, 7), max: TODAY.slice(0, 7), 'aria-label': 'Month watched' });
-    const add = h('button', { onclick: async () => {
-      await api('/api/plays', { type: t.type, id: t.id, date: dateIn.value + '-01' });
-      x = await api(`/api/title/${t.type}/${t.id}/extra`); seen = true; paint(); paintWatch(); toast('Viewing logged'); } }, t.type === 'tv' ? 'Log a full watch' : 'Log a watch');
-    const line = (pl) => h('li', {}, h('b', {}, isWhole(pl) ? 'Watched' : (pl.season ? `S${pl.season} E${pl.episode}` : `Special ${pl.episode > 0 ? pl.episode : ''}`)), h('span', {}, pl.source === 'manual' ? 'added by you' : 'played in Remux'),
-      h('time', {}, monthYear(pl.ts)), pl.source === 'manual' ? h('button', { class: 'ghost', title: 'Remove this entry', onclick: async () => {
-        await api('/api/plays/remove', { id: pl.id }); x.plays = x.plays.filter((q) => q.id !== pl.id); paintWatch(); } }, icon(IC.x)) : null);
-    const head = t.type === 'tv'
-      ? (eps.length || whole.length ? `${eps.length} episode play${eps.length === 1 ? '' : 's'} logged` + (whole.length ? `, ${whole.length} full watch${whole.length === 1 ? '' : 'es'}` : '') : 'No viewings logged yet')
-      : (whole.length ? `Watched ${whole.length} time${whole.length === 1 ? '' : 's'}` : 'No viewings logged yet');
+    const fromRemux = whole.filter((pl) => pl.source !== 'manual').length;
     const known = whole.filter((pl) => pl.ts > 100000);
-    const countIn = h('input', { type: 'number', min: 0, max: 500, value: whole.length, 'aria-label': 'Times watched' });
-    const lastIn = h('input', { type: 'month', max: TODAY.slice(0, 7), value: known.length ? new Date(known[0].ts * 1000).toISOString().slice(0, 7) : TODAY.slice(0, 7), 'aria-label': 'Last watched' });
-    const setBtn = h('button', { onclick: async () => {
-      try { const r = await api('/api/plays/set', { type: t.type, id: t.id, count: +countIn.value, last: lastIn.value + '-01' });
-        x = await api(`/api/title/${t.type}/${t.id}/extra`); seen = r.count > 0 || seen; paint(); paintWatch();
-        toast(r.count < +countIn.value || r.from_remux > +countIn.value ? `Remux already logged ${r.from_remux} viewings, so the total is ${r.count}` : 'Saved. Your picks will take this into account.');
-      } catch (ex) { toast(ex.message, 5000); } } }, 'Save');
-    watchBox.replaceChildren(h('div', { class: 'inline' }, h('b', { class: 'count' }, head), h('span', { style: 'margin-left:auto' }), dateIn, add),
-      h('div', { class: 'inline setcount' }, h('label', {}, 'Times watched', countIn), h('label', {}, 'Last watched', lastIn), setBtn),
-      x.plays.length ? h('ul', { class: 'activity' }, [...whole, ...eps].slice(0, 40).map(line)) : null);
+    const now = new Date();
+    const lastDate = known.length ? new Date(known[0].ts * 1000) : now;
+    const st = { count: whole.length, month: lastDate.getMonth(), year: lastDate.getFullYear() };
+    const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const num = h('b', { class: 'num' }), unit = h('span', { class: 'dim' }), saved = h('span', { class: 'saved' });
+    const when = h('div', { class: 'when' });
+    let timer;
+    const save = () => { clearTimeout(timer); saved.textContent = ''; timer = setTimeout(async () => {
+      try {
+        await api('/api/plays/set', { type: t.type, id: t.id, count: st.count, last: `${st.year}-${String(st.month + 1).padStart(2, '0')}-01` });
+        x = await api(`/api/title/${t.type}/${t.id}/extra`);
+        seen = st.count > 0 || seen; paint(); paintWatch();
+        watchBox.querySelector('.saved').textContent = 'Saved';
+      } catch (ex) { toast(ex.message, 5000); }
+    }, 700); };
+    const future = (m, y) => y > now.getFullYear() || (y === now.getFullYear() && m > now.getMonth());
+    const draw = () => {
+      num.textContent = st.count;
+      unit.textContent = t.type === 'tv' ? (st.count === 1 ? 'full watch' : 'full watches') : (st.count === 1 ? 'time' : 'times');
+      minus.disabled = st.count <= fromRemux;
+      when.hidden = st.count === 0;
+      [...months.children].forEach((b, i) => { b.classList.toggle('s2', i === st.month); b.disabled = future(i, st.year); });
+      yearLabel.textContent = st.year; nextY.disabled = st.year >= now.getFullYear();
+    };
+    const minus = h('button', { class: 'step', 'aria-label': 'One fewer', onclick: () => { if (st.count > fromRemux) { st.count--; draw(); save(); } } }, '-');
+    const plus = h('button', { class: 'step', 'aria-label': 'One more', onclick: () => { st.count++; draw(); save(); } }, '+');
+    const months = h('div', { class: 'months' }, MONTHS.map((m, i) => h('button', { type: 'button', class: 'chip', onclick: () => { st.month = i; draw(); save(); } }, m)));
+    const yearLabel = h('b', {});
+    const shiftYear = (d) => () => { st.year += d; if (future(st.month, st.year)) st.month = now.getMonth(); draw(); save(); };
+    const prevY = h('button', { class: 'step small', 'aria-label': 'Previous year', onclick: shiftYear(-1) }, '<');
+    const nextY = h('button', { class: 'step small', 'aria-label': 'Next year', onclick: shiftYear(1) }, '>');
+    when.append(h('div', { class: 'whenhead' }, h('span', {}, 'Last watched'), h('span', { class: 'yearpick' }, prevY, yearLabel, nextY)), months);
+    const groups = {};
+    whole.forEach((pl) => { const k = monthYear(pl.ts); groups[k] = (groups[k] || 0) + 1; });
+    const epLine = eps.length ? h('p', { class: 'hint' }, `${eps.length} episode play${eps.length === 1 ? '' : 's'} logged from Remux.`) : null;
+    watchBox.replaceChildren(...[
+      h('div', { class: 'counter' }, h('span', { class: 'q' }, t.type === 'tv' ? 'How many times have you watched it all the way through?' : 'How many times have you watched this?'),
+        h('div', { class: 'stepper' }, minus, num, plus, unit, saved)),
+      when,
+      whole.length ? h('div', { class: 'chips small viewings' }, Object.entries(groups).map(([k, n]) => h('span', { class: 'chip' }, k + (n > 1 ? `  x${n}` : '')))) : null,
+      fromRemux ? h('p', { class: 'hint' }, `${fromRemux} of these ${fromRemux === 1 ? 'was' : 'were'} played in Remux and cannot be removed here.`) : null, epLine].filter(Boolean));
+    draw();
   };
   paintWatch();
   const panel = h('div', { class: 'devicepanel' });
@@ -734,6 +757,7 @@ async function viewTaste() {
     h('p', { class: 'dim' }, `${p.profile.liked || 0} liked and ${p.profile.disliked || 0} disliked titles shape your picks.` +
       (ME.dub?.enabled ? ' You watch dubbed content, so titles from any language can appear.' : '')),
     h('div', { class: 'actions' }, h('button', { class: 'primary', onclick: () => viewOnboarding(3) }, 'Rate more titles'),
+      h('button', { onclick: () => go('#/taste/history') }, 'Rate from my history'),
       h('button', { onclick: () => viewOnboarding(1) }, 'Languages, dubs and moods'), h('button', { onclick: () => { location.hash = '#/home'; viewHome('foryou', true); } }, 'Rebuild my picks')),
     h('div', { class: 'cols' },
       h('div', { class: 'panel' }, h('h3', {}, 'Language mix'), p.profile.languages?.length ? p.profile.languages.map((l) => meter(l.name, l.share)) : h('p', { class: 'dim' }, 'Not set yet')),
@@ -741,6 +765,30 @@ async function viewTaste() {
     loved.length ? rowEl({ title: 'Loved', items: loved }, { quick: false }) : null,
     likedOnes.length ? rowEl({ title: 'Liked', items: likedOnes }, { quick: false }) : null,
     no.length ? rowEl({ title: 'Not for you', items: no }, { quick: false }) : null));
+}
+
+// ------------------------------------------------------------------ rate what you have already watched
+async function viewRateHistory() {
+  const main = shell(spinner());
+  const { items } = await api('/api/history');
+  const key = (i) => i.type + ':' + i.id;
+  const rated = new Set(items.filter((i) => ['onboard', 'thumb', 'rating'].includes(i.source)).map(key));
+  const seenKeys = new Set(), todo = [];
+  for (const i of items) {   // newest first, one card per title
+    if (!['watch', 'seen', 'rewatch', 'progress', 'manual_progress', 'favorite'].includes(i.source) || rated.has(key(i)) || seenKeys.has(key(i))) continue;
+    seenKeys.add(key(i)); todo.push(i);
+  }
+  let left = todo.length;
+  const count = h('p', { class: 'dim' });
+  const paint = () => (count.textContent = left ? `${left} watched title${left === 1 ? '' : 's'} you have not rated yet. Tap a poster to say how you felt.` : 'Everything you have watched is rated.');
+  paint();
+  const cards = (list) => h('div', { class: 'grid' }, list.map((it) => rateCard(it, (was, now) => { if (!was && now) left--; if (was && !now) left++; paint(); })));
+  const movies = todo.filter((i) => i.type === 'movie'), shows = todo.filter((i) => i.type === 'tv');
+  main.replaceChildren(h('div', { class: 'pad' }, h('h1', { class: 'pagetitle' }, 'Rate from my history'), count,
+    h('div', { class: 'actions' }, h('button', { onclick: () => go('#/taste') }, 'Back to my taste')),
+    ...(todo.length ? [movies.length ? [h('h2', { class: 'section' }, `Movies (${movies.length})`), cards(movies)] : [],
+      shows.length ? [h('h2', { class: 'section' }, `Series (${shows.length})`), cards(shows)] : []].flat()
+      : [empty('Nothing waiting', 'Titles you watch in Remux or mark as watched will appear here until you rate them.')])));
 }
 
 // ------------------------------------------------------------------ admin
@@ -782,7 +830,7 @@ function route(force) {
   if (page === 'franchise' && a && b) return viewFranchise(a, b);
   if (page === 'person' && a) return viewPerson(a);
   if (page === 'history') return viewHistory();
-  if (page === 'taste') return viewTaste();
+  if (page === 'taste') return a === 'history' ? viewRateHistory() : viewTaste();
   if (page === 'admin') return viewAdmin();
   if (page === 'title' && a && b) return viewTitle(a, b);
   if (page === 'search' && a) return viewSearch(decodeURIComponent(a));
