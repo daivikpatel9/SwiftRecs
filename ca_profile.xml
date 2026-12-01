@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<CommunityApplications>
+  <Profile>
+SwiftRecs is a free, open-source companion for the Remux media server. It gives each person in the household their own recommendations, watch tracking, a release tracker and remote play, and signs people in with their existing Remux account.
+
+Maintained by daivikpatel9. Source code, documentation and the changelog are on GitHub. Please report problems and ask questions through GitHub Issues.
+  </Profile>
+  <Icon>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/unraid/icon.png</Icon>
+  <WebPage>https://github.com/daivikpatel9/SwiftRecs</WebPage>
+  <Forum>https://github.com/daivikpatel9/SwiftRecs/issues</Forum>
+</CommunityApplications>

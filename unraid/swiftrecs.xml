@@ -1,4 +1,4 @@
-<?xml version="1.0"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Container version="2">
   <Name>SwiftRecs</Name>
   <Repository>ghcr.io/daivikpatel9/swiftrecs:latest</Repository>
@@ -8,8 +8,25 @@
   <Privileged>false</Privileged>
   <Support>https://github.com/daivikpatel9/SwiftRecs/issues</Support>
   <Project>https://github.com/daivikpatel9/SwiftRecs</Project>
-  <Overview>Personal recommendations, watch tracking and remote play for a Remux media server. Sign in with your Remux account, build a taste profile in a minute, and play any recommended title on your devices, even if it is in no library. After installing, open the WebUI and enter your Remux address, a Remux API key and a free TMDB API key on the setup screen.</Overview>
-  <Category>MediaApp:Video MediaApp:Other</Category>
+  <Overview>SwiftRecs is a companion web app for the Remux media server. Each person signs in with their Remux account and gets their own recommendations for movies and series, with a reason for every pick. It also offers Discover by mood, a release tracker that includes small releases, universes and franchises in watch order, watch history and stats, a watchlist, Netflix history import, and remote play to your own devices. Recommendations combine each person's history with a bundled model trained on public movie ratings; nothing is sent to outside services except title lookups on TMDB. After installing, open the WebUI and enter your Remux address, a Remux API key and a free TMDB API key on the setup screen. The first person to sign in becomes the SwiftRecs admin.</Overview>
+  <ReadMe>https://github.com/daivikpatel9/SwiftRecs#readme</ReadMe>
+  <Requires>A running Remux media server with an API key, and a free TMDB API key from themoviedb.org.</Requires>
+  <License>MIT</License>
+  <ExtraSearchTerms>remux jellyfin recommendations recommender movies series watchlist tmdb discover</ExtraSearchTerms>
+  <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/discover.jpg</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/franchise.jpg</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/home.jpg</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/person.jpg</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/title.jpg</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/your-stuff.jpg</Screenshot>
+  <Changes>### 0.3.2
+- Trained movie model for better picks, with an on/off switch in Admin
+- Per-language dubbed-audio preferences
+- Release tracker, anime taste, more Discover moods
+- Interface consistency pass and many fixes
+
+Full changelog: https://github.com/daivikpatel9/SwiftRecs/blob/main/CHANGELOG.md</Changes>
+  <Category>MediaApp:Video</Category>
   <WebUI>http://[IP]:[PORT:3233]/</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/unraid/swiftrecs.xml</TemplateURL>
   <Icon>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/unraid/icon.png</Icon>
