@@ -57,6 +57,30 @@ const UNI = {
   'monsterverse': ['M3 20l4-9 3 5 3-11 3 9 2-4 3 10z', 'linear-gradient(135deg,#62d68a,#0d6b3a)', '#04210f'],
   'cop-universe': ['M12 2l7 3v6c0 5-3 9-7 11-4-2-7-6-7-11V5zM12 8l1.200 2.500 2.800.3-2 1.900.5 2.800-2.500-1.400-2.500 1.400.5-2.800-2-1.900 2.800-.3z', 'linear-gradient(135deg,#f0b429,#7a4a05)', '#221400'],
   'lcu': ['M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 2v5M12 17v5M2 12h5M17 12h5', 'linear-gradient(135deg,#ff6b6b,#5e0b12)', '#fff'],
+  'yrf-spy': ['M12 5a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM12 9.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5zM12 2v3M12 19v3M2 12h3M19 12h3', 'linear-gradient(135deg,#ff9a3d,#8a2a05)', '#fff'],
+  'mhcu': ['M5 21V11a7 7 0 0 1 14 0v10l-2.300-2-2.300 2-2.400-2-2.300 2-2.400-2zM9.500 11v1M14.500 11v1', 'linear-gradient(135deg,#c084fc,#3b0d63)', '#fff'],
+  'spider-man': ['M12 2v20M3 7l18 10M21 7L3 17M12 6l5 3v6l-5 3-5-3V9z', 'linear-gradient(135deg,#ff4d4d,#1b3fa8)', '#fff'],
+  'batman': ['M2 9c3 0 4.500 1.500 5 4 1-2 2-2.500 3-2.500L10.500 7l1.500 1.500L13.500 7l.5 3.500c1 0 2 .5 3 2.500.5-2.500 2-4 5-4-1 5-4.500 9-10 9S3 14 2 9z', 'linear-gradient(135deg,#ffd84d,#3a3a3a)', '#111'],
+  'conjuring': ['M12 2v20M7 7h10M6 21h12', 'linear-gradient(135deg,#8b8b8b,#1c1c1c)', '#fff'],
+  'alien-predator': ['M12 3c4 0 6 3.500 6 8s-2.500 10-6 10-6-5.500-6-10 2-8 6-8zM8.500 11l3 2M15.500 11l-3 2M12 16v2', 'linear-gradient(135deg,#7ee787,#0b3d1c)', '#04210f'],
+  'star-trek': ['M12 2c3.500 6 5.500 12 6 19-2-3-4-4.500-6-5-2 .5-4 2-6 5 .5-7 2.500-13 6-19z', 'linear-gradient(135deg,#ffd978,#1f4fbf)', '#101010'],
+  'planet-of-the-apes': ['M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM3 12c3-2 15-2 18 0M6.500 6.500c3 2 8 2 11 0M6.500 17.500c3-2 8-2 11 0', 'linear-gradient(135deg,#d6a25e,#5a3410)', '#1f1000'],
+  'john-wick': ['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 1v6M12 17v6M1 12h6M17 12h6', 'linear-gradient(135deg,#9aa0a6,#151515)', '#fff'],
+  'rocky': ['M7 11V7a3 3 0 0 1 6 0v1h2a3 3 0 0 1 3 3v3a5 5 0 0 1-5 5H9a4 4 0 0 1-4-4v-2a2 2 0 0 1 2-2zM9 19v2h6v-2', 'linear-gradient(135deg,#ff5a52,#7a0d12)', '#fff'],
+  'karate-kid': ['M3 12h18M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3M12 8v8', 'linear-gradient(135deg,#ffe36b,#b3261e)', '#1a1400'],
+  'hunger-games': ['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM6 16c2-1 3-3 4-6l2 3 2-3c1 3 2 5 4 6', 'linear-gradient(135deg,#ffb347,#8a3b00)', '#201000'],
+  'fast': ['M3 15l2-5h10l4 3 2 .5V16h-2M3 15v1h2M9 16h6M7 18a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM17 18a2 2 0 1 0 0-4 2 2 0 0 0 0 4z', 'linear-gradient(135deg,#6fb2ff,#0b2f8a)', '#fff'],
+  'transformers': ['M4 4h16l-2 7 2 2-3 7h-10l-3-7 2-2zM9 9h6M10 14h4', 'linear-gradient(135deg,#b3b9c4,#b3261e)', '#111'],
+  'bond': ['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zM12 11v2', 'linear-gradient(135deg,#f2f2f2,#6b6b6b)', '#111'],
+  'jurassic': ['M3 18c3 0 4-2 5-5s3-6 7-6c2 0 4 1 6 1-1 2-3 2-5 2l1 2-3-1c-1 2-1 5-1 7M8 13l-2 5', 'linear-gradient(135deg,#ffd84d,#a3121a)', '#1a1400'],
+  'mission-impossible': ['M12 21a6 6 0 1 0 0-12 6 6 0 0 0 0 12zM12 9V6c0-2 2-3 4-2M17 3l1 1M19 5.500l1.500-.5M17.500 7l1 1', 'linear-gradient(135deg,#ff6b6b,#2b2b2b)', '#fff'],
+  'despicable-me': ['M8 3h8a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3zM12 7.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5zM5 10h4.500M14.500 10H19M9.500 16.500h5', 'linear-gradient(135deg,#ffe36b,#1f4fbf)', '#1a1400'],
+  'shrek': ['M6 6L3 3M18 6l3-3M12 5a7 8 0 1 0 0 16 7 8 0 0 0 0-16zM9 12v1M15 12v1M9 16.500c2 1 4 1 6 0', 'linear-gradient(135deg,#b5e36b,#3d6b0d)', '#132400'],
+  'westeros': ['M12 2l1.500 5h-3zM12 7v15M7 10h10M8 10c0 2-1 3-2 3M16 10c0 2 1 3 2 3', 'linear-gradient(135deg,#cfd6dd,#2b3440)', '#111'],
+  'breaking-bad': ['M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.800 3h10.400a2 2 0 0 0 1.800-3l-5-9V3M7.500 15h9', 'linear-gradient(135deg,#7ee787,#14532d)', '#04210f'],
+  'the-boys': ['M12 2l2.500 6.500L21 9l-5 4.500L17.500 21 12 17l-5.500 4L8 13.500 3 9l6.500-.5z', 'linear-gradient(135deg,#ff4d4d,#12203f)', '#fff'],
+  'walking-dead': ['M12 3a7 7 0 0 0-4 12.700V19h8v-3.300A7 7 0 0 0 12 3zM9.500 10.500v1M14.500 10.500v1M10 19v2M14 19v2', 'linear-gradient(135deg,#b7a98a,#3f2f1a)', '#1a1206'],
+  'arrowverse': ['M4 20L20 4M20 4h-6M20 4v6M4 20l1-5M4 20l5-1', 'linear-gradient(135deg,#62d68a,#0d6b3a)', '#04210f'],
 };
 const GENERIC_UNI = ['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.8 2.6 2.8 15.400 0 18M12 3c-2.800 2.600-2.800 15.400 0 18', 'var(--gold-shine)', '#2b1a00'];
 const SERIES_GLYPH = ['M4 6h12v12H4zM8 3h12v12', 'var(--gold-shine)', '#2b1a00'];
@@ -922,10 +946,10 @@ async function viewPerson(id) {
 }
 
 // ------------------------------------------------------------------ franchise in watch order
-async function viewFranchise(kind, id, view = 'release', tv = false) {
+async function viewFranchise(kind, id, view = 'release', tv = null) {
   const main = shell(spinner());
   let f;
-  try { f = await api(`/api/franchise/${kind}/${id}?tv=${tv ? 1 : 0}`); } catch (ex) { return main.replaceChildren(empty('Franchise not found', ex.message)); }
+  try { f = await api(`/api/franchise/${kind}/${id}?tv=${tv == null ? -1 : tv ? 1 : 0}`); tv = f.tv; } catch (ex) { return main.replaceChildren(empty('Franchise not found', ex.message)); }
   const groups = view === 'series' && f.series.length ? f.series : f.release;
   let seen = f.seen;
   const count = h('b', {}), fill = h('i', {});

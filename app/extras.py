@@ -728,7 +728,63 @@ UNIVERSES = {
     "monsterverse": {"name": "MonsterVerse", "kw": [380322]},
     "cop-universe": {"name": "Cop Universe", "kw": [287118]},
     "lcu": {"name": "Lokesh Cinematic Universe", "kw": [352123]},
+    # A named extra may carry its year ("War|2019") when the title alone is ambiguous.
+    "yrf-spy": {"name": "YRF Spy Universe", "collections": [485645],
+                "extra_movies": ["War|2019", "Pathaan|2023", "War 2|2025", "Alpha|2025"]},
+    "mhcu": {"name": "Maddock Horror Comedy Universe", "kw": [359782], "extra_movies": ["Munjya|2024"]},
+    "spider-man": {"name": "Spider-Man", "collections": [556, 125574, 531241, 573436, 558216],
+                   "extra_movies": ["Morbius|2022", "Madame Web|2024", "Kraven the Hunter|2024"]},
+    "batman": {"name": "Batman", "collections": [120794, 263, 948485],
+               "extra_movies": ["Joker|2019", "Joker: Folie à Deux|2024"], "extra_tv": ["The Penguin|2024", "Gotham|2014"]},
+    "conjuring": {"name": "The Conjuring Universe", "collections": [313086, 402074, 968052],
+                  "extra_movies": ["The Curse of La Llorona|2019"]},
+    "alien-predator": {"name": "Alien and Predator", "collections": [8091, 399, 115762],
+                       "extra_movies": ["Prometheus|2012", "Alien: Covenant|2017", "Alien: Romulus|2024", "Prey|2022",
+                                        "Predator: Badlands|2025", "Predator: Killer of Killers|2025"],
+                       "extra_tv": ["Alien: Earth|2025"]},
+    "star-trek": {"name": "Star Trek", "collections": [151, 115570, 115575], "tv_default": True,
+                  "extra_tv": ["Star Trek|1966", "Star Trek: The Next Generation", "Star Trek: Deep Space Nine", "Star Trek: Voyager",
+                               "Star Trek: Enterprise", "Star Trek: Discovery", "Star Trek: Picard", "Star Trek: Strange New Worlds",
+                               "Star Trek: Lower Decks", "Star Trek: Prodigy"]},
+    "planet-of-the-apes": {"name": "Planet of the Apes", "collections": [1709, 173710], "extra_movies": ["Planet of the Apes|2001"]},
+    "john-wick": {"name": "John Wick", "collections": [404609], "extra_movies": ["Ballerina|2025"],
+                  "extra_tv": ["The Continental: From the World of John Wick"]},
+    "rocky": {"name": "Rocky and Creed", "collections": [1575, 553717]},
+    "karate-kid": {"name": "Karate Kid and Cobra Kai", "collections": [8580], "extra_movies": ["Karate Kid: Legends|2025"],
+                   "extra_tv": ["Cobra Kai"], "tv_default": True},
+    "hunger-games": {"name": "The Hunger Games", "collections": [131635, 1701563]},
+    "fast": {"name": "Fast & Furious", "collections": [9485], "extra_movies": ["Fast & Furious Presents: Hobbs & Shaw"]},
+    "transformers": {"name": "Transformers", "collections": [8650], "extra_movies": ["Bumblebee|2018", "Transformers One|2024"]},
+    "bond": {"name": "James Bond", "collections": [645]},
+    "jurassic": {"name": "Jurassic Park", "collections": [328]},
+    "mission-impossible": {"name": "Mission: Impossible", "collections": [87359]},
+    "despicable-me": {"name": "Despicable Me and Minions", "collections": [86066, 544669]},
+    "shrek": {"name": "Shrek", "collections": [2150, 94602]},
+    "westeros": {"name": "Game of Thrones", "tv_default": True,
+                 "extra_tv": ["Game of Thrones", "House of the Dragon", "A Knight of the Seven Kingdoms"]},
+    "breaking-bad": {"name": "Breaking Bad", "tv_default": True, "extra_movies": ["El Camino: A Breaking Bad Movie"],
+                     "extra_tv": ["Breaking Bad", "Better Call Saul"]},
+    "the-boys": {"name": "The Boys", "tv_default": True, "extra_tv": ["The Boys|2019", "Gen V", "The Boys Presents: Diabolical"]},
+    "walking-dead": {"name": "The Walking Dead", "tv_default": True,
+                     "extra_tv": ["The Walking Dead|2010", "Fear the Walking Dead", "The Walking Dead: World Beyond",
+                                  "Tales of the Walking Dead", "The Walking Dead: Dead City", "The Walking Dead: Daryl Dixon",
+                                  "The Walking Dead: The Ones Who Live"]},
+    "arrowverse": {"name": "Arrowverse", "tv_default": True,
+                   "extra_tv": ["Arrow|2012", "The Flash|2014", "Supergirl|2015", "DC's Legends of Tomorrow", "Batwoman|2019",
+                                "Black Lightning|2018", "Superman & Lois"]},
 }
+
+
+def _plain(title):
+    return title.split("|")[0].strip().lower()
+
+
+# title -> universes, for members that are listed by name rather than found by keyword or collection
+NAMED = {}
+for _key, _u in UNIVERSES.items():
+    for _mt in ("movie", "tv"):
+        for _t in _u.get("extra_" + ("movies" if _mt == "movie" else "tv"), []):
+            NAMED.setdefault((_mt, _plain(_t)), []).append((_key, _t.split("|")[1] if "|" in _t else ""))
 SEEN_SOURCES = {"watch", "seen", "rewatch", "favorite", "onboard", "rating", "progress", "manual_progress", "netflix"}
 
 
@@ -738,10 +794,15 @@ def franchise_links(d):
     kw = d.get("keywords") or {}
     kw_ids = {k["id"] for k in (kw.get("keywords") or kw.get("results") or [])}
     coll = d.get("belongs_to_collection") or {}
+    mt = "tv" if d.get("name") and not d.get("title") else "movie"
+    year = (d.get("release_date") or d.get("first_air_date") or "")[:4]
+    named = {k for k, y in NAMED.get((mt, (d.get("title") or d.get("name") or "").lower()), []) if not y or y == year}
+    whole = False   # the universe is exactly this one film series: one link is enough
     for key, u in UNIVERSES.items():
-        if kw_ids & set(u.get("kw", [])) or coll.get("id") in u.get("collections", []):
+        if kw_ids & set(u.get("kw", [])) or coll.get("id") in u.get("collections", []) or key in named:
             out.append({"kind": "universe", "id": key, "name": u["name"]})
-    if coll.get("id"):
+            whole = whole or (u.get("collections") == [coll.get("id")] and not u.get("extra_movies") and not u.get("extra_tv"))
+    if coll.get("id") and not whole:
         out.append({"kind": "collection", "id": coll["id"], "name": coll["name"].replace(" Collection", "")})
     return out
 
@@ -752,7 +813,7 @@ async def universes(me=Depends(current)):
 
 
 @router.get("/api/franchise/{kind}/{fid}")
-async def franchise(kind: str, fid: str, tv: int = 0, me=Depends(current)):
+async def franchise(kind: str, fid: str, tv: int = -1, me=Depends(current)):
     """Every title in a franchise in release order, with what this person has watched."""
     today = date.today().isoformat()
     phases = None
@@ -764,6 +825,8 @@ async def franchise(kind: str, fid: str, tv: int = 0, me=Depends(current)):
         items = [tmdb.compact(x, "movie") for x in c.get("parts") or []]
     elif kind == "universe" and fid in UNIVERSES:
         u = UNIVERSES[fid]
+        if tv < 0:   # not chosen yet: universes that are mostly series start with series shown
+            tv = 1 if u.get("tv_default") else 0
         name, phases, has_tv = u["name"], u.get("phases"), bool(u.get("kw") or u.get("extra_tv"))
         jobs = []
         if u.get("kw"):
@@ -780,8 +843,10 @@ async def franchise(kind: str, fid: str, tv: int = 0, me=Depends(current)):
         items = [x for l in lists for x in l] + [tmdb.compact(x, "movie") for c in colls for x in c.get("parts") or []]
 
         async def by_title(mt, title):
+            title, _, year = title.partition("|")
             res = (await tmdb.get(f"/search/{mt}", {"query": title}, ttl=30 * tmdb.DAY)).get("results") or []
-            exact = [x for x in res if (x.get("title") or x.get("name") or "").lower() == title.lower()]
+            exact = [x for x in res if (x.get("title") or x.get("name") or "").lower() == title.lower()
+                     and (not year or (x.get("release_date") or x.get("first_air_date") or "").startswith(year))]
             return tmdb.compact(max(exact, key=lambda x: x.get("vote_count") or 0), mt) if exact else None
         named = [("movie", t) for t in u.get("extra_movies", [])] + ([("tv", t) for t in u.get("extra_tv", [])] if tv else [])
         items += [x for x in await asyncio.gather(*[by_title(mt, t) for mt, t in named]) if x]
@@ -853,7 +918,7 @@ async def franchise(kind: str, fid: str, tv: int = 0, me=Depends(current)):
             out.append({"label": "Series", "items": shows})
         return out
 
-    return {"name": name, "kind": kind, "id": fid, "has_tv": has_tv, "tv": bool(tv),
+    return {"name": name, "kind": kind, "id": fid, "has_tv": has_tv, "tv": tv > 0,
             "total": len(released), "seen": len([i for i in released if i["seen"]]), "next": nxt,
             "upcoming": len(uniq) - len(released), "release": by_release(), "series": await by_series()}
 

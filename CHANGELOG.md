@@ -18,6 +18,9 @@
   in place of the missing section.
 
 ### Added
+- Twenty-four more universes with their own symbols, including Spider-Man, Batman, The Conjuring, Star Trek,
+  Alien and Predator, John Wick, the YRF Spy Universe, the Maddock Horror Comedy Universe, Game of Thrones and
+  Breaking Bad. Universes that are mostly series open with series shown.
 - Twenty more moods in Discover, from heists and spies to time travel, courtroom, sports and anime.
 - **More home rows learned from your taste**: trending titles that suit you, themes that recur in what you like
   (for example "Investigation" or "Spy"), genre blends ("Thriller meets Crime"), directors and actors you keep
