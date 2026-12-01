@@ -153,8 +153,8 @@ Long franchises are split into eras.
 
 Shared universes are defined in the code: Marvel Cinematic Universe (grouped by phase), DC Extended Universe,
 DC Universe, Star Wars, Wizarding World, Middle-earth, X-Men, MonsterVerse, Cop Universe and the Lokesh
-Cinematic Universe. Universe pages can include TV series, and larger ones can also be viewed grouped by film
-series.
+Cinematic Universe, and others. Universe pages can include TV series, and larger ones can also be viewed
+grouped by film series. Universes made almost only of series (Game of Thrones, The Boys) always show them.
 
 ### Discover
 
@@ -189,8 +189,9 @@ For SwiftRecs admins only:
 - **Rebuild everyone's picks**, and the number of cached TMDB lookups.
 - The webhook address for instant updates, with how many events have arrived.
 - Everyone on the Remux server: role, taste setup state, titles watched and rated, viewings logged, languages,
-  when their history was last read, **Make admin** / **Remove admin**, and **Reset taste** (clears what the
-  person told SwiftRecs; their Remux history is read again on the next sync).
+  when their history was last read, **Make admin** / **Remove admin**, and **Reset taste** (clears their
+  languages, taste groups, dub choice, every rating, watchlist and seen mark, and every logged viewing; their
+  Remux history is read again on the next sync, but only the latest play date of each title comes back).
 
 ### Undo
 
@@ -208,13 +209,13 @@ Every piece of evidence about a person and a title is stored as a signal with a 
 
 | Signal | Weight |
 | --- | --- |
-| Loved it / Liked it / It was fine / Not for me | 1.0 / 0.6 / 0.1 / -0.8 |
+| Loved it / Liked it / It was fine / Not for me | 1.0 / 0.75 / 0.1 / -0.8 (a "Liked it" saved before 0.3.2 as 0.6 counts as 0.75) |
 | Marked as watched in SwiftRecs | 0.3 |
 | "Up to episode ..." (series) | 0.25 to 0.85, higher the further in |
 | Film watched in Remux | 0.7, or 0.9 if Remux shows more than one play |
 | Series watched in Remux | 0.2 + 0.07 per episode played, up to 0.9 |
-| Favourite in Remux | 1.0 |
-| On the Remux watchlist | 0.4 |
+| Favourite in Remux | 0.6 (added to what else is known about the title) |
+| On the Remux watchlist, or saved to the watchlist here | 0.4 |
 | Rated in Remux | the Remux rating mapped onto -1..1 |
 | Film more than half watched | 0.3 |
 | Film stopped before halfway and not resumed for two weeks | -0.4 |
@@ -227,8 +228,13 @@ The signals for one title are combined into a single weight:
 - Otherwise the signals are added up and capped to -1..1, then faded with age: half of the weight is kept
   for good and the other half halves every year, so old viewing still counts. Direct ratings do not fade.
 
-Titles with a combined weight above 0.15 become positive seeds (up to 40), below -0.15 negative seeds (up to
-20). Anything the person has watched, rated or dismissed is never recommended.
+Remux does not say when something was favourited or added to the watchlist, so those signals carry the date
+SwiftRecs first saw them (or the last play date the first time), and fade like viewing does.
+
+Titles with a combined weight above 0.15 become positive seeds, below -0.15 negative seeds. TMDB is asked
+about the strongest 40 and 20; the film model reads all of them. Anything the person has watched, rated or
+dismissed is never recommended. A title that is only on a watchlist (or a favourite marked "not watched") can
+shape the picks but is never named in "Because you liked".
 
 ### 2. Taste summary
 
@@ -243,13 +249,18 @@ Titles with a combined weight above 0.15 become positive seeds (up to 40), below
 - **TMDB recommendations** ("people who liked this also liked") for every positive seed, two pages for the
   top 15 seeds. A candidate earns credit from each seed it appears under, more for higher-ranked appearances.
   Recommendations for negative seeds subtract credit.
-- **A trained film model** (included in the image). An item-to-item model (EASE with side information) trained
+- **A trained film model** (included in the image, switchable by an admin; see
+  [The trained film model](#the-trained-film-model)). An item-to-item model (EASE with side information) trained
   offline on the 32 million ratings of the MovieLens dataset plus TMDB genres, keywords, language, director and
-  cast. It records "people who liked film A also liked film B" for about 12,600 films. For films it knows, its
-  score leads and TMDB's list adds a little; films it does not know (most releases after 2023, many regional
-  titles) and all series use TMDB's lists alone. The server never trains anything: it reads a 24 MB table.
-  In an offline test on held-out MovieLens users it found 44% of hidden liked films in its top 50, against 6% for
-  TMDB's lists. Retrain with `python tools/train_ease.py --hybrid`.
+  cast. It records "people who liked film A also liked film B" for about 12,600 films (45 strong and 10 weak
+  negative links each). It reads every film the person rated or watched. A film's model score is the sum of its
+  links from the person's liked films (disliked films only push their close neighbours down), plus twice its
+  single strongest link, so "very like one film you love" beats "a little like many"; it is then divided by
+  1 + (links into that film / median links into a film), so the few hundred films linked from almost everything
+  do not crowd out closer matches. Films it does not know (most releases after 2023, many regional titles) and
+  all series use TMDB's lists alone. The server never trains anything: it reads a 24 MB table. In an offline
+  test on held-out MovieLens users it found 44% of hidden liked films in its top 50, against 6% for TMDB's
+  lists. Retrain with `python tools/train_ease.py --hybrid`.
 - **Same-language thematic neighbours** for the top 20 seeds: TMDB titles in the seed's original language
   that share its keywords and first genre, rated at least 6.2. TMDB's audience data is thin for regional
   cinema, so this keeps "Because you liked" useful for those titles.
@@ -266,17 +277,31 @@ so a 9.0 from a dozen voters is not trusted like an 8.0 from thousands.
 ### 5. Score
 
 ```
-score = 1.0 x audience credit   (from step 3, scaled per films/series)
+audience credit = TMDB credit                       (series, and films the model does not know)
+                = max(TMDB, min(best TMDB, best TMDB x coverage x model + 0.25 x TMDB))
+                                                    (films the model knows)
+
+score = 1.0 x audience credit   (scaled per films/series by the mean of the best three, capped at 1)
       + 0.4 x genre fit
-      + 0.25 x quality          (shrunk rating around 6.4)
+      + 0.25 x quality x fit    (shrunk rating around 6.4; for well-reviewed titles "fit" is
+                                 min(1, 2 x credit + genre fit), so reviews only help titles that
+                                 already suit you; poor reviews always count in full)
       + language term           (up to +0.3 for your main language;
                                  -0.25 for a language you do not watch; with dub languages chosen,
                                  the expected value over "a dub exists" - see Dubbed titles)
 ```
 
+"model" is the film model's score scaled so the best three average 1. "coverage" is the share of the person's
+liked evidence (films and series) that the model can read: someone whose likes are mostly series or regional
+films it does not know gets mostly TMDB's picks. Mixing the model in never lowers a film below its TMDB credit
+and never lifts it above the best TMDB credit, so films the model knows cannot push out the rest (including
+the person's other languages).
+
 ### 6. Franchise watch order
 
-Among the top films, entries of the same TMDB collection are collapsed to one card:
+Every film candidate is checked (details for the best 250 are fetched, the rest read from cache), so no row
+shows a later part before the first one you have not seen. Entries of the same TMDB collection are collapsed
+to one card:
 
 - For a story told in order, the first film, or the next one you have not seen
   ("Start of ...", "Next for you in ...").
@@ -286,22 +311,61 @@ Among the top films, entries of the same TMDB collection are collapsed to one ca
 - Team-up films (Avengers, Justice League) are replaced by the first unseen film of their universe until
   you have seen at least four films from it.
 
-Order is release order; there is no in-story chronology.
+If the film to start with is below the quality floor, the card is shown only when a part of the series is
+good enough for your top 30 film picks and the starting film is not outright poor (shrunk rating 5.6 or more);
+otherwise the series is left out. Order is release order; there is no in-story chronology.
 
 ### 7. Rows, language calibration and diversity
 
 The top picks rows are filled greedily from the best-scoring candidates. Each pick is penalised if its
 language would push that language's share of the row well past the person's own share, and if its main genre
 already appeared in the last four picks. "Because you liked" rows require a shared genre and a shrunk rating
-of at least 6.7 and prefer the seed's language. Each pick carries a short reason.
+of at least 6.7 and prefer the seed's language; for a film the trained model knows, its closest films come
+first and TMDB's list fills the rest. "Something different" uses TMDB's lists only. Each pick carries a short
+reason.
 
-The same scoring formula orders New releases and Discover results (when sorted "best for me"), and is the
-"Best for me" sort on people pages.
+The same scoring formula orders New releases, the release tracker and Discover results (when sorted "best for
+me"), and is the "Best for me" sort on people pages. For titles outside the prepared rows, the person's film
+model scores for up to 4,000 films are kept with their cached picks, so these pages get the same audience
+credit.
 
-### Not included yet
+### Anime as a taste
 
-A collaborative model trained on MovieLens data is planned. The code has a hook for it (`collab_extra`), but
-the model is **not included** in this release and the hook currently adds nothing.
+TMDB has no anime genre; anime here means Japanese-language animation. It is a taste of its own, not a language:
+it is on when the person picks the Anime group or has liked two anime titles. Then anime is never penalised
+for being in Japanese (its language term is at least +0.12), the language balance of each row allows anime at
+least 15%, and two rows are added: "Anime series for you" and "Anime films for you". Liking anime does not
+make other Japanese titles appear.
+
+### Discover by mood
+
+Each mood is a TMDB genre, a set of TMDB keywords, or both ("Chill and easy" and "Feel-good" are tone keywords;
+for series, moods whose genre series lack, such as Thriller or Horror, use keywords). Moods combine with AND:
+every chosen mood must hold, so the page allows three at most. Light moods leave out genres that clash ("Chill
+and easy" excludes horror, thriller, war and action unless another chosen mood asks for one), and "Witty and
+fun" also needs Comedy. If fewer than six titles match everything, each mood is left out in turn and the best
+result is added with a note saying which mood was dropped. TMDB's 40-vote floor is lowered to 10 and then 3
+for series and non-English languages when it leaves fewer than a dozen titles; when a single mood still has
+fewer than six titles in the chosen languages the answer says so (languages are never widened silently).
+Results skip what you have watched and are ordered by your score.
+
+### Release tracker
+
+Every film and series released in the last 45 days or coming in the next 90, in up to five languages (your
+own by default), grouped by week, small releases included (no vote or popularity floor; "notable" keeps the
+better known ones). Dates are TMDB's first release anywhere for films and first episode for series. New
+seasons (season 2 onwards) of series you watch, liked or track are added with "Season N" as the reason; the 40
+most relevant series are checked, 12 not yet cached fetched per visit, each cached for a day. Titles on your
+watchlist always show when their date falls in the window. Sort by date or by your score. Each visit makes at
+most about 40 TMDB requests, all cached for eight hours; where a language has more releases than that allows,
+the answer marks it as partial.
+
+### The trained film model
+
+The film model (`model/ease-hybrid.sqlite`) ships in the image and is on by default. An admin can switch it
+off for everyone under Admin; picks are then exactly as without the model, and everyone's picks rebuild either
+way. A replaced model file is picked up without a restart; a missing, empty or broken file counts as "no
+model".
 
 ## Dubbed titles
 
@@ -518,7 +582,8 @@ There is no analytics or telemetry in the code.
 - **Rewatch history from before installation cannot be recovered.** Remux keeps only the latest play date, so
   rewatches are counted from the day SwiftRecs starts watching (and more reliably with the webhook). Earlier
   viewings can be added by hand with the watch counter on a title page.
-- **No collaborative model yet.** See [Not included yet](#not-included-yet).
+- **The film model knows films only, and little after 2023.** Series, new releases and most regional films
+  rely on TMDB's lists.
 - **Setup is open until it is done.** Complete the first-run setup right after starting the container.
 - Only titles that Remux can find through its metadata sources can be played; if Remux cannot find a title,
   "Play on..." and "Open in Jellyfin" report that.

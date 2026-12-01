@@ -54,6 +54,11 @@ def main():
     if not check_version():
         sys.exit(1)
     tags = subprocess.run(["git", "tag", "--list", "v*"], cwd=ROOT, capture_output=True, text=True).stdout.split()
+    if not tags:
+        # Without release tags there is nothing to upgrade from: that is a broken checkout (e.g. a shallow clone
+        # without tags), not a pass. Fetch the tags (git fetch --tags) and run again.
+        print("FAIL: no release tags (v*) found, so no upgrade was tested. Run `git fetch --tags` first.")
+        sys.exit(1)
     failed = False
     for tag in tags:
         tmp = Path(tempfile.mkdtemp(prefix="swiftrecs-upgrade-"))

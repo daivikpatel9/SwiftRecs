@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.2 - unreleased
+## 0.3.2 - 2026-12-01
 
 ### Added
 - **Dubbed titles, per language.** "Which languages do you watch in?" now has a switch for each one: "Hindi —
@@ -25,6 +25,36 @@
   in the last 45 days or coming in the next 90, in your languages, grouped by week. Small releases are included, with
   no minimum votes or rating; "Notable only" gives a shorter list. Track an upcoming title and it goes on your
   watchlist, stays on the tracker whatever the filters, and moves to "Just released" when it comes out.
+
+### Changed
+- The trained film model now adds to "people who liked this also liked" instead of replacing it: a film never
+  scores lower with the model than without, the model's say depends on how many of your likes it knows (little,
+  if you mostly watch series or regional films), and it reads your whole history, not just your top 40 titles.
+- Picks lean less on the same few famous films: a film very close to one title you love can now beat one loosely
+  tied to many, and films that are "similar to everything" count for less. Your language mix with the model on
+  stays as it is with it off.
+- Good reviews only lift titles that already fit your taste; a well-reviewed title no longer rises on reviews alone.
+- "Because you liked" rows and "More like this" on a film's page start with the film model's closest matches.
+- Discover, mood picks, releases and people pages now use the film model too, not only the Home rows.
+- With nothing rated yet, the first titles to rate include the films that tell the most about your taste.
+- "Liked it" now counts for more than simply having watched something.
+- The release tracker also shows new seasons of series you watch, liked or track, marked "Season 2", "Season 3"...
+- Discover by mood finds more series and non-English titles by lowering the vote minimum when results are thin,
+  and says plainly when a mood has few titles in your languages.
+- Remux libraries that hold nothing SwiftRecs can show (such as box-set libraries) are marked empty and listed last.
+- Resetting someone's taste now also clears their logged viewings, as the confirmation says.
+
+### Fixed
+- A film series could show a later part (Iron Man 2, Age of Ultron) before the first one you have not seen in
+  lower rows; the watch-order rule now applies to every row, and a weak first film is no longer promoted on its own.
+- A title you disliked, or only put on your watchlist, could be named in "Because you liked ...".
+- Remux favourites and watchlist entries never aged, so "More like what you have watched lately" never appeared.
+- The X-Men universe page was empty; series-only universes (Game of Thrones, The Boys) now always show their series.
+- "Short" length filters could return films slightly over the limit.
+- Bad input to several actions (ratings, languages, viewings, imports, admin switches) caused server errors or was
+  stored; it is now refused. Switching the film model "off" with the text "false" turned it on.
+- Unknown API addresses returned the app page instead of "not found"; a missing title's extra details now say not found.
+- The admin page could fail with a damaged model file, and a replaced model file needed a restart.
 
 ## 0.3.1 - 2026-12-01
 

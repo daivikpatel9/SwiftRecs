@@ -18,7 +18,7 @@ from datetime import datetime
 from fastapi import APIRouter, Body, Depends, HTTPException
 
 from . import db, tmdb
-from .extras import current
+from .extras import as_int, current, key_of
 
 router = APIRouter()
 
@@ -171,19 +171,26 @@ async def netflix_preview(body: dict = Body(...), me=Depends(current)):
 async def netflix_save(body: dict = Body(...), me=Depends(current)):
     """Save the reviewed titles as watched. Watching is weaker evidence than a rating, so the weights are modest."""
     uid, saved = me["user_id"], 0
-    for it in (body.get("items") or [])[:MAX_TITLES]:
-        mt, tid = it.get("type"), it.get("id")
-        if mt not in ("movie", "tv") or not isinstance(tid, int):
-            continue
-        n = max(1, min(2000, int(it.get("n") or 1)))
-        last = int(it.get("last") or 0) or int(time.time())
+    items = body.get("items") or []
+    if not isinstance(items, list) or not all(isinstance(it, dict) for it in items):
+        raise HTTPException(400, "Bad titles")
+    now = int(time.time())
+    checked = []   # every title is checked first, so a bad one stores nothing
+    for it in items[:MAX_TITLES]:
+        mt, tid = key_of(it)
+        n = max(1, min(2000, as_int(it.get("n") or 1, "viewing count", lo=-10 ** 9, hi=10 ** 9)))
+        last = as_int(it.get("last") or 0, "date", lo=0, hi=now + 86400) or now
+        dates = it.get("dates") if isinstance(it.get("dates"), list) else []
+        dates = [int(x) for x in dates[:20] if isinstance(x, (int, float)) and not isinstance(x, bool) and 0 < x <= now + 86400]
+        checked.append((mt, tid, n, last, dates))
+    for mt, tid, n, last, dates in checked:
         if mt == "tv":   # one episode is a taste; a season or more says they stuck with it
             weight, detail = min(0.85, 0.15 + 0.07 * n), f"{n} episode{'s' if n != 1 else ''}"
         else:
             weight, detail = (0.55, f"watched {n} times") if n >= 2 else (0.4, "")
         db.set_signal(uid, mt, tid, "netflix", weight, detail, ts=last)
         if mt == "movie":
-            for ts in [int(x) for x in (it.get("dates") or [])[:20] if isinstance(x, (int, float))] or [last]:
+            for ts in dates or [last]:
                 db.run("INSERT OR IGNORE INTO plays(user_id, media_type, tmdb_id, season, episode, ts, source) VALUES(?,?,?,?,?,?,?)",
                        (uid, mt, tid, 0, 0, ts, "netflix"))
         saved += 1

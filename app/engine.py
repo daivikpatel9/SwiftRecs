@@ -2,18 +2,18 @@
 
 Pipeline: signals -> seeds -> candidates -> score -> calibrated re-rank -> rows.
 
-Candidate sources today:
+Candidate sources:
   * TMDB "recommendations" for every title the person liked (audience
     co-watching data, covers films, TV, new releases and regional cinema);
-  * discovery by the person's languages and favourite genres.
-A MovieLens-trained EASE model plugs in through `collab_extra` once its
-neighbour table exists in DATA_DIR/model.
+  * the bundled trained film model (item-to-item links learned from MovieLens,
+    model/ease-hybrid.sqlite), for films only, when the admin switch is on;
+  * discovery by the person's languages, favourite genres, themes and people.
 """
 import asyncio
 import json
-import math
 import time
 from collections import Counter, defaultdict
+from contextlib import closing
 
 import sqlite3
 
@@ -108,7 +108,12 @@ DULL_KEYWORDS = {"based on novel or book", "duringcreditsstinger", "aftercredits
                  "based on short story", "reboot", "spin off", "based on young adult novel", "miniseries", "based on tv series",
                  "live action remake", "black and white", "independent film", "3d", "imax", "female protagonist", "male protagonist"}
 
+FRANCHISE_FETCH = 250     # film candidates whose details may be fetched to apply the watch-order rule
+COLLECTION_FETCH = 100    # collections fetched per rebuild for that rule (the rest only from cache)
+MODEL_CACHE_FILMS = 4000  # film-model scores kept with the cached picks for scoring titles outside the rows
+
 EXPLICIT = ("thumb", "onboard", "rating")          # what the person told us directly
+LEGACY_LIKE, LIKE = 0.6, 0.75   # "like" was stored as 0.6 before 0.3.2: read it as today's 0.75
 HIDE_SOURCES = ("watch", "thumb", "onboard", "favorite", "rating", "abandon", "rewatch", "progress", "seen", "manual_progress", "netflix")
 YEAR = 365 * 86400
 
@@ -124,7 +129,10 @@ def load_signals(user_id):
     """Combine every piece of evidence about each title into one weight in -1..1."""
     per = defaultdict(dict)
     for r in db.q("SELECT media_type, tmdb_id, source, weight, ts FROM signals WHERE user_id=?", (user_id,)):
-        per[(r["media_type"], r["tmdb_id"])][r["source"]] = (r["weight"], r["ts"])
+        w = r["weight"]
+        if r["source"] in ("thumb", "onboard") and abs(w - LEGACY_LIKE) < 1e-6:
+            w = LIKE   # an explicit "like" must outrank a plain watch (0.7, decaying with age)
+        per[(r["media_type"], r["tmdb_id"])][r["source"]] = (w, r["ts"])
     now, out = time.time(), {}
     for key, src in per.items():
         explicit = [src[s] for s in EXPLICIT if s in src]
@@ -148,13 +156,42 @@ def quality(item):
     return (v * r + 300 * 6.4) / (v + 300)
 
 
+def passes_floor(it):
+    """The quality floor every pick row uses: a poster, some votes and a fair shrunk rating."""
+    return bool(it.get("poster")) and (it.get("votes") or 0) >= 30 and quality(it) >= 6.35
+
+
+def taste_score(c, content, it, lt):
+    """The one scoring formula (rows, Discover, releases, people pages).
+    c: collaborative fit -1..1, content: genre fit -1..1, lt: language term (lang_term).
+    Good reviews count only as far as the title already fits the person (by audience overlap or genres), so a
+    well-reviewed title cannot rise on reviews alone; poor reviews always count against it."""
+    q = max(-1.0, min(1.0, (quality(it) - 6.4) / 1.6))
+    fit = min(1.0, 2 * max(0.0, c) + max(0.0, content))
+    return c + 0.4 * content + 0.25 * q * (fit if q > 0 else 1.0) + lt
+
+
 # ---------------------------------------------------------------- trained film model (optional)
 # An item-to-item table trained offline on MovieLens ratings (EASE; see tools/train_ease.py): "liking film A raises
 # film B by w". It is read-only and tiny at run time: one indexed lookup per rebuild, no training on the server.
 # It knows films only (no series) and little after 2023, so TMDB's lists stay in use for everything it lacks.
 MODEL_FILES = ("ease-hybrid.sqlite", "ease-ml32m.sqlite")
 USE_MODEL = True          # tests switch this off to compare picks with and without the model
-_model = {"path": None, "items": frozenset()}
+DEBUG = None              # tests set a dict here to receive build()'s intermediate scores
+# Popularity control, tuned on real profiles (see scripts/test_engine.py):
+#  * a film's summed score is divided by (1 + in-links / median in-links) ** HUB_DAMP, so the few hundred films linked
+#    from almost everything do not crowd out titles tied closely to what this person likes;
+#  * BEST_SINGLE x the strongest single-title link is added, so "very like one film you love" can beat "a bit like many".
+HUB_DAMP = 1.0
+BEST_SINGLE = 2.0
+# Sources that do not mean the person has seen a title: such a seed may shape picks, but is never named as the reason.
+UNSEEN_SOURCES = {"want", "watchlist", "favorite_unseen"}
+_model = {}
+
+
+def has_seen(s):
+    """True when a signal says the person watched or judged the title (not only saved it for later)."""
+    return bool(s["sources"] - UNSEEN_SOURCES)
 
 
 def model_path():
@@ -165,46 +202,120 @@ def model_path():
     return None
 
 
+def _connect(path):
+    return closing(sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True))
+
+
+def _load_model():
+    """The model file's id list and link counts, read once per file version. A file replaced while the app runs
+    (new mtime or size) is picked up on the next call; a broken one counts as no model and is never held open."""
+    path = model_path() if USE_MODEL and settings.flag("film_model", True) else None
+    if not path:
+        return None
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    key = (str(path), st.st_mtime_ns, st.st_size)
+    if _model.get("key") == key:
+        return _model if _model.get("ok") else None
+    _model.clear()
+    _model["key"] = key
+    try:
+        with _connect(path) as con:
+            items = frozenset(r[0] for r in con.execute("SELECT DISTINCT src FROM sim"))
+            indeg = dict(con.execute("SELECT dst, COUNT(*) FROM sim WHERE w > 0 GROUP BY dst").fetchall())
+    except sqlite3.Error:
+        return None
+    if not items:
+        return None
+    counts = sorted(indeg.values())
+    _model.update(ok=True, path=path, items=items, indeg=indeg, median=counts[len(counts) // 2] if counts else 1,
+                  hubs=[fid for fid, _ in sorted(indeg.items(), key=lambda x: -x[1])[:300]])
+    return _model
+
+
 def model_info():
     """What the admin page shows: which model is loaded, or None."""
     path = model_path()
     if not path:
         return None
     try:
-        con = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
-        meta = dict(con.execute("SELECT key, value FROM meta").fetchall())
-        con.close()
-    except sqlite3.Error:
+        with _connect(path) as con:
+            meta = dict(con.execute("SELECT key, value FROM meta").fetchall())
+        size = path.stat().st_size
+    except (sqlite3.Error, OSError):
         return None
-    return {"file": path.name, "films": int(meta.get("items") or 0), "trained": meta.get("trained", ""),
-            "mb": round(path.stat().st_size / 1e6),
-            "source": meta.get("source", ""), "citation": meta.get("citation", "")}
+
+    def num(v):
+        try:
+            return int(float(v))
+        except (TypeError, ValueError):
+            return 0
+    return {"file": path.name, "films": num(meta.get("items")), "trained": str(meta.get("trained") or ""),
+            "mb": round(size / 1e6), "source": str(meta.get("source") or ""), "citation": str(meta.get("citation") or "")}
 
 
-def model_scores(pos, neg):
-    """-> ({tmdb film id: score}, {film id: best seed key}, films the model knows) from the person's liked and
-    disliked films. Empty when there is no model file or none of their films are in it."""
-    path = model_path() if USE_MODEL and settings.flag("film_model", True) else None
-    if not path:
-        return {}, {}, frozenset()
+def model_items():
+    m = _load_model()
+    return m["items"] if m else frozenset()
+
+
+def model_hubs():
+    """The films the model links most often: the most informative ones to ask a newcomer about."""
+    m = _load_model()
+    return list(m["hubs"]) if m else []
+
+
+def model_neighbours(film_id, n=30):
+    """The films the model ties most closely to one film, strongest first. [] when it does not know the film."""
+    m = _load_model()
+    if not m or film_id not in m["items"]:
+        return []
     try:
-        con = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
-        if _model["path"] != path:
-            _model.update(path=path, items=frozenset(r[0] for r in con.execute("SELECT DISTINCT src FROM sim")))
-        seeds = {k[1]: s["eff"] for k, s in pos + neg if k[0] == "movie" and k[1] in _model["items"]}
-        scores, best, lead = defaultdict(float), {}, {}
-        ids = list(seeds)
-        for i in range(0, len(ids), 400):
-            part = ids[i:i + 400]
-            for src, dst, w in con.execute(f"SELECT src, dst, w FROM sim WHERE src IN ({','.join('?' * len(part))})", part):
-                gain = seeds[src] * w          # a disliked film (negative eff) pushes its neighbours down
-                scores[dst] += gain
-                if gain > best.get(dst, 0):
-                    best[dst], lead[dst] = gain, ("movie", src)
-        con.close()
+        with _connect(m["path"]) as con:
+            return [r[0] for r in con.execute("SELECT dst FROM sim WHERE src=? AND w > 0 ORDER BY w DESC LIMIT ?",
+                                              (film_id, n))]
+    except sqlite3.Error:
+        return []
+
+
+def model_scores(pos, neg, can_lead=None):
+    """-> ({tmdb film id: score}, {film id: seed key that leads it}, films the model knows) from the person's liked
+    and disliked films (lists of (key, signal)). Empty when there is no model file or none of their films are in it.
+
+    A liked film raises its neighbours (and lowers its negative links); a disliked film only pushes down the films
+    it is positively linked to. Only liked seeds in `can_lead` (default: all liked) may become the named reason.
+    Scores are the summed links plus the strongest single link, damped for films the model links from everywhere."""
+    m = _load_model()
+    if not m:
+        return {}, {}, frozenset()
+    items = m["items"]
+    seeds = {k[1]: s["eff"] for k, s in list(pos) + list(neg) if k[0] == "movie" and k[1] in items and s["eff"]}
+    if not seeds:
+        return {}, {}, items
+    leaders = {k[1] for k in can_lead} if can_lead is not None else {k[1] for k, s in pos}
+    scores, best, lead = defaultdict(float), {}, {}
+    ids = list(seeds)
+    try:
+        with _connect(m["path"]) as con:
+            for i in range(0, len(ids), 400):
+                part = ids[i:i + 400]
+                for src, dst, w in con.execute(f"SELECT src, dst, w FROM sim WHERE src IN ({','.join('?' * len(part))})", part):
+                    eff = seeds[src]
+                    if eff < 0 and w < 0:
+                        continue       # "unlike something I dislike" says nothing good about a film
+                    gain = eff * w
+                    scores[dst] += gain
+                    if gain > best.get(dst, 0) and eff > 0:
+                        best[dst] = gain
+                        if src in leaders:
+                            lead[dst] = ("movie", src)
     except sqlite3.Error:
         return {}, {}, frozenset()
-    return dict(scores), lead, _model["items"]
+    indeg, med = m["indeg"], max(1, m["median"])
+    out = {dst: (v + BEST_SINGLE * best.get(dst, 0)) / (1 + indeg.get(dst, 0) / med) ** HUB_DAMP for dst, v in scores.items()}
+    return out, lead, items
 
 
 async def build(user_id, force=False):
@@ -220,8 +331,9 @@ async def build(user_id, force=False):
     # Languages this person is happy to watch titles dubbed into (see audio.py for what is known about dubs).
     dub_chosen = audio.dub_langs(user["dub"], user["langs"])
     groups = [GROUP_BY_KEY[k] for k in json.loads(user["groups"] or "[]") if k in GROUP_BY_KEY]
-    pos = sorted([(k, s) for k, s in sig.items() if s["eff"] > 0.15], key=lambda x: -x[1]["eff"])[:40]
-    neg = sorted([(k, s) for k, s in sig.items() if s["eff"] < -0.15], key=lambda x: x[1]["eff"])[:20]
+    pos_all = sorted([(k, s) for k, s in sig.items() if s["eff"] > 0.15], key=lambda x: -x[1]["eff"])
+    neg_all = sorted([(k, s) for k, s in sig.items() if s["eff"] < -0.15], key=lambda x: x[1]["eff"])
+    pos, neg = pos_all[:40], neg_all[:20]   # TMDB is asked about these; the film model reads every signal
     hidden = {k for k, s in sig.items() if s["sources"] & set(HIDE_SOURCES)}
 
     # --- seed details -----------------------------------------------------
@@ -272,7 +384,7 @@ async def build(user_id, force=False):
             cand.setdefault(ck, it)
             gain = s["eff"] / (1 + rank / 10)
             collab[ck] += gain
-            if gain > best.get(ck, 0) and k in info:
+            if gain > best.get(ck, 0) and k in info and has_seen(s):   # never "because you liked" a title not yet seen
                 best[ck], reason[ck] = gain, info[k]["title"]
     for (k, s), recs in zip(neg, neg_lists):  # things like what they disliked get pushed down
         for rank, it in enumerate(recs):
@@ -297,34 +409,54 @@ async def build(user_id, force=False):
             cand.setdefault(ck, it)
             gain = 0.7 * s["eff"] / (1 + rank / 10)
             collab[ck] += gain
-            if gain > best.get(ck, 0) and k in info:
+            if gain > best.get(ck, 0) and k in info and has_seen(s):
                 best[ck], reason[ck] = gain, info[k]["title"]
     theme_by_seed = {k: recs for (k, _), recs in zip(pos[:20], theme_lists)}
-    # Trained film model. In testing it found far more of people's hidden likes than TMDB's lists, and mixing the
-    # two only helped for films it has no ratings for. So: for films the model knows, its score leads and TMDB's
-    # list adds a little; films it does not know (new releases, most regional titles) and all series keep TMDB's.
-    m_scores, m_lead, m_items = model_scores(pos, neg)
-    model_used = 0
-    if m_scores and max(m_scores.values()) > 0:
-        missing = [fid for fid, v in sorted(m_scores.items(), key=lambda x: -x[1])[:220]
-                   if v > 0 and ("movie", fid) not in cand]
+    tmdb_collab = dict(collab)   # TMDB's part alone, before the film model is mixed in
+    # Trained film model. It reads every film the person rated or watched (not only the 40 TMDB is asked about).
+    # Its say is scaled by how much of their liked evidence it can read: someone whose likes are mostly series or
+    # regional films it does not know gets mostly TMDB's picks. Mixing never lowers a film below its TMDB value and
+    # never lifts it above the best TMDB value, so in-model films cannot crowd out the rest.
+    film_pos = [(k, s) for k, s in pos_all if k[0] == "movie"]
+    film_neg = [(k, s) for k, s in neg_all if k[0] == "movie"]
+    m_scores, m_lead, m_items = model_scores(film_pos, film_neg, can_lead=[k for k, s in film_pos if has_seen(s)])
+    tot_w = sum(s["eff"] for _, s in pos_all)
+    cover = sum(s["eff"] for k, s in film_pos if k[1] in m_items) / tot_w if tot_w else 0.0
+    model_used, m_norm, model_near = 0, {}, {}
+    if m_scores and max(m_scores.values()) > 0 and cover > 0:
+        top3 = sorted((v for v in m_scores.values() if v > 0), reverse=True)[:3]
+        m_ref = sum(top3) / len(top3)
+        m_norm = {fid: min(1.0, v / m_ref) * cover for fid, v in m_scores.items() if v > 0}
+        missing = [fid for fid, _ in sorted(m_norm.items(), key=lambda x: -x[1])[:220] if ("movie", fid) not in cand]
+        # The model's closest films to the person's own favourites, for their "Because you liked" rows.
+        near_seeds = [k for k, s in pos if k[0] == "movie" and k[1] in m_items and has_seen(s) and k in info][:4]
+        for k in near_seeds:
+            model_near[k] = [("movie", fid) for fid in model_neighbours(k[1], 30)]
+        missing += [k[1] for ks in model_near.values() for k in ks if k not in cand and k[1] not in missing]
         for d in await asyncio.gather(*[tmdb.details("movie", fid) for fid in missing]):
             if d.get("id"):
                 cand.setdefault(("movie", d["id"]), tmdb.compact(d, "movie"))
-        t_max = max((v for k, v in collab.items() if k[0] == "movie"), default=0) or 1.0
-        m_max = max(m_scores.values())
-        for ck in [k for k in set(cand) | set(collab) if k[0] == "movie" and k[1] in m_items]:
-            m = m_scores.get(ck[1], 0.0) / m_max
-            collab[ck] = t_max * (m + 0.25 * collab.get(ck, 0.0) / t_max)
-            if m > 0.25 and m_lead.get(ck[1]) in info:
-                reason[ck] = info[m_lead[ck[1]]]["title"]
+        t_max = max((v for k, v in tmdb_collab.items() if k[0] == "movie"), default=0) or 1.0
+        leads = {}
+        for ck in [k for k in cand if k[0] == "movie" and k[1] in m_items]:
+            t, m = tmdb_collab.get(ck, 0.0), m_norm.get(ck[1], 0.0)
+            collab[ck] = max(t, min(t_max, t_max * m + 0.25 * t))
+            if m >= 0.25 and t_max * m > t and m_lead.get(ck[1]):
+                leads[ck] = m_lead[ck[1]]
             model_used += m > 0
+        # Name the film behind a model pick; seeds beyond the 40 above need their title looked up (cached).
+        need = list({k for k in leads.values() if k not in info})
+        for k, d in zip(need, await asyncio.gather(*[tmdb.details(k[0], k[1]) for k in need])):
+            if d.get("id"):
+                info.setdefault(k, tmdb.compact(d, k[0]))
+        for ck, lk in leads.items():
+            if lk in info:
+                reason[ck] = info[lk]["title"]
 
     # Anime is a taste of its own, not a language: people who like it mostly do not watch other Japanese titles,
     # so it must not be judged by how much Japanese they watch. It is on when they chose it or liked a couple.
     anime_liked = [k for k, _ in pos if is_anime(info.get(k, {}))]
     anime_on = any(g.get("anime") for g in groups) or len(anime_liked) >= 2
-    anime_keys = set()
     if anime_on:
         alists = await asyncio.gather(*[tmdb.discover(mt, pages=3, with_keywords=str(ANIME_KW), sort_by=srt,
                                                       **{"vote_average.gte": 7.0, "vote_count.gte": 80})
@@ -333,7 +465,6 @@ async def build(user_id, force=False):
             for it in lst:
                 if is_anime(it):
                     cand.setdefault((it["type"], it["id"]), it)
-                    anime_keys.add((it["type"], it["id"]))
 
     top_genres = [g for g, v in sorted(genre_aff.items(), key=lambda x: -x[1]) if v > 0.2][:4]
     disc_langs = [l for l, v in sorted(lang_share.items(), key=lambda x: -x[1]) if v >= 0.1][:4] or ["en"]
@@ -435,11 +566,12 @@ async def build(user_id, force=False):
     trend_keys = take([tmdb.compact(x, mt) for mt, body in zip(("movie", "tv"), trend_raw) for x in body.get("results") or []])
     # What the last few weeks point to, kept separate from long-term taste.
     recent_cut = time.time() - 45 * 86400
-    recent_seeds = [(k, sg) for k, sg in pos if sg["ts"] >= recent_cut]
+    seen_pos = [(k, sg) for k, sg in pos if has_seen(sg)]
+    recent_seeds = [(k, sg) for k, sg in seen_pos if sg["ts"] >= recent_cut]
     recent_collab = defaultdict(float)
-    if 2 <= len(recent_seeds) <= 0.6 * len(pos):   # only meaningful when "lately" differs from "always"
+    if 2 <= len(recent_seeds) <= 0.6 * len(seen_pos):   # only meaningful when "lately" differs from "always"
         for (k, sg), recs in zip(pos, rec_lists):
-            if sg["ts"] >= recent_cut:
+            if sg["ts"] >= recent_cut and has_seen(sg):
                 for rank, it in enumerate(recs):
                     recent_collab[(it["type"], it["id"])] += sg["eff"] / (1 + rank / 10)
 
@@ -448,11 +580,19 @@ async def build(user_id, force=False):
     # Quality floor: weakly rated or barely voted titles never reach a row.
     # Unreleased titles cannot be watched yet: they live under "Coming soon", not in the pick rows.
     today = time.strftime("%Y-%m-%d")
-    cand = {k: it for k, it in cand.items() if it["poster"] and it["votes"] >= 30 and quality(it) >= 6.35
-            and (it.get("date") or "9999") <= today}
+    cand = {k: it for k, it in cand.items() if passes_floor(it) and (it.get("date") or "9999") <= today}
 
     # --- scoring ------------------------------------------------------------
-    cmax = {mt: max((collab[k] for k in cand if k[0] == mt), default=0) or 1.0 for mt in ("movie", "tv")}
+    # Collaborative scores are scaled by the mean of the three best of each kind, so one outlier (or a film that a
+    # franchise rule later removes) does not set the scale for everything else. Values are clipped to 1.
+    def ref(values):
+        top3 = sorted((v for v in values if v > 0), reverse=True)[:3]
+        return sum(top3) / len(top3) if top3 else 1.0
+    cmax = {mt: ref(collab[k] for k in cand if k[0] == mt) for mt in ("movie", "tv")}
+    tmax = {mt: ref(tmdb_collab.get(k, 0) for k in cand if k[0] == mt) for mt in ("movie", "tv")}
+
+    def cnorm(k):
+        return max(-1.0, min(1.0, collab[k] / cmax[k[0]]))
     # Audio languages: what is known or guessed for every candidate, in the person's dub languages and (for the
     # "Hindi audio available" note) the languages they watch. One query for all of them.
     note_langs = list(dict.fromkeys(dub_langs + [l for l, _ in sorted(prior_langs.items(), key=lambda x: -x[1])]))
@@ -466,51 +606,62 @@ async def build(user_id, force=False):
     for k, it in cand.items():
         gs = fold(it["genres"])
         content = sum(genre_aff.get(g, 0) for g in gs) / len(gs) if gs else 0
-        c = max(-1.0, collab[k] / cmax[k[0]])
         lt, watch_lang[k] = lang_term(it, lang_share, dub_langs, avail.get(k))
         if anime_on and is_anime(it):
             lt = max(lt, 0.12)
-        q = max(-1.0, min(1.0, (quality(it) - 6.4) / 1.6))
-        scores[k] = 1.0 * c + 0.4 * content + 0.25 * q + lt
+        scores[k] = taste_score(cnorm(k), content, it, lt)
 
     # --- franchise order -------------------------------------------------------
     # Recommend the film this person should watch next in a series, not whichever part happens to score highest:
     # the first one for a story told in order (Harry Potter, The Lord of the Rings), their next unseen one if they
     # have started. For series whose films stand alone (Mission: Impossible), a clearly better later entry may lead.
+    # Every film candidate is checked (any of them can reach some row): the best-scored ones by asking TMDB (cached
+    # for a month), the rest only from what is cached already.
     franchise_note = {}
-    top_m = sorted([k for k in cand if k[0] == "movie"], key=lambda k: -scores[k])[:90]
-    mdets = await asyncio.gather(*[tmdb.details("movie", k[1]) for k in top_m])
-    coll_of = {k: d["belongs_to_collection"]["id"] for k, d in zip(top_m, mdets) if d.get("belongs_to_collection")}
-    cids = list(dict.fromkeys(coll_of.values()))
-    cdata = await asyncio.gather(*[tmdb.get(f"/collection/{cid}", {}, ttl=7 * tmdb.DAY) for cid in cids])
+    movie_keys = sorted([k for k in cand if k[0] == "movie"], key=lambda k: -scores[k])
+    top30 = scores[movie_keys[29]] if len(movie_keys) >= 30 else -9.0
+    fetched = movie_keys[:FRANCHISE_FETCH]
+    mdet = dict(zip(fetched, await asyncio.gather(*[tmdb.details("movie", k[1]) for k in fetched])))
+    for k in movie_keys[FRANCHISE_FETCH:]:
+        d = db.cache_get(f"/movie/{k[1]}?append_to_response=keywords,credits,external_ids", 30 * tmdb.DAY)
+        if d:
+            mdet[k] = d
+    coll_of = {k: d["belongs_to_collection"]["id"] for k, d in mdet.items()
+               if isinstance(d.get("belongs_to_collection"), dict) and d["belongs_to_collection"].get("id")}
+    cids = list(dict.fromkeys(coll_of[k] for k in movie_keys if k in coll_of))
+    cdata = await asyncio.gather(*[tmdb.get(f"/collection/{cid}", {}, ttl=7 * tmdb.DAY) for cid in cids[:COLLECTION_FETCH]])
+    cdata += [db.cache_get(f"/collection/{cid}?", 7 * tmdb.DAY) or {} for cid in cids[COLLECTION_FETCH:]]
     for cid, c in zip(cids, cdata):
+        members = [k for k in movie_keys if coll_of.get(k) == cid and k in cand]
         parts = sorted([tmdb.compact(x, "movie") for x in c.get("parts") or [] if x.get("poster_path")
                         and x.get("release_date") and x["release_date"] <= today], key=lambda x: x["date"])
         entry = next((x for x in parts if ("movie", x["id"]) not in hidden), None)
-        if len(parts) < 2 or not entry:
+        if len(parts) < 2 or not entry or not members:
             continue
         name = (c.get("name") or "").replace(" Collection", "")
-        members = [k for k in top_m if coll_of.get(k) == cid and k in cand]
-        if not members:
-            continue
-        best = max(members, key=lambda k: scores[k])
-        ek = ("movie", entry["id"])
+        lead_k = max(members, key=lambda k: scores[k])
         gset = set(fold(entry["genres"]))
         episodic = any(w in name.lower() for w in EPISODIC) or (
             len(parts) >= 8 and not gset & {14, 878} and bool(gset & {28, 53, 80, 35, 27}))
-        keep = ek
         # Stand-alone series: lead with the strongest unseen film, leaning modern, rather than a decades-old opener.
         pick = max([x for x in parts if ("movie", x["id"]) not in hidden],
                    key=lambda x: quality(x) + 0.012 * max(0, (x["year"] or 1990) - 1990)) if episodic else entry
-        if episodic and pick["id"] != entry["id"]:
-            keep = ("movie", pick["id"])
-            cand.setdefault(keep, pick)
-            scores[keep] = max(scores.get(keep, -9.0), scores[best])
+        keep = ("movie", pick["id"])
+        # The card is the film to watch first. If that film is below the quality floor it is shown only when a part
+        # of the series fits this person well enough to make their top 30 film picks, and is not outright poor;
+        # otherwise the whole series is left out rather than promoting a weak film.
+        if not passes_floor(pick) and (scores[lead_k] < top30 or quality(pick) < 5.6 or not pick.get("poster")):
+            for k in members:
+                cand.pop(k, None)
+            continue
+        cand.setdefault(keep, pick)
+        scores[keep] = max(scores.get(keep, -9.0), scores[lead_k])
+        if keep not in watch_lang:
+            watch_lang[keep] = pick["lang"]
+        if pick["id"] != entry["id"]:
             franchise_note[keep] = f"A high point of {name} that works on its own"
         else:
-            cand.setdefault(ek, entry)
-            scores[ek] = max(scores.get(ek, -9.0), scores[best])
-            franchise_note[ek] = f"Start of {name}" if parts[0]["id"] == entry["id"] else f"Next for you in {name}"
+            franchise_note[keep] = f"Start of {name}" if parts[0]["id"] == entry["id"] else f"Next for you in {name}"
         for k in members:
             if k != keep:
                 cand.pop(k, None)   # later parts wait their turn
@@ -521,7 +672,7 @@ async def build(user_id, force=False):
         def in_universe(d):
             k = d.get("keywords") or {}
             return any(x["id"] == kw for x in (k.get("keywords") or k.get("results") or []))
-        teamups = [k for k, d in zip(top_m, mdets) if k in cand and in_universe(d)
+        teamups = [k for k, d in mdet.items() if k in cand and in_universe(d)
                    and any(w in (d.get("belongs_to_collection") or {}).get("name", "") for w in ("Avengers", "Justice League"))]
         if not teamups:
             continue
@@ -548,7 +699,7 @@ async def build(user_id, force=False):
             it["why"] = why
         elif k in franchise_note:
             it["why"] = franchise_note[k]
-        elif k in reason and collab[k] / cmax[k[0]] > 0.25:
+        elif k in reason and cnorm(k) > 0.25:
             it["why"] = f"Because you liked {reason[k]}"
         else:
             gs = [GENRES[g] for g in fold(it["genres"]) if genre_aff.get(g, 0) > 0.3][:2]
@@ -645,17 +796,21 @@ async def build(user_id, force=False):
                   f"Your kind of {GENRES[a].lower()} and {GENRES[b].lower()}", floor=0.25)
         shown_seed = 0
         for (k, s), recs in zip(pos, rec_lists):
-            if shown_seed >= 2 or k not in info:
+            if shown_seed >= 2 or k not in info or not has_seen(s):
                 continue
-            near = list(recs) + list(theme_by_seed.get(k, []))
             sg, sl = set(fold(info[k]["genres"])), info[k]["lang"]
 
             def fit(x):  # must share a genre with the seed; same language and overlap rank first
                 overlap = len(sg & set(fold(cand[x]["genres"])))
                 return (scores[x] + 0.35 * (cand[x]["lang"] == sl) + 0.15 * overlap) if overlap else None
-            keys = {(it["type"], it["id"]) for it in near if (it["type"], it["id"]) in cand and
-                    (it["type"], it["id"]) not in used and quality(cand[(it["type"], it["id"])]) >= 6.7}
-            keys = sorted([x for x in keys if fit(x) is not None], key=lambda x: -fit(x))[:20]
+
+            def usable(x):
+                return x in cand and x not in used and quality(cand[x]) >= 6.7 and fit(x) is not None
+            # A film the trained model knows: its closest films lead, TMDB's and same-theme titles fill the rest.
+            first = sorted({x for x in model_near.get(k, []) if usable(x)}, key=lambda x: -fit(x))
+            rest = sorted({(it["type"], it["id"]) for it in list(recs) + list(theme_by_seed.get(k, []))
+                           if usable((it["type"], it["id"]))} - set(first), key=lambda x: -fit(x))
+            keys = (first + rest)[:20]
             if len(keys) >= 6:
                 add(f"because-{k[0]}-{k[1]}", f"Because you liked {info[k]['title']}", keys,
                     why=f"Similar audiences to {info[k]['title']}")
@@ -670,16 +825,18 @@ async def build(user_id, force=False):
               "Among the best reviewed", floor=0.2)
         # Something different: people with similar taste rate it, but it sits outside the genres or languages they
         # usually choose. Kept short so it reads as a suggestion, not a mistake.
-        outside = [k for k in cand if collab[k] / cmax[k[0]] >= 0.15 and
+        # Judged on TMDB's audience lists only: the film model's long tail of weak links would flood this row.
+        tnorm = lambda k: tmdb_collab.get(k, 0.0) / tmax[k[0]]
+        outside = [k for k in cand if tnorm(k) >= 0.15 and
                    ((lang_share and cand[k]["lang"] not in lang_share) or fit_of(k) < 0.05)]
         extra("different", "Something different", outside, "Outside your usual, but liked by people with your taste",
-              "A step outside your usual picks", floor=-0.4, n=16, order=lambda k: -collab[k] / cmax[k[0]])
+              "A step outside your usual picks", floor=-0.4, n=16, order=lambda k: -tnorm(k))
         # Worth a rewatch: things they rated highly, not watched lately, that fit what they are into now.
         now = time.time()
         again = []
         for k, s in pos:
             it = info.get(k)
-            if not it or s["w"] < 0.55 or not it["poster"]:
+            if not it or s["w"] < 0.55 or not it["poster"] or not has_seen(s):
                 continue
             if s["sources"] & {"watch", "rewatch"} and now - s["ts"] < 120 * 86400:
                 continue  # watched in the last four months: too soon
@@ -721,11 +878,19 @@ async def build(user_id, force=False):
         "disliked": len([1 for s in sig.values() if s["w"] < -0.15]),
         "sources": dict(Counter(src for s in sig.values() for src in s["sources"])),
     }
-    top_c = sorted(((k, collab[k] / cmax[k[0]]) for k in cand), key=lambda x: -x[1])[:900]
+    top_c = sorted(((k, cnorm(k)) for k in cand), key=lambda x: -x[1])[:900]
+    # The film model's view of every film it links to this person (not only today's candidates), on the same scale
+    # as "collab", so Discover, moods, filters, releases and people pages get it too. Kept to the strongest 4000.
+    m_scale = (t_max / cmax["movie"]) if m_norm else 0.0
+    mcollab = sorted(((fid, min(1.0, v * m_scale)) for fid, v in m_norm.items() if ("movie", fid) not in hidden),
+                     key=lambda x: -x[1])[:MODEL_CACHE_FILMS]
     model = {"genre_aff": {str(g): round(v, 3) for g, v in genre_aff.items()}, "lang_share": lang_share, "dub": bool(dub_langs), "dub_langs": dub_langs,
              "note_langs": note_langs, "anime": anime_on, "trained": model_used,
-             "collab": {f"{k[0]}:{k[1]}": round(c, 3) for k, c in top_c if c > 0.02}}
+             "collab": {f"{k[0]}:{k[1]}": round(c, 3) for k, c in top_c if c > 0.02},
+             "mcollab": {str(fid): round(c, 3) for fid, c in mcollab if c >= 0.005}}
     result = {"rows": rows, "profile": profile, "built_at": time.time(), "model": model}
+    if DEBUG is not None:   # scripts/test_engine.py looks inside
+        DEBUG.update(collab=dict(collab), tmdb_collab=tmdb_collab, hidden=hidden, cover=cover, m_norm=m_norm)
     db.run("INSERT OR REPLACE INTO rec_cache(user_id, sigver, body, ts) VALUES(?,?,?,?)",
            (user_id, user["sigver"], json.dumps(result), time.time()))
     return result
@@ -761,6 +926,15 @@ async def onboarding_titles(langs, group_keys, liked, exclude):
     if len(guessed) >= 6:
         # The model's guesses lead (three slots a round); TMDB's weaker lists are kept only for liked series.
         near = [guessed[i::3] for i in range(3)] + [lst for (mt, _), lst in zip(liked[-6:], near) if mt == "tv"]
+    elif not liked:
+        # Nothing rated yet: the films the model links most often are the most telling first answers. Two slots a
+        # round, next to the per-language and taste-group titles; only those in the person's languages are shown.
+        hubs = [fid for fid in model_hubs() if ("movie", fid) not in set(exclude)][:60]
+        hdets = await asyncio.gather(*[tmdb.details("movie", fid) for fid in hubs])
+        known = [tmdb.compact(d, "movie") for d in hdets if d.get("id")]
+        known = [x for x in known if x["lang"] in langs]
+        if known:
+            near = [known[0::2], known[1::2]]
     seen, out = set(exclude), []
     # Interleave so every language and the "more like your picks" titles all appear early.
     buckets = [list(l) for l in near] + [list(l) for l in lists]
@@ -812,8 +986,12 @@ def personal_score(model, it, avail=None):
     lt, _ = lang_term(it, model.get("lang_share") or {}, model.get("dub_langs") or [], avail)
     if model.get("anime") and is_anime(it):
         lt = max(lt, 0.12)
-    q = max(-1.0, min(1.0, (quality(it) - 6.4) / 1.6))
-    return (model.get("collab") or {}).get(f"{it['type']}:{it['id']}", 0) + 0.4 * content + 0.25 * q + lt
+    # Collaborative fit: the rows' own value when the title was a candidate there, else the film model's (models
+    # cached before 0.3.2 have no "mcollab" and simply score without it).
+    c = (model.get("collab") or {}).get(f"{it['type']}:{it['id']}")
+    if c is None:
+        c = (model.get("mcollab") or {}).get(str(it["id"]), 0.0) if it.get("type") == "movie" else 0.0
+    return taste_score(c, content, it, lt)
 
 
 def hidden_keys(user_id):

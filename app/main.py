@@ -47,11 +47,7 @@ def current(request: Request):
     return row
 
 
-def key_of(body):
-    mt, tid = body.get("type"), body.get("id")
-    if mt not in ("movie", "tv") or not isinstance(tid, int):
-        raise HTTPException(400, "Bad title")
-    return mt, tid
+key_of = extras.key_of   # checked (media_type, tmdb_id) from a request body
 
 
 # ---------------------------------------------------------------- session
@@ -162,7 +158,11 @@ async def me_(me=Depends(current)):
 # ---------------------------------------------------------------- taste profile
 @app.post("/api/profile/languages")
 async def set_languages(body: dict = Body(...), me=Depends(current)):
-    langs = {k: float(v) for k, v in (body.get("langs") or {}).items() if k in engine.LANG_NAMES and float(v) > 0}
+    raw = body.get("langs") or {}
+    if not isinstance(raw, dict) or not all(isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 100
+                                            for v in raw.values()):
+        raise HTTPException(400, "Bad languages")
+    langs = {k: float(v) for k, v in raw.items() if k in engine.LANG_NAMES and float(v) > 0}
     db.run("UPDATE users SET langs=? WHERE id=?", (json.dumps(langs), me["user_id"]))
     db.bump(me["user_id"])
     return {"ok": True}
@@ -176,7 +176,7 @@ async def onboarding_groups(me=Depends(current)):
 
 @app.post("/api/profile/groups")
 async def set_groups(body: dict = Body(...), me=Depends(current)):
-    groups = [g for g in body.get("groups") or [] if g in engine.GROUP_BY_KEY]
+    groups = [g for g in dict.fromkeys(extras.as_str_list(body.get("groups"), "taste groups")) if g in engine.GROUP_BY_KEY]
     db.run("UPDATE users SET groups=? WHERE id=?", (json.dumps(groups), me["user_id"]))
     db.bump(me["user_id"])
     return {"ok": True}
@@ -198,7 +198,10 @@ async def rate(body: dict = Body(...), me=Depends(current)):
     mt, tid = key_of(body)
     source = "thumb" if body.get("source") == "thumb" else "onboard"
     value = body.get("value")
-    weights = {"love": 1.0, "like": 0.6, "ok": 0.1, "no": -0.8}  # "ok" = seen it, no strong feeling either way
+    if not isinstance(value, str):
+        raise HTTPException(400, "Bad value")
+    # "ok" = seen it, no strong feeling either way. A "like" (0.75) outranks a plain watch (0.7, fading with age).
+    weights = {"love": 1.0, "like": engine.LIKE, "ok": 0.1, "no": -0.8}
     if value in ("want", "unwant"):  # watchlist: something to get round to
         if value == "want":
             db.set_signal(me["user_id"], mt, tid, "want", 0.4)
@@ -258,7 +261,7 @@ async def search(q: str, me=Depends(current)):
 
 @app.get("/api/title/{media_type}/{tmdb_id}")
 async def title(media_type: str, tmdb_id: int, me=Depends(current)):
-    if media_type not in ("movie", "tv"):
+    if media_type not in ("movie", "tv") or not 0 < tmdb_id <= extras.MAX_ID:
         raise HTTPException(404)
     d = await tmdb.details(media_type, tmdb_id)
     if not d.get("id"):
@@ -395,4 +398,6 @@ app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 @app.get("/{path:path}")
 async def index(path: str):
+    if path == "api" or path.startswith(("api/", "webhook/")):
+        raise HTTPException(404, "Not found")   # an unknown API address is a JSON 404, not the page
     return FileResponse(STATIC / "index.html")

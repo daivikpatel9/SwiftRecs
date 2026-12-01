@@ -111,17 +111,29 @@ async def sync_user(user):
 
         # Favourites count as "liked". Each person chooses whether they are imported at all, and whether a
         # favourite also counts as watched (and so is left out of their picks).
+        # Remux does not say when something was favourited or added to the watchlist, so each keeps the time it was
+        # first seen here (or its last play date, the first time): re-stamping them on every sync made every
+        # favourite look new, so they never aged and "what you watched lately" could never differ from "always".
+        first_seen = {(r["media_type"], r["tmdb_id"], r["source"]): r["ts"] for r in db.q(
+            "SELECT media_type, tmdb_id, source, ts FROM signals WHERE user_id=? AND source IN "
+            "('favorite','favorite_unseen','watchlist')", (uid,))}
+
+        def since(mt, tid, source, it):
+            ud = it.get("UserData") or {}
+            other = {"favorite": "favorite_unseen", "favorite_unseen": "favorite"}.get(source, source)
+            return first_seen.get((mt, tid, source)) or first_seen.get((mt, tid, other)) or \
+                (_ts(ud["LastPlayedDate"]) if ud.get("LastPlayedDate") else time.time())
         row = db.one("SELECT prefs FROM users WHERE id=?", (uid,))
         prefs = json.loads((row["prefs"] if row else "") or "{}")
         fav_source = "favorite" if prefs.get("fav_watched", True) else "favorite_unseen"
         for it in (favorites if prefs.get("fav_import", True) else []):
             mt, tid = await _tmdb_key(it, "movie" if it.get("Type") == "Movie" else "tv")
             if tid:
-                rows[(mt, tid, fav_source)] = (0.6, time.time(), "")
+                rows[(mt, tid, fav_source)] = (0.6, since(mt, tid, fav_source, it), "")
         for it in watchlist:
             mt, tid = await _tmdb_key(it, "movie" if it.get("Type") == "Movie" else "tv")
             if tid:
-                rows[(mt, tid, "watchlist")] = (0.4, time.time(), "")
+                rows[(mt, tid, "watchlist")] = (0.4, since(mt, tid, "watchlist", it), "")
 
         db.many("INSERT OR IGNORE INTO idmap(ext, media_type, tmdb_id) VALUES(?,?,?)", [r for r in remux_ids if r[0].split(":", 1)[1] != "None"])
         db.many("INSERT OR IGNORE INTO plays(user_id, media_type, tmdb_id, season, episode, ts, source) VALUES(?,?,?,?,?,?,?)", play_rows)
