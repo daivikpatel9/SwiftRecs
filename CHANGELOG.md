@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.3 - 2026-11-30
+
+### Fixed
+- Signing in on a second browser, phone or address signed you out everywhere else. Each sign-in now gets its own
+  session, so you stay signed in on all of them. Signing out affects only the browser you do it in.
+
 ## 0.2.2 - 2026-11-30
 
 ### Fixed

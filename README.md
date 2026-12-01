@@ -20,7 +20,7 @@ What it does:
 
 SwiftRecs never changes Remux catalogs, addons, collections or settings.
 
-Status: early release (0.2.2). Read [Known limitations](#known-limitations-and-status) before relying on it.
+Status: early release (0.2.3). Read [Known limitations](#known-limitations-and-status) before relying on it.
 
 ## Screenshots
 
@@ -364,7 +364,7 @@ docker run -d --name swiftrecs \
 ```
 
 Images are published to `ghcr.io/daivikpatel9/swiftrecs` with the tag `latest` and a version tag (for
-example `0.2.2`). The image has a built-in health check on `/api/health`.
+example `0.2.3`). The image has a built-in health check on `/api/health`.
 
 ### First-run setup
 
@@ -461,8 +461,6 @@ There is no analytics or telemetry in the code.
   rewatches are counted from the day SwiftRecs starts watching (and more reliably with the webhook). Earlier
   viewings can be added by hand with the watch counter on a title page.
 - **No collaborative model yet.** See [Not included yet](#not-included-yet).
-- **One SwiftRecs session per person.** Signing in on a second browser signs the first one out, because Remux
-  replaces the token for the SwiftRecs device. Signing out ends all of that person's SwiftRecs sessions.
 - **Setup is open until it is done.** Complete the first-run setup right after starting the container.
 - Only titles that Remux can find through its metadata sources can be played; if Remux cannot find a title,
   "Play on..." and "Open in Remux" report that.

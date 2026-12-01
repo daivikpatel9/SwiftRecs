@@ -39,7 +39,7 @@ async def fresh_pages(request: Request, call_next):
 
 def current(request: Request):
     sid = request.cookies.get(COOKIE)
-    row = db.one("SELECT s.user_id, s.remux_token, u.name, u.is_admin, u.app_admin, u.onboarded, u.langs, u.groups, u.dub "
+    row = db.one("SELECT s.sid, s.user_id, s.remux_token, u.name, u.is_admin, u.app_admin, u.onboarded, u.langs, u.groups, u.dub "
                  "FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.sid = ?", (sid,)) if sid else None
     if not row:
         raise HTTPException(401, "Not signed in")
@@ -131,7 +131,8 @@ async def login(response: Response, body: dict = Body(...)):
     # The first person to sign in becomes the SwiftRecs admin. Others are added from the admin panel.
     if not db.one("SELECT 1 FROM users WHERE app_admin=1"):
         db.run("UPDATE users SET app_admin=1 WHERE id=?", (u["id"],))
-    db.run("DELETE FROM sessions WHERE user_id=?", (u["id"],))  # Remux replaced the old token for this device
+    # Other browsers and devices this person is signed in on stay signed in; only very old sessions are tidied up.
+    db.run("DELETE FROM sessions WHERE created < ?", (time.time() - 400 * 86400,))
     sid = secrets.token_urlsafe(32)
     db.run("INSERT INTO sessions(sid, user_id, remux_token, created) VALUES(?,?,?,?)", (sid, u["id"], u["token"], time.time()))
     response.set_cookie(COOKIE, sid, httponly=True, samesite="lax", max_age=365 * 86400)
@@ -140,7 +141,7 @@ async def login(response: Response, body: dict = Body(...)):
 
 @app.post("/api/logout")
 async def logout(response: Response, me=Depends(current)):
-    db.run("DELETE FROM sessions WHERE user_id=?", (me["user_id"],))
+    db.run("DELETE FROM sessions WHERE sid=?", (me["sid"],))   # this browser only
     try:
         await remux.logout(me["remux_token"])
     except remux.RemuxError:

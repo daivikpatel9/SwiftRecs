@@ -6,7 +6,7 @@ sending a play command to a device. It never touches catalogs, addons,
 collections or settings.
 """
 import asyncio
-import hashlib
+import secrets
 
 import httpx
 
@@ -44,7 +44,9 @@ async def call(method, path, token=None, params=None, json=None, timeout=60, dev
 
 async def login(username, password):
     """Sign in with Remux credentials. The password is used once and never stored."""
-    device_id = "swiftrecs-" + hashlib.sha1(username.strip().lower().encode()).hexdigest()[:16]
+    # A fresh device id for every sign-in. Remux issues one token per device and replaces it when the same device
+    # signs in again, so a shared id would sign a person out of their other browsers and phones.
+    device_id = "swiftrecs-" + secrets.token_hex(8)
     status, body = await call("POST", "/Users/AuthenticateByName", json={"Username": username, "Pw": password},
                               device_id=device_id)
     if status != 200 or not body or not body.get("AccessToken"):
