@@ -318,3 +318,52 @@ a.person { display: block; } a.person:hover .name { color: #ff6b72; } a.person i
 /* rating overlay: five choices and a link to the title page must fit on a poster */
 .votes { gap: 4px; padding: 8px; align-content: center; } .votes button { padding: 5px 4px; font-size: 12.5px; }
 .votes .open { color: #ff8a90; font-size: 12px; padding: 3px; } .votes .open:hover { color: #fff; background: none; text-decoration: underline; }
+
+
+/* ================= phone layout and home-screen app ================= */
+.tabbar, .mobileonly { display: none; }
+@media (pointer: coarse) {   /* thumbs need bigger targets than a mouse pointer */
+  .quick button { width: 36px; height: 36px; } .quick { gap: 8px; }
+  .step.small { width: 34px; height: 34px; }
+}
+@media (max-width: 760px) {
+  :root { --gutter: 14px; }
+  input[type=text], input[type=password], input[type=search], input[type=number], select { font-size: 16px; }   /* stops iOS zooming on focus */
+  .mobileonly { display: inline-block; }
+  /* one compact header row: logo and search. Navigation moves to the bottom bar. */
+  header.top { flex-wrap: nowrap; height: auto; gap: 12px; padding: calc(8px + env(safe-area-inset-top)) var(--gutter) 8px; }
+  header.top nav, header.top .user { display: none; }
+  header.top input { flex: 1; width: auto; min-width: 0; }
+  .tabbar { display: grid; grid-template-columns: repeat(5, 1fr); position: fixed; z-index: 12; left: 0; right: 0; bottom: 0;
+    padding: 6px 4px calc(6px + env(safe-area-inset-bottom)); background: linear-gradient(180deg, rgba(24,24,24,.96), rgba(12,12,12,.98));
+    backdrop-filter: blur(14px); border-top: 1px solid #262626; }
+  .tabbar a { display: grid; justify-items: center; gap: 3px; padding: 6px 0; color: var(--dim); font-size: 11px; font-weight: 500; border-radius: var(--r); }
+  .tabbar a svg { width: 22px; height: 22px; } .tabbar a.on { color: #fff; } .tabbar a.on svg { color: var(--accent); }
+  main { padding-bottom: calc(84px + env(safe-area-inset-bottom)); }
+  .toast { bottom: calc(84px + env(safe-area-inset-bottom)); width: max-content; }
+  .bar { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+  .tabs { gap: 20px; }
+  h1 { font-size: 22px; } .pagetitle { margin-top: 18px; }
+  .hero { min-height: 46vh; } .heroin { padding-bottom: 22px; } .heroin p { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .strip { gap: 10px; } .strip > * { flex-basis: 31vw; width: 31vw; }
+  .grid { grid-template-columns: repeat(3, 1fr); gap: 16px 10px; }
+  /* title page: full-width, thumb-sized actions */
+  .titlehero { height: 30vh; } .titlebody { grid-template-columns: 104px 1fr; gap: 14px; margin-top: -70px; }
+  .titlebody .info { display: contents; } .titlebody .info > * { grid-column: 1 / -1; }
+  .titlebody .info > h1 { grid-column: 2; align-self: end; font-size: 22px; } .titlebody .posterbox { grid-row: span 1; }
+  .titlebody .actions { display: grid; grid-template-columns: 1fr 1fr; } .titlebody .actions button { padding: 11px 8px; }
+  .titlebody .actions .primary { grid-column: 1 / -1; }
+  .devices, .upto, .watchlog, .video.inline { max-width: none; }
+  .months .chip { padding: 9px 0; }
+  .personhead { grid-template-columns: 96px 1fr; gap: 14px; }
+  .moodgrid { grid-template-columns: 1fr; } .moodform .chips:not(.small) .chip { padding: 9px 14px; font-size: 14px; }
+  .fieldrow { grid-template-columns: 1fr 1fr; }
+  .catalogs { gap: 14px; margin-top: 14px; } .side { display: flex; flex-wrap: wrap; gap: 6px; } .side h3 { flex: 0 0 100%; margin: 8px 0 0; }
+  .side a { flex: 0 0 auto; border: 1px solid #2a2a2a; border-radius: 999px; padding: 6px 12px; } .side .hint, .addlist { flex: 0 0 100%; } .listlink { flex: 0 0 auto; }
+  .listrow { padding: 8px 10px; gap: 10px; }
+  .progressline { grid-template-columns: 1fr; gap: 6px; }
+  .wizard { padding-top: calc(20px + env(safe-area-inset-top)); } .groups { grid-template-columns: 1fr 1fr; }
+  .center { padding-top: calc(20px + env(safe-area-inset-top)); }
+  .trailers { grid-template-columns: 1fr; } .tiles { grid-template-columns: 1fr 1fr; } .cols { grid-template-columns: 1fr; }
+}
+@media (max-width: 760px) { .chips.small .chip { padding: 7px 13px; font-size: 13.5px; } .chips.small { gap: 8px; } }

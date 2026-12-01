@@ -104,6 +104,12 @@ const rowEl = (row, opts) => h('section', { class: 'row', 'data-row': row.id || 
 const gridEl = (items, opts) => h('div', { class: 'grid' }, items.map((it) => card(it, typeof opts === 'function' ? opts(it) : opts)));
 
 // ------------------------------------------------------------------ shell
+// Phone layout: the same destinations as a bottom tab bar.
+const TABBAR = [['#/home', 'Home', 'M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z'],
+  ['#/discover', 'Discover', 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM21 21l-4.3-4.3'],
+  ['#/catalogs', 'Catalogs', 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z'],
+  ['#/history', 'History', 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2'],
+  ['#/taste', 'Me', 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0']];
 const NAV = [['#/home', 'Home'], ['#/discover', 'Discover'], ['#/catalogs', 'Catalogs'], ['#/history', 'History'], ['#/taste', 'My taste']];
 let HEAD = null;
 let SEARCHSEQ = 0;
@@ -123,17 +129,18 @@ function buildHeader() {
   const head = h('header', { class: 'top' }, h('a', { href: '#/home', class: 'brand' }, logo()), nav, search,
     h('button', { class: 'user', title: 'Sign out', onclick: async () => { await api('/api/logout', {}); ME = null; viewLogin(); } },
       h('b', {}, (ME?.name || '?')[0].toUpperCase()), h('span', {}, 'Sign out')));
-  return { head, nav, search };
+  return { head, nav, search, tabbar: h('nav', { class: 'tabbar', 'aria-label': 'Main' }) };
 }
 function shell(...content) {
   HEAD = HEAD || buildHeader();
   const links = [...NAV, ...(ME?.is_admin ? [['#/admin', 'Admin']] : [])];
   const cur = location.hash || '#/home';
   HEAD.nav.replaceChildren(...links.map(([href, label]) => h('a', { href, class: cur.startsWith(href) ? 'on' : '' }, label)));
+  HEAD.tabbar.replaceChildren(...TABBAR.map(([href, label, d]) => h('a', { href, class: cur.startsWith(href) || (href === '#/taste' && cur.startsWith('#/admin')) ? 'on' : '' }, icon(d), h('span', {}, label))));
   if (!cur.startsWith('#/search') && document.activeElement !== HEAD.search) HEAD.search.value = '';
   const main = h('main', {}, content);
-  if (HEAD.head.parentNode === $app) { while (HEAD.head.nextSibling) HEAD.head.nextSibling.remove(); $app.append(main); }
-  else $app.replaceChildren(HEAD.head, main);
+  if (HEAD.head.parentNode === $app) { while (HEAD.head.nextSibling) HEAD.head.nextSibling.remove(); $app.append(main, HEAD.tabbar); }
+  else $app.replaceChildren(HEAD.head, main, HEAD.tabbar);
   window.scrollTo(0, 0);
   return main;
 }
@@ -198,8 +205,8 @@ async function viewOnboarding(step = 1) {
     const dubOn = { yes: ME.dub?.enabled ? 1 : 0 };
     const dubLangs = Object.fromEntries((ME.dub?.langs || []).map((l) => [l, 1]));
     const dubBox = h('div', {});
-    const paintDub = () => dubBox.replaceChildren(dubOn.yes ? [h('p', { class: 'dim' }, 'Which languages do you watch dubs in?'),
-      chipSet(all, dubLangs, (v) => (v ? 0 : 1))] : []);
+    const paintDub = () => dubBox.replaceChildren(...(dubOn.yes ? [h('p', { class: 'dim' }, 'Which languages do you watch dubs in?'),
+      chipSet(all, dubLangs, (v) => (v ? 0 : 1))] : []));
     const toggle = h('div', { class: 'chips' }, ['Yes', 'No'].map((label) => h('button', { type: 'button', class: 'chip', onclick: (e) => {
       dubOn.yes = label === 'Yes' ? 1 : 0; [...e.target.parentNode.children].forEach((c) => c.classList.toggle('s2', c === e.target)); paintDub(); } }, label)));
     toggle.children[dubOn.yes ? 0 : 1].classList.add('s2'); paintDub();
@@ -766,6 +773,8 @@ async function viewTaste() {
       (ME.dub?.enabled ? ' You watch dubbed content, so titles from any language can appear.' : '')),
     h('div', { class: 'actions' }, h('button', { class: 'primary', onclick: () => viewOnboarding(3) }, 'Rate more titles'),
       h('button', { onclick: () => go('#/taste/history') }, 'Rate from my history'),
+      ME.is_admin ? h('button', { class: 'mobileonly', onclick: () => go('#/admin') }, 'Admin') : null,
+      h('button', { class: 'mobileonly', onclick: async () => { await api('/api/logout', {}); ME = null; viewLogin(); } }, 'Sign out'),
       h('button', { onclick: () => viewOnboarding(1) }, 'Languages, dubs and moods'), h('button', { onclick: () => { location.hash = '#/home'; viewHome('foryou', true); } }, 'Rebuild my picks')),
     h('div', { class: 'cols' },
       h('div', { class: 'panel' }, h('h3', {}, 'Language mix'), p.profile.languages?.length ? p.profile.languages.map((l) => meter(l.name, l.share)) : h('p', { class: 'dim' }, 'Not set yet')),
