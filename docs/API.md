@@ -91,7 +91,7 @@ versions. The automatic FastAPI docs pages are switched off.
 
 | Method | Path | Access | Purpose |
 | --- | --- | --- | --- |
-| GET | `/api/devices` | User | Remux sessions that accept remote control. People see their own; administrators see everyone's. |
+| GET | `/api/devices` | User | Remux sessions that accept remote control. Everyone, admins included, sees only devices signed in to their own account; `/api/play` refuses any other device. |
 | POST | `/api/resolve` | User | Body: `type`, `id`. Finds the title in Remux (opening it once if needed so Remux stores it) and returns its Remux item id and a link to it in the Remux web player. |
 | POST | `/api/play` | User | Body: `type`, `id`, `session_id`. Resolves the title and starts it on that device; for series, on the next episode. Returns `sent` and `confirmed` (whether playback was seen to start). |
 

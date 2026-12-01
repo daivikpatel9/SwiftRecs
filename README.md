@@ -314,7 +314,7 @@ the Catalogs page and device lists are read live with the signed-in person's own
    Remux client. From then on the title has a permanent Remux id.
 
 **Remote play.** SwiftRecs lists active Remux sessions that support remote control (people see their own
-devices; administrators see everyone's), sends a "play now" command through the sessions API, and then
+devices only, whatever their role), sends a "play now" command through the sessions API, and then
 watches the session for about 12 seconds to confirm that playback really started, because Remux accepts the
 command even when the device is not listening.
 

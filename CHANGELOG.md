@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.1 - unreleased
+
+### Fixed
+- "Play on..." listed other people's devices to Remux administrators, so an admin could start a title on someone
+  else's screen. Everyone now sees only devices signed in to their own account, and the server refuses a play
+  command aimed at any other device.
+
 ## 0.3.0 - 2026-11-30
 
 ### Added

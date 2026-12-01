@@ -743,7 +743,7 @@ async function showDevices(t, panel) {
           toast(r.confirmed ? `Playing on ${d.device}` : `Sent to ${d.device}, but it has not started. Make sure the app is open there.`, 5000);
         } catch (ex) { state.textContent = 'Failed'; toast(ex.message, 5000); }
         b.disabled = false;
-      } }, h('span', {}, `${d.device} · ${d.client}` + (d.user && d.user !== ME.name ? ` (${d.user})` : '')), state);
+      } }, h('span', {}, `${d.device} · ${d.client}`), state);
       return b;
     })));
   } catch (ex) { panel.replaceChildren(h('p', { class: 'hint' }, ex.message)); }

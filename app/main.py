@@ -298,6 +298,12 @@ async def _resolve(me, media_type, tmdb_id):
     return item_id
 
 
+def _same_user(session, me):
+    """True when a Remux session belongs to the signed-in person (ids compared without dashes or case)."""
+    norm = lambda v: str(v or "").replace("-", "").lower()
+    return bool(norm(session.get("UserId"))) and norm(session.get("UserId")) == norm(me["user_id"])
+
+
 @app.get("/api/devices")
 async def devices(me=Depends(current)):
     try:
@@ -308,7 +314,7 @@ async def devices(me=Depends(current)):
     for s in sess:
         if not s.get("SupportsRemoteControl") or (s.get("Client") or "") == "SwiftRecs":
             continue
-        if s.get("UserId") != me["user_id"] and not me["is_admin"]:
+        if not _same_user(s, me):   # everyone, admins included, sees only their own devices
             continue
         out.append({"id": s["Id"], "device": s.get("DeviceName"), "client": s.get("Client"),
                     "user": s.get("UserName"), "playing": (s.get("NowPlayingItem") or {}).get("Name")})
@@ -336,6 +342,13 @@ async def play(body: dict = Body(...), me=Depends(current)):
     session_id = str(body.get("session_id") or "")
     if not session_id:
         raise HTTPException(400, "Choose a device")
+    # Never trust the device id sent by the browser: it must be one of this person's own sessions.
+    try:
+        mine = [x for x in await remux.sessions(me["remux_token"]) if _same_user(x, me)]
+    except remux.RemuxError as e:
+        raise HTTPException(502, str(e))
+    if not any(x.get("Id") == session_id for x in mine):
+        raise HTTPException(403, "That device is not signed in to your account")
     item_id = await _resolve(me, mt, tid)
     play_id = item_id
     if mt == "tv":
