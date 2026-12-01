@@ -31,6 +31,8 @@ function toast(msg, ms = 3200, action) {
   $toast.hidden = false;
   clearTimeout(toast.t); toast.t = setTimeout(() => ($toast.hidden = true), ms);
 }
+// Like replaceChildren, but accepts nested lists and skips empty values (plain replaceChildren prints them as text).
+const put = (el, ...kids) => el.replaceChildren(...kids.flat(3).filter((k) => k != null && k !== false));
 const spinner = () => h('div', { class: 'spinner' });
 const empty = (title, text) => h('div', { class: 'empty' }, h('b', {}, title), text ? h('div', {}, text) : null);
 const logo = () => { const m = CFG.name.match(/^(.*?)([A-Z][a-z]+)$/) || [0, CFG.name, '']; return h('span', { class: 'logo' }, m[1], h('em', {}, m[2])); };
@@ -468,7 +470,7 @@ async function renderStats(body) {
       return d > now ? h('i', { class: 'future' }) : h('i', { class: 'l' + (v ? Math.min(4, Math.ceil(v / peak * 4)) : 0), title: `${d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}: ${plural(v, 'viewing')}` }); });
     const rated = s.ratings.love + s.ratings.like + s.ratings.ok + s.ratings.no;
     const R = [['love', 'Loved'], ['like', 'Liked'], ['ok', 'Fine'], ['no', 'Not for me']];
-    out.replaceChildren(
+    put(out,
       h('div', { class: 'stats-hero' },
         tile(hrs >= 10 ? Math.round(hrs).toLocaleString() : hrs.toFixed(1), 'hours watched', hrs >= 48 ? `about ${(hrs / 24).toFixed(1)} days` : null),
         tile(plays.length.toLocaleString(), 'viewings', [[`film`, 'm'], [`episode`, 'e'], [`full series`, 's']].map(([w, k]) => [plays.filter((p) => p[1] === k).length, w]).filter(([n]) => n).map(([n, w]) => `${n} ${w}${n === 1 || w === 'full series' ? '' : 's'}`).join(', ') || null),
@@ -676,7 +678,7 @@ async function viewTitle(type, id) {
   }
   const label = { watch: 'Watched in Remux', favorite: 'Favourite in Remux', watchlist: 'On your Remux watchlist', progress: 'In progress', abandon: 'Stopped early',
     rating: 'Rated in Remux', rewatch: 'Rewatched', onboard: 'You rated this', thumb: 'Your feedback', seen: 'You marked it as watched', manual_progress: 'You said you are up to' };
-  main.replaceChildren(
+  put(main,
     h('section', { class: 'titlehero', style: t.backdrop ? `background-image:url(${IMG}w1280${t.backdrop})` : '' }),
     h('div', { class: 'titlebody pad' },
       h('div', { class: 'posterbox' }, t.poster ? h('img', { src: IMG + 'w500' + t.poster, alt: '' }) : null),
@@ -1001,6 +1003,8 @@ async function viewWatchlist() {
       : empty('Your watchlist is empty', 'Use the bookmark on any poster, or "Add to watchlist" on a title page.')));
 }
 
+const _normTitle = (s) => (s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
 // ------------------------------------------------------------------ imported from the server
 async function viewImport(onboarding = false, preloaded = null) {
   let main, bar = null;
@@ -1008,7 +1012,7 @@ async function viewImport(onboarding = false, preloaded = null) {
   else main = shell(spinner());
   let d = preloaded || await api('/api/import');
   let tab = (d.groups.find((g) => g.items.length) || d.groups[0]).id;
-  const WHERE = { favorites: 'Favourite on your server', watched: 'Watched on your server', progress: 'Started on your server', watchlist: 'On your server watchlist' };
+  const WHERE = { netflix: 'Watched on Netflix', favorites: 'Favourite on your server', watched: 'Watched on your server', progress: 'Started on your server', watchlist: 'On your server watchlist' };
   const grid = h('div', {}), tabs = h('div', { class: 'chips small', style: 'margin-top:18px' });
   const paintTabs = () => tabs.replaceChildren(...d.groups.map((g) => h('button', { class: 'chip' + (g.id === tab ? ' s2' : ''), onclick: () => { tab = g.id; paintTabs(); paintGrid(); } },
     `${g.label} (${g.items.length})`, g.items.length ? h('small', {}, `${g.rated} rated`) : '')));
@@ -1024,6 +1028,45 @@ async function viewImport(onboarding = false, preloaded = null) {
       catch (ex) { box.checked = !box.checked; toast(ex.message, 5000); }
       box.disabled = false; } });
     return h('label', { class: 'switch' }, box, h('i', {}), h('span', {}, h('b', {}, label), h('small', {}, text))); };
+  // ---- Netflix: upload the viewing-history file, review the matches, then import
+  const nfArea = h('div', {});
+  const nfFile = h('input', { type: 'file', accept: '.csv,text/csv', class: 'filepick' });
+  const nfPreview = async (text, profile = '') => {
+    nfArea.replaceChildren(spinner(), h('p', { class: 'hint', style: 'text-align:center' }, 'Reading the file and matching titles. A long history can take a minute.'));
+    let r;
+    try { r = await api('/api/import/netflix/preview', { csv: text, profile }); }
+    catch (ex) { return nfArea.replaceChildren(h('p', { class: 'err' }, ex.message)); }
+    if (r.profiles) return nfArea.replaceChildren(h('p', { class: 'dim' }, 'This file covers several Netflix profiles. Which one is yours?'),
+      h('div', { class: 'chips small' }, r.profiles.map((p) => h('button', { class: 'chip', onclick: () => nfPreview(text, p) }, p))));
+    const rowFor = (it, checked) => { const box = h('input', { type: 'checkbox', checked });
+      return Object.assign(h('label', { class: 'listrow pick' }, box, it.poster ? h('img', { src: IMG + 'w92' + it.poster, alt: '', loading: 'lazy' }) : h('span', { class: 'noimg' }),
+        h('span', { class: 'grow' }, h('b', {}, it.title + (it.year ? ` (${it.year})` : '')),
+          h('small', {}, (_normTitle(it.netflix) === _normTitle(it.title) ? '' : `Netflix: ${it.netflix} · `) + (it.type === 'tv' ? `${it.n} episode${it.n === 1 ? '' : 's'}` : (it.n > 1 ? `watched ${it.n} times` : 'Movie')))),
+        it.known ? h('span', { class: 'tag' }, 'Already in your profile') : null, h('time', {}, it.last ? monthYear(it.last) : '')), { it, box }); };
+    const sure = r.matched.filter((m) => m.sure).map((m) => rowFor(m, true));
+    const unsure = r.matched.filter((m) => !m.sure).map((m) => rowFor(m, false));
+    const all = [...sure, ...unsure];
+    const go = h('button', { class: 'primary' });
+    const paintGo = () => { const n = all.filter((x) => x.box.checked).length; go.textContent = `Import ${n} title${n === 1 ? '' : 's'}`; go.disabled = !n; };
+    all.forEach((x) => x.box.addEventListener('change', paintGo)); paintGo();
+    go.onclick = async () => {
+      go.disabled = true; go.textContent = 'Importing...';
+      try { const res = await api('/api/import/netflix/save', { items: all.filter((x) => x.box.checked).map(({ it }) => ({ type: it.type, id: it.id, n: it.n, last: it.last, dates: it.dates })) });
+        toast(`Imported ${res.saved} titles from Netflix. Your picks will rebuild.`, 6000); nfFile.value = ''; nfArea.replaceChildren();
+        d = await api('/api/import'); tab = 'netflix'; draw(); }
+      catch (ex) { toast(ex.message, 6000); paintGo(); } };
+    const span = r.first && r.latest ? ` between ${monthYear(r.first)} and ${monthYear(r.latest)}` : '';
+    put(nfArea,
+      h('p', { style: 'margin-top:14px' }, h('b', {}, `${r.viewings.toLocaleString()} viewings`), `${span}, covering ${r.matched.length + r.unmatched.length} different titles.`),
+      sure.length ? [h('h3', { style: 'margin-top:16px' }, `Matched (${sure.length})`), h('div', { class: 'list' }, sure)] : null,
+      unsure.length ? [h('h3', { style: 'margin-top:16px' }, `Check these (${unsure.length})`), h('p', { class: 'hint' }, 'The name did not match exactly, so these are best guesses. Tick the ones that are right.'), h('div', { class: 'list' }, unsure)] : null,
+      r.unmatched.length ? h('p', { class: 'hint', style: 'margin-top:12px' }, `Not found, and skipped (${r.unmatched.length}): ` + r.unmatched.slice(0, 12).map((u) => u.netflix).join(', ') + (r.unmatched.length > 12 ? ' ...' : '')) : null,
+      h('div', { class: 'savebar' }, h('span', { class: 'dim' }, 'Nothing is saved until you press import'), go));
+  };
+  nfFile.onchange = async () => { const f = nfFile.files[0]; if (f) nfPreview(await f.text()); };
+  const nfBox = h('section', { class: 'statcard', style: 'max-width:860px' }, h('header', {}, h('h3', {}, 'Import from Netflix')),
+    h('p', { class: 'hint' }, 'On netflix.com open Account, choose your profile, then Viewing activity, and press "Download all" at the bottom. Choose that file here. Titles are matched by name and you review them before anything is saved.'),
+    nfFile, nfArea);
   const draw = () => {
     paintTabs(); paintGrid();
     main.replaceChildren(h('div', { class: onboarding ? '' : 'pad' },
@@ -1033,6 +1076,10 @@ async function viewImport(onboarding = false, preloaded = null) {
         h('div', { class: 'switches' },
           sw('fav_import', 'Import my favourites', 'Keeps your favourites in step with your server and counts each one as "Liked".'),
           d.prefs.fav_import ? sw('fav_watched', 'Treat favourites as watched', 'On: favourites are left out of your picks. Off: a favourite you have not watched can still be recommended.') : null)),
+      nfBox,
+      d.groups.find((g) => g.id === 'netflix')?.items.length ? h('div', { class: 'actions', style: 'margin-top:10px' }, h('button', { class: 'ghost', onclick: async () => {
+        if (!await confirmBox('Remove everything imported from Netflix?', 'Those titles stop counting as watched. Ratings you gave them yourself are kept.', 'Remove')) return;
+        const r = await api('/api/import/netflix/remove', {}); toast(`Removed ${r.removed} Netflix titles`); d = await api('/api/import'); draw(); } }, 'Remove my Netflix import')) : null,
       tabs, grid,
       d.synced_at ? h('p', { class: 'hint', style: 'margin-top:18px' }, `Last read from your server on ${new Date(d.synced_at * 1000).toLocaleString()}.`) : null));
   };

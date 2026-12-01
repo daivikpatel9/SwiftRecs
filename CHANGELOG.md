@@ -7,7 +7,12 @@
   else's screen. Everyone now sees only devices signed in to their own account, and the server refuses a play
   command aimed at any other device.
 
+- Title pages with no trailer or cast, and Stats pages with no repeat actors or directors, showed the word "null"
+  in place of the missing section.
+
 ### Added
+- **Import from Netflix**: upload your Netflix viewing-history file on the Imported page, review the matched titles,
+  and import them as watched. Each person imports their own, and can remove the import again.
 - A **Troubleshooting** switch in the admin panel that lets admins see everyone's devices under "Play on..." for
   testing remote play. It is off by default and switches itself off after an hour.
 

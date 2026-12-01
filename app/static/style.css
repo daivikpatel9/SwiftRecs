@@ -510,3 +510,8 @@ a.user:hover { border-color: #3d3d3d; } a.user span { color: var(--text); font-s
 .rate { gap: 7px; } .rate .rt { gap: 2px; }
 .scorechip .pic svg { width: 17px; height: 17px; }
 .switch input:disabled + i { opacity: .5; }
+
+/* file upload + review list */
+.filepick { margin-top: 10px; color: var(--dim); font-size: 14px; }
+.filepick::file-selector-button { font: inherit; font-weight: 550; color: var(--text); padding: 9px 18px; margin-right: 12px; border-radius: 999px; border: 1px solid #2c2c2c; background: linear-gradient(180deg, #1f1f1f, #171717); cursor: pointer; }
+.listrow.pick { cursor: pointer; } .listrow.pick input { width: 17px; height: 17px; accent-color: var(--accent); flex: none; }

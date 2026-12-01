@@ -20,7 +20,7 @@ What it does:
 
 SwiftRecs never changes Remux catalogs, addons, collections or settings.
 
-Status: early release (0.3.0). Read [Known limitations](#known-limitations-and-status) before relying on it.
+Status: early release (0.3.1). Read [Known limitations](#known-limitations-and-status) before relying on it.
 
 ## Screenshots
 
@@ -366,7 +366,7 @@ docker run -d --name swiftrecs \
 ```
 
 Images are published to `ghcr.io/daivikpatel9/swiftrecs` with the tag `latest` and a version tag (for
-example `0.3.0`). The image has a built-in health check on `/api/health`.
+example `0.3.1`). The image has a built-in health check on `/api/health`.
 
 ### First-run setup
 
@@ -408,6 +408,12 @@ precedence; the matching environment variables are only used while a setting is 
 | `APP_NAME` | `SwiftRecs` | Name shown in the interface |
 | `PORT` | `3233` | Port the server listens on inside the container |
 | `DATA_DIR` | `/data` in the image | Where the database and webhook secret are kept |
+
+### Importing from Netflix
+
+On the Imported page each person can upload their own Netflix viewing-history file (Account, profile, Viewing
+activity, "Download all"). Titles are matched to TMDB by name, the person reviews the matches, and the chosen ones
+are saved as watched. The import can be removed again. Nothing is sent to Netflix; the file is read by SwiftRecs.
 
 ## Updating, data and backup
 

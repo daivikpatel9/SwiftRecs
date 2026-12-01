@@ -390,7 +390,7 @@ async def mood(body: dict = Body(...), me=Depends(current)):
 
 # ---------------------------------------------------------------- history + stats
 SOURCE_LABEL = {"watch": "Watched in Remux", "favorite": "Favourite in Remux", "favorite_unseen": "Favourite in Remux",
-                "watchlist": "Remux watchlist", "want": "Your watchlist",
+                "watchlist": "Remux watchlist", "want": "Your watchlist", "netflix": "Watched on Netflix",
                 "progress": "In progress", "abandon": "Stopped early", "rating": "Rated in Remux", "rewatch": "Rewatched",
                 "onboard": "You told us", "thumb": "Your feedback", "seen": "Marked as seen",
                 "manual_progress": "Episode you are up to"}
@@ -416,7 +416,7 @@ async def stats(me=Depends(current)):
     the viewer's own time zone and can be re-cut by date range without another request."""
     uid = me["user_id"]
     rows = db.q("SELECT media_type, tmdb_id, source, weight, detail, ts FROM signals WHERE user_id=? AND source IN "
-                "('watch','rewatch','seen','favorite','onboard','thumb','progress','manual_progress')", (uid,))
+                "('watch','rewatch','seen','favorite','onboard','thumb','progress','manual_progress','netflix')", (uid,))
     keys = {}
     for r in rows:
         keys.setdefault((r["media_type"], r["tmdb_id"]), []).append(r)
@@ -728,7 +728,7 @@ UNIVERSES = {
     "cop-universe": {"name": "Cop Universe", "kw": [287118]},
     "lcu": {"name": "Lokesh Cinematic Universe", "kw": [352123]},
 }
-SEEN_SOURCES = {"watch", "seen", "rewatch", "favorite", "onboard", "rating", "progress", "manual_progress"}
+SEEN_SOURCES = {"watch", "seen", "rewatch", "favorite", "onboard", "rating", "progress", "manual_progress", "netflix"}
 
 
 def franchise_links(d):
@@ -1254,6 +1254,7 @@ async def watchlist(me=Depends(current)):
 
 # ---------------------------------------------------------------- what was imported from the server, and each person's settings
 IMPORT_GROUPS = [("favorites", "Favourites", ("favorite", "favorite_unseen")), ("watched", "Watched", ("watch", "rewatch")),
+                 ("netflix", "Netflix", ("netflix",)),
                  ("progress", "In progress", ("progress", "abandon")), ("watchlist", "Watchlist", ("watchlist",))]
 
 

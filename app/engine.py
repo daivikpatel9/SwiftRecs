@@ -52,7 +52,7 @@ EPISODIC = ("mission: impossible", "james bond", "dhoom", "golmaal", "housefull"
             "singham", "hera pheri", "dabangg", "tiger", "jack reacher", "jack ryan")
 
 EXPLICIT = ("thumb", "onboard", "rating")          # what the person told us directly
-HIDE_SOURCES = ("watch", "thumb", "onboard", "favorite", "rating", "abandon", "rewatch", "progress", "seen", "manual_progress")
+HIDE_SOURCES = ("watch", "thumb", "onboard", "favorite", "rating", "abandon", "rewatch", "progress", "seen", "manual_progress", "netflix")
 YEAR = 365 * 86400
 
 
