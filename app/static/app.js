@@ -621,8 +621,9 @@ async function viewTitle(type, id) {
         universes,
         h('div', { class: 'actions' },
           h('button', { class: 'primary', onclick: () => showDevices(t, panel) }, 'Play on...'),
-          h('button', { onclick: (e) => openInRemux(t, e.currentTarget) }, 'Open in Jellyfin'),
-          h('button', { onclick: (e) => openInMoonfin(t, e.currentTarget) }, 'Open in Moonfin'),
+          CFG.buttons?.jellyfin ? h('button', { onclick: (e) => openInWeb(t, e.currentTarget, 'url', 'Open in Jellyfin') }, 'Open in Jellyfin') : null,
+          CFG.buttons?.remux ? h('button', { onclick: (e) => openInWeb(t, e.currentTarget, 'remux_url', 'Open in Remux') }, 'Open in Remux') : null,
+          CFG.buttons?.moonfin ? h('button', { onclick: (e) => openInMoonfin(t, e.currentTarget) }, 'Open in Moonfin') : null,
           bSeen, bLove, bLike, bDown),
         panel, upto, h('p', { class: 'overview' }, t.overview || 'No description available.'),
         h('dl', { class: 'credits' }, x.makers.length ? [h('dt', {}, t.type === 'tv' ? 'Created by' : 'Director'),
@@ -641,11 +642,12 @@ async function viewTitle(type, id) {
         h('div', { class: 'name' }, p.name), h('div', { class: 'sub' }, p.role))))) : null,
     x.similar.length ? rowEl({ title: 'More like this', items: x.similar }) : null);
 }
-async function openInRemux(t, btn) {
+// Opens the title in one of the server's two web players: Jellyfin Web or Remux's own client.
+async function openInWeb(t, btn, key, label) {
   btn.disabled = true; btn.textContent = 'Finding it...';
-  try { const { url } = await api('/api/resolve', { type: t.type, id: t.id }); window.open(url, '_blank'); }
+  try { const r = await api('/api/resolve', { type: t.type, id: t.id }); window.open(r[key], '_blank'); }
   catch (ex) { toast(ex.message, 5000); }
-  btn.disabled = false; btn.textContent = 'Open in Jellyfin';
+  btn.disabled = false; btn.textContent = label;
 }
 async function openInMoonfin(t, btn) {
   btn.disabled = true; btn.textContent = 'Finding it...';
@@ -1055,6 +1057,15 @@ async function viewAdmin() {
         h('div', { class: 'actions' }, h('button', { onclick: async () => { if (await confirmBox('Change the connection?', 'A wrong address or key stops sign-in and history for everyone until it is corrected. The new details are tested before they are saved.', 'Continue')) viewSetup(true); } }, 'Change connection'), act('Read history now', '/api/admin/sync', 'History read from Remux'))),
       box('Recommendations', `Picks rebuild on their own whenever someone's taste changes. ${a.cache_entries.toLocaleString()} TMDB lookups are cached.`,
         h('div', { class: 'actions' }, act("Rebuild everyone's picks", '/api/admin/rebuild', 'Picks will rebuild on next visit', {}, '', ['Rebuild everyone\'s picks?', 'Nothing is lost. Each person\'s home page takes a few seconds longer the next time they open it.', 'Rebuild']))),
+      box('Title page buttons', 'Choose which "Open in" buttons everyone sees on a title page. "Play on..." is always shown.',
+        h('div', { class: 'switches' }, [['jellyfin', 'Open in Jellyfin', 'The Jellyfin web player on your server'],
+          ['remux', 'Open in Remux', "Remux's own web player, if it is installed on your server"],
+          ['moonfin', 'Open in Moonfin', 'The Moonfin app on the same device']].map(([key, label, text]) => {
+          const box = h('input', { type: 'checkbox', checked: !!a.buttons[key], onchange: async () => {
+            try { const r = await api('/api/admin/buttons', { [key]: box.checked }); CFG.buttons = r.buttons; toast(`${label}: ${box.checked ? 'on' : 'off'}`); }
+            catch (ex) { box.checked = !box.checked; toast(ex.message, 5000); } } });
+          return h('label', { class: 'switch' }, box, h('i', {}), h('span', {}, h('b', {}, label), h('small', {}, text)));
+        }))),
       box('SwiftRecs version', null,
         h('p', { class: 'versionline' }, h('b', {}, a.version), newer(a.latest, a.version)
           ? h('span', { class: 'role admin' }, `${a.latest} available`) : h('span', { class: 'role' }, a.latest ? 'Up to date' : 'Could not check for updates')),

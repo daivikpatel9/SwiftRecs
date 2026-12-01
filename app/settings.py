@@ -8,7 +8,11 @@ import os
 from . import db
 
 ENV = {"remux_url": "REMUX_URL", "remux_external_url": "REMUX_EXTERNAL_URL",
-       "remux_api_key": "REMUX_API_KEY", "tmdb_api_key": "TMDB_API_KEY", "omdb_api_key": "OMDB_API_KEY"}
+       "remux_api_key": "REMUX_API_KEY", "tmdb_api_key": "TMDB_API_KEY", "omdb_api_key": "OMDB_API_KEY",
+       "show_jellyfin": "SHOW_OPEN_JELLYFIN", "show_remux": "SHOW_OPEN_REMUX", "show_moonfin": "SHOW_OPEN_MOONFIN"}
+
+# Which "Open in ..." buttons appear on title pages, and whether each is on unless an admin says otherwise.
+BUTTON_DEFAULTS = {"jellyfin": True, "remux": False, "moonfin": True}
 
 
 def get(key):
@@ -27,3 +31,12 @@ def put(values):
 
 def configured():
     return all(get(k) for k in ("remux_url", "remux_api_key", "tmdb_api_key"))
+
+
+def flag(key, default):
+    value = get(key).lower()
+    return default if value == "" else value in ("1", "true", "on", "yes")
+
+
+def buttons():
+    return {name: flag("show_" + name, default) for name, default in BUTTON_DEFAULTS.items()}

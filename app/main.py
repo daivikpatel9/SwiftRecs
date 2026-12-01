@@ -56,7 +56,7 @@ def key_of(body):
 # ---------------------------------------------------------------- session
 @app.get("/api/config")
 async def app_config():
-    return {"name": config.APP_NAME, "languages": engine.LANG_NAMES, "configured": settings.configured()}
+    return {"name": config.APP_NAME, "languages": engine.LANG_NAMES, "configured": settings.configured(), "buttons": settings.buttons()}
 
 
 def _optional_user(request: Request):
@@ -314,7 +314,9 @@ async def resolve(body: dict = Body(...), me=Depends(current)):
     sid = await remux.server_id()
     q = f"id={item_id}" + (f"&serverId={sid}" if sid else "") + f"&userId={me['user_id']}"
     web = settings.get("remux_external_url")
+    # Remux serves two web players: Jellyfin Web under /web and its own client under /remux.
     return {"item_id": item_id, "url": f"{web}/web/#/details?id={item_id}",
+            "remux_url": f"{web}/remux/#/media/title/{mt}/{item_id}",
             "moonfin": f"moonfin://item?{q}", "moonfin_play": f"moonfin://play?{q}"}
 
 

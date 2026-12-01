@@ -5,9 +5,11 @@
 ### Added
 - The admin panel shows which version is running and whether a newer one has been released.
 
+- An **Open in Remux** button that opens the title in Remux's own web player (off by default).
+- Admins can turn the Open in Jellyfin, Open in Remux and Open in Moonfin buttons on or off for everyone.
+
 ### Changed
-- The "Open in Remux" button is now labelled "Open in Jellyfin". It opens the same page as before: the title in your
-  server's web player.
+- The button that opens the Jellyfin web player is now labelled "Open in Jellyfin" (it was "Open in Remux").
 
 ## 0.2.4 - 2026-11-30
 

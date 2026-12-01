@@ -498,7 +498,7 @@ async def admin_overview(request: Request, me=Depends(admin)):
     events = db.one("SELECT COUNT(*) c, MAX(ts) last FROM events")
     base = str(request.base_url).rstrip("/")
     return {"users": users, "sync_minutes": config.SYNC_MINUTES, "remux_url": settings.get("remux_url"),
-            "version": config.VERSION, "latest": await latest_release(),
+            "version": config.VERSION, "latest": await latest_release(), "buttons": settings.buttons(),
             "viewings": db.one("SELECT COUNT(*) c FROM plays")["c"],
             "last_sync": db.one("SELECT MAX(synced_at) m FROM users")["m"] or 0,
             "webhook": {"url": f"{base}/webhook/remux?secret={config.WEBHOOK_SECRET}", "events": events["c"], "last": events["last"]},
@@ -1061,3 +1061,10 @@ async def latest_release():
             return None
         db.cache_put("github:latest", hit)
     return hit["tag"].lstrip("v") or None
+
+
+@router.post("/api/admin/buttons")
+async def admin_buttons(body: dict = Body(...), me=Depends(admin)):
+    """Choose which "Open in ..." buttons everyone sees on title pages."""
+    settings.put({"show_" + name: "1" if body.get(name) else "0" for name in settings.BUTTON_DEFAULTS if name in body})
+    return {"ok": True, "buttons": settings.buttons()}

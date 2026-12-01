@@ -120,7 +120,9 @@ and **Not for me**.
 - **Play on...** lists your Remux devices that accept remote control and starts the title there.
   For a series it starts on the episode after the one you said you are up to, otherwise on Remux's next-up
   episode or the first unwatched one.
-- **Open in Jellyfin** makes sure Remux knows the title and opens its page in the Remux web player.
+- **Open in Jellyfin** makes sure Remux knows the title and opens its page in the Jellyfin web player that Remux
+  serves. **Open in Remux** does the same in Remux's own web player, and **Open in Moonfin** opens it in the Moonfin
+  app on the same device. Admins choose which of the three are shown.
 - **Mark as watched**, **Loved it**, **Liked it**, **Not for me**. Loving or liking an unwatched title also
   marks it as watched.
 - **Trailer**, embedded.
