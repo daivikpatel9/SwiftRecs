@@ -8,7 +8,7 @@ from . import config
 
 _lock = threading.RLock()
 # Bump this whenever the tables below change. On start-up an older database is backed up first, then upgraded.
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 _path = config.DATA_DIR / "swiftrecs.db"
 _existing = _path.exists() and _path.stat().st_size > 0
 _conn = sqlite3.connect(_path, check_same_thread=False, isolation_level=None)
@@ -69,6 +69,8 @@ if "app_admin" not in [r["name"] for r in _conn.execute("PRAGMA table_info(users
     _conn.execute("ALTER TABLE users ADD COLUMN app_admin INT DEFAULT 0")
     # Upgrading from a version where Remux administrators were the admins: keep the ones who actually used the app.
     _conn.execute("UPDATE users SET app_admin=1 WHERE is_admin=1 AND (onboarded=1 OR id IN (SELECT user_id FROM sessions))")
+if "prefs" not in [r["name"] for r in _conn.execute("PRAGMA table_info(users)")]:
+    _conn.execute("ALTER TABLE users ADD COLUMN prefs TEXT DEFAULT '{}'")
 _conn.execute("DELETE FROM rec_cache")  # recommendations are rebuilt after every upgrade/restart
 _conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 

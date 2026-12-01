@@ -67,6 +67,9 @@ function glyph(kind, id, cls = '') {
 const STAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#f0b429" d="M12 2.6l2.9 6 6.5.9-4.7 4.600 1.100 6.500L12 17.500l-5.800 3.100 1.100-6.500L2.600 9.500l6.500-.9z"/></svg>';
 const TOMATO = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="14" r="8" fill="#e5352b"/><path fill="#3f9c35" d="M11.300 3h1.400v4h-1.400zM12 8c-1-2.400-3-3.200-5-2.800 1.200.8 2 1.800 2.400 3zM12 8c1-2.400 3-3.200 5-2.800-1.200.8-2 1.800-2.400 3z"/></svg>';
 const SPLAT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#6aa84f" d="M12 4c2 0 3 2 5 2.500 2.500.6 4 2.500 4 5 0 2-1.500 3-1.500 5 0 2.500-2 4-4.500 4-1.500 0-2-1-3-1s-1.500 1-3 1c-2.500 0-4.500-1.500-4.500-4 0-2-1.500-3-1.500-5 0-2.500 1.500-4.400 4-5C9 6 10 4 12 4z"/></svg>';
+const POPCORN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#f6c443" d="M5 10a3 3 0 0 1 3.600-2.900A3.400 3.400 0 0 1 12 4.500a3.400 3.400 0 0 1 3.400 2.600A3 3 0 0 1 19 10z"/><path fill="#e5352b" d="M5.200 10h13.600L17.300 21H6.700z"/><path fill="#fff" d="M8.600 10h2.100l.4 11H9.400zM13.300 10h2.100l-.8 11h-1.700z"/></svg>';
+const POPCORN_SPILL = '<svg viewBox="0 0 24 24" aria-hidden="true"><g transform="rotate(-62 12 14)"><path fill="#6aa84f" d="M6 9h12l-1.400 11H7.400z"/><path fill="#d9ead3" d="M9.200 9h1.900l.3 11H9.900zM13 9h1.900l-.7 11h-1.500z"/></g><circle cx="18.500" cy="18.500" r="1.900" fill="#c9b458"/><circle cx="21" cy="14.500" r="1.500" fill="#c9b458"/><circle cx="15" cy="21" r="1.500" fill="#c9b458"/></svg>';
+const popcorn = (score) => pic(parseInt(score, 10) >= 60 ? POPCORN : POPCORN_SPILL);
 const pic = (markup) => { const s = document.createElement('span'); s.className = 'pic'; s.innerHTML = markup; return s; };
 const tomato = (rt) => pic(parseInt(rt, 10) >= 60 ? TOMATO : SPLAT);
 // Rotten Tomatoes scores are fetched only for posters that scroll into view, in small batches.
@@ -75,8 +78,9 @@ const rateObserver = 'IntersectionObserver' in window ? new IntersectionObserver
   for (const e of entries) if (e.isIntersecting) { rateObserver.unobserve(e.target); wantScore(e.target); }
 }, { rootMargin: '250px' }) : null;
 function fillScore(el, sc) {
-  if (!sc || !sc.rt || el.querySelector('.rt')) return;
-  el.append(h('span', { class: 'rt', title: 'Rotten Tomatoes' }, tomato(sc.rt), sc.rt));
+  if (!sc || el.querySelector('.rt')) return;
+  if (sc.rt) el.append(h('span', { class: 'rt', title: 'Rotten Tomatoes critics' }, tomato(sc.rt), sc.rt));
+  if (sc.rt_audience) el.append(h('span', { class: 'rt', title: 'Rotten Tomatoes audience' }, popcorn(sc.rt_audience), sc.rt_audience));
 }
 function wantScore(el) {
   const k = el.dataset.rate;
@@ -113,6 +117,12 @@ function card(it, opts = {}) {
   if (unreleased(it)) opts = { ...opts, badge: 'Coming ' + new Date(it.date).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }), badgeCls: 'b-soon', quick: false };
   const putBack = (parent, next) => () => { (next && next.parentNode === parent) ? parent.insertBefore(el, next) : parent.append(el); };
   const quick = opts.quick === false ? null : h('div', { class: 'quick' },
+    h('button', { class: opts.wanted ? 'on' : '', title: 'Watchlist', 'aria-label': 'Add to or remove from your watchlist', onclick: async (e) => {
+      e.stopPropagation(); const b = e.currentTarget; const now = !b.classList.contains('on');
+      await rate(it, now ? 'want' : 'unwant'); b.classList.toggle('on', now);
+      const back = !now && opts.wanted ? putBack(el.parentNode, el.nextSibling) : null; if (back) el.remove();
+      toast(now ? `"${it.title}" added to your watchlist` : `"${it.title}" removed from your watchlist`, 6000,
+        ['Undo', async () => { await rate(it, now ? 'unwant' : 'want'); b.classList.toggle('on', !now); if (back) back(); }]); } }, icon('M6 3h12v18l-6-4-6 4z')),
     h('button', { title: 'I have already watched this', 'aria-label': 'Mark as watched', onclick: async (e) => {
       e.stopPropagation(); await rate(it, 'seen');
       if (opts.onSeen) { opts.onSeen(el);
@@ -132,7 +142,7 @@ function card(it, opts = {}) {
   return el;
 }
 const RATED = { love: 'Loved', like: 'Liked', ok: 'Fine', no: 'No' };
-function rateCard(it, onChange) {
+function rateCard(it, onChange, initial = null, note = null) {
   let state = null;
   const set = async (value, quiet) => {
     votes.remove();
@@ -151,8 +161,9 @@ function rateCard(it, onChange) {
     document.querySelector('header.top') ? go(hash) : window.open(location.pathname + hash, '_blank'); } }, 'Open page');
   const votes = h('div', { class: 'votes' }, btn('Loved it', 'love'), btn('Liked it', 'like'), btn('It was fine', 'ok'), btn('Not for me', 'no'), btn("Haven't seen", 'clear'), open);
   // Here the poster is for rating, not for opening the title: tap on touch screens, hover with a mouse.
-  const el = card(it, { quick: false, onclick: () => { if (!art.querySelector('.votes')) art.append(votes); } });
+  const el = card(it, { quick: false, note, onclick: () => { if (!art.querySelector('.votes')) art.append(votes); } });
   const art = el.querySelector('.art');
+  if (initial && RATED[initial]) { state = initial; el.className = 'card rated-' + initial; art.append(h('span', { class: 'badge b-' + initial }, RATED[initial])); }
   if (matchMedia('(hover: hover)').matches) {
     art.addEventListener('mouseenter', () => art.append(votes));
     art.addEventListener('mouseleave', () => votes.remove());
@@ -171,7 +182,7 @@ const TABBAR = [['#/home', 'Home', 'M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 
   ['#/catalogs', 'Catalogs', 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z'],
   ['#/history', 'History', 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2'],
   ['#/profile', 'Me', 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0']];
-const NAV = [['#/home', 'Home'], ['#/discover', 'Discover'], ['#/catalogs', 'Catalogs'], ['#/history', 'History'], ['#/taste', 'My taste']];
+const NAV = [['#/home', 'Home'], ['#/discover', 'Discover'], ['#/catalogs', 'Catalogs'], ['#/watchlist', 'Watchlist'], ['#/history', 'History'], ['#/taste', 'My taste']];
 let HEAD = null;
 let SEARCHSEQ = 0;
 function buildHeader() {
@@ -197,7 +208,7 @@ function shell(...content) {
   const links = [...NAV, ...(ME?.is_admin ? [['#/admin', 'Admin']] : [])];
   const cur = location.hash || '#/home';
   HEAD.nav.replaceChildren(...links.map(([href, label]) => h('a', { href, class: cur.startsWith(href) ? 'on' : '' }, label)));
-  HEAD.tabbar.replaceChildren(...TABBAR.map(([href, label, d]) => h('a', { href, class: cur.startsWith(href) || (href === '#/profile' && (cur.startsWith('#/admin') || cur.startsWith('#/taste') || cur.startsWith('#/preferences'))) ? 'on' : '' }, icon(d), h('span', {}, label))));
+  HEAD.tabbar.replaceChildren(...TABBAR.map(([href, label, d]) => h('a', { href, class: cur.startsWith(href) || (href === '#/profile' && ['#/admin', '#/taste', '#/preferences', '#/watchlist', '#/import'].some((x) => cur.startsWith(x))) ? 'on' : '' }, icon(d), h('span', {}, label))));
   HEAD.back.hidden = cur === '#/home' || cur.startsWith('#/home/') || cur === '#/';   // nothing to go back to from the start page
   if (!cur.startsWith('#/search') && document.activeElement !== HEAD.search) HEAD.search.value = '';
   const main = h('main', {}, content);
@@ -294,7 +305,9 @@ async function viewOnboarding(step = 1) {
     const box = h('div', { class: 'groups' }, spinner());
     wrap.append(h('h1', {}, 'What are you usually in the mood for?'), steps, h('p', { class: 'dim' }, 'Pick as many as you like.'), box);
     bar.append(h('button', { class: 'ghost', onclick: () => viewOnboarding(1) }, 'Back'), h('button', { class: 'primary', onclick: async () => {
-      await api('/api/profile/groups', { groups: [...picked] }); ME.groups = [...picked]; viewOnboarding(3); } }, 'Next'));
+      await api('/api/profile/groups', { groups: [...picked] }); ME.groups = [...picked];
+      const imp = await api('/api/import').catch(() => null);
+      imp && imp.groups.some((g) => g.items.length) ? viewImport(true, imp) : viewOnboarding(3); } }, 'Next'));
     const { groups } = await api('/api/onboarding/groups');
     box.replaceChildren(...groups.map((g) => {
       const el = h('button', { type: 'button', class: 'group' + (picked.has(g.key) ? ' on' : ''), onclick: () => {
@@ -358,6 +371,11 @@ async function viewHome(tab = 'foryou', refresh = false) {
         if (!items.length || !body.isConnected) return;
         body.querySelector('.hero').after(rowEl({ id: 'continue', title: 'Continue watching', items },
           (it) => ({ quick: false, note: it.note, progress: it.progress })));
+      }).catch(() => {});
+      api('/api/watchlist').then(({ items }) => {
+        if (!items.length || !body.isConnected) return;
+        (body.querySelector('[data-row="continue"]') || body.querySelector('.hero')).after(
+          rowEl({ id: 'watchlist', title: 'Your watchlist', subtitle: 'Saved for later', items: items.slice(0, 30) }, { wanted: true }));
       }).catch(() => {});
       api('/api/onboarding/titles').then(({ items }) => {
         if (items.length < 6 || !body.isConnected) return;
@@ -534,8 +552,14 @@ async function viewTitle(type, id) {
   let mine = cur0 == null ? null : cur0 >= 0.8 ? 'love' : cur0 >= 0.5 ? 'like' : cur0 < 0 ? 'no' : null;
   let seen = src.some((s) => ['seen', 'watch', 'rewatch', 'onboard'].includes(s));   // rated during taste setup = you have seen it
   const bSeen = h('button', {}), bLove = h('button', {}, 'Loved it'), bLike = h('button', {}, 'Liked it'), bDown = h('button', {}, 'Not for me');
+  let wanted = 'want' in t.mine || 'watchlist' in t.mine;
+  const bWant = h('button', { onclick: async () => {
+    if (wanted && !('want' in t.mine) && 'watchlist' in t.mine) return toast('This is on your Remux watchlist. Remove it there.');
+    wanted = !wanted; await rate(it, wanted ? 'want' : 'unwant'); wanted ? (t.mine.want = 0.4) : delete t.mine.want; paint();
+    toast(wanted ? 'Added to your watchlist' : 'Removed from your watchlist', 6000, ['Undo', async () => { wanted = !wanted; await rate(it, wanted ? 'want' : 'unwant'); wanted ? (t.mine.want = 0.4) : delete t.mine.want; paint(); }]); } });
   const paint = () => {
     bSeen.textContent = seen ? 'Watched' : 'Mark as watched'; bSeen.className = seen ? 'on' : '';
+    bWant.textContent = wanted ? 'On watchlist' : 'Add to watchlist'; bWant.className = wanted ? 'on' : '';
     bLove.className = mine === 'love' ? 'on good' : ''; bLike.className = mine === 'like' ? 'on good' : ''; bDown.className = mine === 'no' ? 'on bad' : '';
   };
   const restore = async (snap) => {
@@ -547,6 +571,7 @@ async function viewTitle(type, id) {
     if ('watch' in t.mine) return toast('This comes from your Remux history');
     const snap = { mine, seen };
     seen = !seen; await rate(it, seen ? 'seen' : 'unseen');
+    if (seen) { wanted = false; delete t.mine.want; }
     if (!seen && 'onboard' in t.mine) {   // un-watching a title rated during setup: keep the rating, drop the "seen" it implied
       await rate(it, 'clear'); delete t.mine.onboard;
       if (mine) await rate(it, mine);
@@ -557,6 +582,7 @@ async function viewTitle(type, id) {
     const snap = { mine, seen };
     mine = mine === value ? null : value;
     await rate(it, mine || 'clear');
+    if (mine) { wanted = false; delete t.mine.want; }
     let extra = '';
     if (mine && mine !== 'no' && !seen) { seen = true; await rate(it, 'seen'); extra = ' Also marked as watched.'; }   // you can only love or like what you have watched
     paint(); toast((mine ? msg + '.' : 'Rating removed.') + extra, 7000, ['Undo', () => restore(snap)]);
@@ -619,7 +645,8 @@ async function viewTitle(type, id) {
   const sc = x.scores || {};
   const chip = (label, value, mark = null) => (value ? h('span', { class: 'scorechip', title: label }, mark || h('small', {}, label), h('b', {}, value)) : null);
   const scores = h('div', { class: 'scores' }, chip('TMDB rating', t.vote ? t.vote.toFixed(1) : null, pic(STAR)),
-    chip('Rotten Tomatoes', sc.rt, sc.rt ? tomato(sc.rt) : null), chip('IMDb', sc.imdb), chip('Metacritic', sc.metacritic));
+    chip('Rotten Tomatoes critics', sc.rt, sc.rt ? tomato(sc.rt) : null), chip('Rotten Tomatoes audience', sc.rt_audience, sc.rt_audience ? popcorn(sc.rt_audience) : null),
+    chip('IMDb', sc.imdb), chip('Metacritic', sc.metacritic));
   const universes = x.franchises.length ? h('div', { class: 'universes' }, x.franchises.map((f) => h('a', { class: 'universe', href: `#/franchise/${f.kind}/${f.id}` },
     glyph(f.kind, f.id),
     h('span', { class: 'txt' }, h('small', {}, f.kind === 'universe' ? 'Part of a universe' : 'Part of a film series'), h('b', {}, f.name), h('em', {}, 'See every title in order')),
@@ -664,7 +691,7 @@ async function viewTitle(type, id) {
           CFG.buttons?.jellyfin ? h('button', { onclick: (e) => openInWeb(t, e.currentTarget, 'url', 'Open in Jellyfin') }, 'Open in Jellyfin') : null,
           CFG.buttons?.remux ? h('button', { onclick: (e) => openInWeb(t, e.currentTarget, 'remux_url', 'Open in Remux') }, 'Open in Remux') : null,
           CFG.buttons?.moonfin ? h('button', { onclick: (e) => openInMoonfin(t, e.currentTarget) }, 'Open in Moonfin') : null,
-          bSeen, bLove, bLike, bDown),
+          bWant, bSeen, bLove, bLike, bDown),
         panel, upto, h('p', { class: 'overview' }, t.overview || 'No description available.'),
         h('dl', { class: 'credits' }, x.makers.length ? [h('dt', {}, t.type === 'tv' ? 'Created by' : 'Director'),
           h('dd', {}, x.makers.map((m, i) => [i ? ', ' : '', h('a', { class: 'link', href: `#/person/${m.id}` }, m.name)]))] : null,
@@ -964,6 +991,56 @@ async function viewTaste() {
     no.length ? rowEl({ title: 'Not for you', items: no }, { quick: false }) : null));
 }
 
+// ------------------------------------------------------------------ watchlist
+async function viewWatchlist() {
+  const main = shell(spinner());
+  const { items } = await api('/api/watchlist');
+  const count = h('p', { class: 'dim' }, items.length ? `${items.length} title${items.length === 1 ? '' : 's'} saved for later. They leave this list when you watch or rate them.` : '');
+  main.replaceChildren(h('div', { class: 'pad' }, h('h1', { class: 'pagetitle' }, 'Watchlist'), count,
+    items.length ? byType(items, (it) => ({ wanted: it.from === 'SwiftRecs', note: [it.year, it.from === 'Remux' ? 'from Remux' : `added ${monthYear(it.added)}`].filter(Boolean).join(' · ') }))
+      : empty('Your watchlist is empty', 'Use the bookmark on any poster, or "Add to watchlist" on a title page.')));
+}
+
+// ------------------------------------------------------------------ imported from the server
+async function viewImport(onboarding = false, preloaded = null) {
+  let main, bar = null;
+  if (onboarding) { main = h('div', { class: 'wizard' }); bar = h('div', { class: 'bar' }); $app.replaceChildren(main, bar); window.scrollTo(0, 0); main.append(spinner()); }
+  else main = shell(spinner());
+  let d = preloaded || await api('/api/import');
+  let tab = (d.groups.find((g) => g.items.length) || d.groups[0]).id;
+  const WHERE = { favorites: 'Favourite on your server', watched: 'Watched on your server', progress: 'Started on your server', watchlist: 'On your server watchlist' };
+  const grid = h('div', {}), tabs = h('div', { class: 'chips small', style: 'margin-top:18px' });
+  const paintTabs = () => tabs.replaceChildren(...d.groups.map((g) => h('button', { class: 'chip' + (g.id === tab ? ' s2' : ''), onclick: () => { tab = g.id; paintTabs(); paintGrid(); } },
+    `${g.label} (${g.items.length})`, g.items.length ? h('small', {}, `${g.rated} rated`) : '')));
+  const paintGrid = () => {
+    const g = d.groups.find((x) => x.id === tab);
+    grid.replaceChildren(g.items.length ? h('div', { class: 'grid' }, g.items.map((it) => rateCard(it, (was, now) => {
+      it.mine = now; if (!was && now) g.rated++; if (was && !now) g.rated--; paintTabs(); }, it.mine, [WHERE[g.id], it.detail].filter(Boolean).join(' · '))))
+      : empty(`Nothing imported as ${g.label.toLowerCase()}`, g.id === 'favorites' && !d.prefs.fav_import ? 'Importing favourites is switched off above.' : 'Titles appear here after the next history read.'));
+  };
+  const sw = (key, label, text) => { const box = h('input', { type: 'checkbox', checked: !!d.prefs[key], onchange: async () => {
+      box.disabled = true;
+      try { const r = await api('/api/import/prefs', { [key]: box.checked }); d = await api('/api/import'); d.prefs = r.prefs; draw(); toast('Saved'); }
+      catch (ex) { box.checked = !box.checked; toast(ex.message, 5000); }
+      box.disabled = false; } });
+    return h('label', { class: 'switch' }, box, h('i', {}), h('span', {}, h('b', {}, label), h('small', {}, text))); };
+  const draw = () => {
+    paintTabs(); paintGrid();
+    main.replaceChildren(h('div', { class: onboarding ? '' : 'pad' },
+      h('h1', { class: onboarding ? '' : 'pagetitle' }, onboarding ? 'Here is what we found on your server' : 'Imported from your server'),
+      h('p', { class: 'dim', style: 'margin-top:8px' }, 'These were read from your account. Tap a poster to say how you felt, or leave them as they are. Your own rating always wins over what was imported.'),
+      h('section', { class: 'statcard', style: 'max-width:640px' }, h('header', {}, h('h3', {}, 'Favourites')),
+        h('div', { class: 'switches' },
+          sw('fav_import', 'Import my favourites', 'Keeps your favourites in step with your server and counts each one as "Liked".'),
+          d.prefs.fav_import ? sw('fav_watched', 'Treat favourites as watched', 'On: favourites are left out of your picks. Off: a favourite you have not watched can still be recommended.') : null)),
+      tabs, grid,
+      d.synced_at ? h('p', { class: 'hint', style: 'margin-top:18px' }, `Last read from your server on ${new Date(d.synced_at * 1000).toLocaleString()}.`) : null));
+  };
+  draw();
+  if (bar) bar.append(h('button', { class: 'ghost', onclick: () => viewOnboarding(2) }, 'Back'), h('span', { class: 'dim' }, 'Optional: rate as many or as few as you like'),
+    h('button', { class: 'primary', onclick: () => viewOnboarding(3) }, 'Continue'));
+}
+
 // ------------------------------------------------------------------ preferences
 async function viewPreferences() {
   const main = shell(spinner());
@@ -1002,6 +1079,8 @@ async function viewPreferences() {
     section('Dubbed content', 'Do you watch films and series dubbed from other languages? If yes, titles from any original language can be recommended.', yesNo, dubBox),
     section('Moods and genres', 'What you are usually in the mood for. Pick as many as you like.',
       watch(chipSet(p.all_groups.map((g) => [g.key, g.label]), moods, (v) => (v ? 0 : 1)))),
+    section('Imported from your server', 'Favourites, watched titles and your watchlist are read from your account. Choose how favourites are used, and rate what was imported.',
+      h('div', { class: 'actions' }, h('button', { onclick: () => go('#/import') }, 'Review imported titles'))),
     section('Titles you have rated', `${p.profile.liked || 0} liked and ${p.profile.disliked || 0} disliked titles also shape your picks.`,
       h('div', { class: 'actions' }, h('button', { onclick: () => viewOnboarding(3) }, 'Rate more titles'), h('button', { onclick: () => go('#/taste/history') }, 'Rate from my history'),
         h('button', { onclick: () => go('#/taste') }, 'See my taste'))),
@@ -1019,6 +1098,8 @@ async function viewProfile() {
       link('#/taste', 'My taste', 'What your picks are built from, and the titles you have rated'),
       link('#/preferences', 'Preferences', 'Languages, dubbed content and the moods you chose at the start'),
       link('#/taste/history', 'Rate from my history', 'Tell SwiftRecs how you felt about what you have watched'),
+      link('#/watchlist', 'Watchlist', 'Titles you have saved for later'),
+      link('#/import', 'Imported from your server', 'Favourites, watched titles and watchlist read from your account'),
       link('#/history', 'History', 'Everything you have watched and rated'),
       link('#/home/stats', 'Stats', 'Hours, streaks and what you watch most'),
       link('#/home/following', 'Your stuff', 'New episodes and the franchises you follow'),
@@ -1107,18 +1188,35 @@ async function viewAdmin() {
           return h('label', { class: 'switch' }, box, h('i', {}), h('span', {}, h('b', {}, label), h('small', {}, text)));
         }))),
       (() => {
+        const keyIn = h('input', { type: 'password', placeholder: a.has_mdblist_key ? 'Key saved - paste a new one to replace it' : 'Paste your MDBList API key', autocomplete: 'off' });
+        const save = h('button', { class: 'primary', onclick: async () => {
+          if (!keyIn.value.trim()) return toast('Paste the key first');
+          save.disabled = true; save.textContent = 'Checking...';
+          try { const r = await api('/api/admin/mdblist', { key: keyIn.value }); CFG.rt = true;
+            toast(r.sample && (r.sample.rt || r.sample.rt_audience) ? `Key works. Test title: critics ${r.sample.rt || 'n/a'}, audience ${r.sample.rt_audience || 'n/a'}.` : 'Key saved, but the test title came back without Rotten Tomatoes scores.', 7000); route(true); }
+          catch (ex) { toast(ex.message, 6000); save.disabled = false; save.textContent = 'Save key'; } } }, 'Save key');
+        const remove = a.has_mdblist_key ? h('button', { class: 'ghost', onclick: async () => {
+          if (!await confirmBox('Remove the MDBList key?', 'Posters and title pages will stop showing Rotten Tomatoes scores.', 'Remove key')) return;
+          await api('/api/admin/mdblist', { key: '' }); CFG.rt = false; toast('Key removed'); route(true); } }, 'Remove key') : null;
+        return box('Rotten Tomatoes scores', null,
+          h('p', { class: 'connline' }, h('i', { class: 'dot' + (a.has_mdblist_key ? '' : ' off') }), a.has_mdblist_key ? 'On: critics and audience scores are shown' : 'Off: only the star rating is shown'),
+          h('p', { class: 'hint' }, 'Critics (tomato) and audience (popcorn) scores come from MDBList. Your API key is at the bottom of ',
+            h('a', { class: 'link', href: 'https://mdblist.com/preferences/', target: '_blank', rel: 'noopener' }, 'mdblist.com/preferences'), '. The free tier allows 1,000 lookups a day.'),
+          h('div', { class: 'copyline' }, keyIn, save), remove);
+      })(),
+      (() => {
         const keyIn = h('input', { type: 'password', placeholder: a.has_omdb_key ? 'Key saved - paste a new one to replace it' : 'Paste your OMDb API key', autocomplete: 'off' });
         const save = h('button', { class: 'primary', onclick: async () => {
           if (!keyIn.value.trim()) return toast('Paste the key first');
           save.disabled = true; save.textContent = 'Checking...';
-          try { const r = await api('/api/admin/omdb', { key: keyIn.value }); toast(r.sample ? `Key works. Test title scored ${r.sample} on Rotten Tomatoes.` : 'Key saved.', 5000); route(true); }
+          try { const r = await api('/api/admin/omdb', { key: keyIn.value }); toast('OMDb key saved.', 5000); route(true); }
           catch (ex) { toast(ex.message, 6000); save.disabled = false; save.textContent = 'Save key'; } } }, 'Save key');
         const remove = a.has_omdb_key ? h('button', { class: 'ghost', onclick: async () => {
           if (!await confirmBox('Remove the OMDb key?', 'Title pages will go back to showing only the TMDB score.', 'Remove key')) return;
           await api('/api/admin/omdb', { key: '' }); toast('Key removed'); route(true); } }, 'Remove key') : null;
-        return box('Rotten Tomatoes scores', null,
-          h('p', { class: 'connline' }, h('i', { class: 'dot' + (a.has_omdb_key ? '' : ' off') }), a.has_omdb_key ? 'On: title pages show Rotten Tomatoes, IMDb and Metacritic' : 'Off: title pages show only the TMDB score'),
-          h('p', { class: 'hint' }, 'These scores come from OMDb. Get a free key at ', h('a', { class: 'link', href: 'https://www.omdbapi.com/apikey.aspx', target: '_blank', rel: 'noopener' }, 'omdbapi.com'),
+        return box('IMDb and Metacritic scores (optional)', null,
+          h('p', { class: 'connline' }, h('i', { class: 'dot' + (a.has_omdb_key ? '' : ' off') }), a.has_omdb_key ? 'On: OMDb key saved' : 'Off: no OMDb key'),
+          h('p', { class: 'hint' }, 'OMDb no longer provides Rotten Tomatoes scores. It is only needed for IMDb and Metacritic numbers when you have no MDBList key. Free key at ', h('a', { class: 'link', href: 'https://www.omdbapi.com/apikey.aspx', target: '_blank', rel: 'noopener' }, 'omdbapi.com'),
             ' (choose the free tier and confirm the email it sends), then paste it here.'),
           h('div', { class: 'copyline' }, keyIn, save), remove);
       })(),
@@ -1144,6 +1242,8 @@ function route(force) {
   if (page === 'home') return viewHome(a || 'foryou');
   if (page === 'discover') return viewDiscover(a || 'mood');
   if (page === 'catalogs') return viewCatalogs(a, b);
+  if (page === 'watchlist') return viewWatchlist();
+  if (page === 'import') return viewImport();
   if (page === 'franchise' && a && b) return viewFranchise(a, b);
   if (page === 'person' && a) return viewPerson(a);
   if (page === 'history') return viewHistory();

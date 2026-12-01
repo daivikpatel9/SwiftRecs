@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.3.0 - unreleased
+
+### Added
+- **Watchlist.** A bookmark on every poster and an "Add to watchlist" button on title pages, a Watchlist page, and a
+  "Your watchlist" row on the home page. Titles leave the list when you watch or rate them. Titles on your Remux
+  watchlist are shown too.
+- **Rotten Tomatoes critics and audience scores**, shown as a tomato and a popcorn bucket (each with a "rotten"
+  version below 60%) on posters, the home banner and title pages. They come from MDBList and need an MDBList API
+  key, entered in the admin panel.
+- **Imported from your server** page: everything read from your account, grouped as favourites, watched, in progress
+  and watchlist, each rateable. It appears during first-time setup when there is something to show.
+- Per-person favourite settings: import favourites (on by default) and treat favourites as watched (on by default).
+
+### Changed
+- Favourites now count as "Liked" (they previously counted as "Loved").
+- OMDb is no longer used for Rotten Tomatoes, because it stopped providing those scores. An OMDb key still adds IMDb
+  and Metacritic numbers when there is no MDBList key.
+
 ## 0.2.6 - 2026-11-30
 
 ### Added

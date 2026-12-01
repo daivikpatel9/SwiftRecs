@@ -504,3 +504,9 @@ a.user:hover { border-color: #3d3d3d; } a.user span { color: var(--text); font-s
 .card .art:has(.prog) .rate { bottom: 10px; }
 .scorechip { align-items: center; } .scorechip .pic svg { width: 16px; height: 16px; } .scorechip:first-child b { color: var(--text); }
 .scorechip.fresh::before, .scorechip.rotten::before { display: none; }
+
+/* watchlist bookmark and audience icon */
+.quick button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.rate { gap: 7px; } .rate .rt { gap: 2px; }
+.scorechip .pic svg { width: 17px; height: 17px; }
+.switch input:disabled + i { opacity: .5; }

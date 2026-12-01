@@ -16,7 +16,7 @@ COOKIE = "swiftrecs_session"
 
 def current(request: Request):
     sid = request.cookies.get(COOKIE)
-    row = db.one("SELECT s.user_id, s.remux_token, u.name, u.is_admin, u.app_admin, u.onboarded, u.langs, u.groups, u.dub "
+    row = db.one("SELECT s.user_id, s.remux_token, u.name, u.is_admin, u.app_admin, u.onboarded, u.langs, u.groups, u.dub, u.prefs "
                  "FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.sid = ?", (sid,)) if sid else None
     if not row:
         raise HTTPException(401, "Not signed in")
@@ -165,7 +165,8 @@ async def tracking(me=Depends(current)):
 
     # ---- watchlist (from Remux)
     wl = [(r["media_type"], r["tmdb_id"]) for r in db.q(
-        "SELECT media_type, tmdb_id FROM signals WHERE user_id=? AND source='watchlist' ORDER BY ts DESC LIMIT 40", (uid,))]
+        "SELECT media_type, tmdb_id FROM signals WHERE user_id=? AND source IN ('watchlist','want') GROUP BY media_type, tmdb_id "
+        "ORDER BY MAX(ts) DESC LIMIT 40", (uid,))]
     wdets = await asyncio.gather(*[tmdb.details(mt, tid) for mt, tid in wl])
     watchlist = [tmdb.compact(d, mt) for (mt, tid), d in zip(wl, wdets) if d.get("id") and (mt, tid) not in hidden]
 
@@ -231,7 +232,7 @@ async def title_extra(media_type: str, tmdb_id: int, me=Depends(current)):
         (me["user_id"], media_type, tmdb_id))]
     return {"trailer": pick_trailer(vids), "cast": cast, "activity": mine, "plays": plays,
             "similar": await ranked(me, similar, hide=False, limit=14, by_score=False),
-            "collection": (d.get("belongs_to_collection") or {}).get("name"), "franchises": franchise_links(d), "scores": await outside_scores(d),
+            "collection": (d.get("belongs_to_collection") or {}).get("name"), "franchises": franchise_links(d), "scores": await title_scores(media_type, tmdb_id, d),
             "season_list": [{"n": s["season_number"], "episodes": s.get("episode_count") or 0} for s in d.get("seasons") or []
                             if s.get("season_number") and s.get("episode_count")] if media_type == "tv" else [],
             "progress": saved_progress(me["user_id"], tmdb_id) if media_type == "tv" else None,
@@ -388,7 +389,8 @@ async def mood(body: dict = Body(...), me=Depends(current)):
 
 
 # ---------------------------------------------------------------- history + stats
-SOURCE_LABEL = {"watch": "Watched in Remux", "favorite": "Favourite in Remux", "watchlist": "Remux watchlist",
+SOURCE_LABEL = {"watch": "Watched in Remux", "favorite": "Favourite in Remux", "favorite_unseen": "Favourite in Remux",
+                "watchlist": "Remux watchlist", "want": "Your watchlist",
                 "progress": "In progress", "abandon": "Stopped early", "rating": "Rated in Remux", "rewatch": "Rewatched",
                 "onboard": "You told us", "thumb": "Your feedback", "seen": "Marked as seen",
                 "manual_progress": "Episode you are up to"}
@@ -499,7 +501,7 @@ async def admin_overview(request: Request, me=Depends(admin)):
     base = str(request.base_url).rstrip("/")
     return {"users": users, "sync_minutes": config.SYNC_MINUTES, "remux_url": settings.get("remux_url"),
             "version": config.VERSION, "latest": await latest_release(), "buttons": settings.buttons(),
-            "has_omdb_key": bool(settings.get("omdb_api_key")),
+            "has_omdb_key": bool(settings.get("omdb_api_key")), "has_mdblist_key": bool(settings.get("mdblist_api_key")),
             "viewings": db.one("SELECT COUNT(*) c FROM plays")["c"],
             "last_sync": db.one("SELECT MAX(synced_at) m FROM users")["m"] or 0,
             "webhook": {"url": f"{base}/webhook/remux?secret={config.WEBHOOK_SECRET}", "events": events["c"], "last": events["last"]},
@@ -1075,16 +1077,15 @@ async def _omdb(imdb, budget):
 @router.post("/api/scores")
 async def poster_scores(body: dict = Body(...), me=Depends(current)):
     """Rotten Tomatoes scores for a batch of posters. Poster lookups stop at 800 a day, leaving room for title pages."""
-    if not settings.get("omdb_api_key"):
-        return {"scores": {}}
+    if not settings.get("mdblist_api_key"):
+        return {"scores": {}}   # Rotten Tomatoes scores come from MDBList; without its key posters show the star only
     keys = []
     for item in (body.get("items") or [])[:40]:
         mt, _, tid = str(item).partition(":")
         if mt in ("movie", "tv") and tid.isdigit():
             keys.append((mt, int(tid)))
-    dets = await asyncio.gather(*[tmdb.details(mt, tid) for mt, tid in keys])
-    found = await asyncio.gather(*[outside_scores(d, budget=800) for d in dets])
-    return {"scores": {f"{mt}:{tid}": sc for (mt, tid), sc in zip(keys, found) if sc and sc.get("rt")}}
+    found = await asyncio.gather(*[_mdblist_ratings(mt, tid, budget=800) for mt, tid in keys])
+    return {"scores": {f"{mt}:{tid}": sc for (mt, tid), sc in zip(keys, found) if sc and (sc.get("rt") or sc.get("rt_audience"))}}
 
 
 # ---------------------------------------------------------------- version check
@@ -1136,3 +1137,167 @@ async def admin_omdb(body: dict = Body(...), me=Depends(admin)):
     db.run("DELETE FROM tmdb_cache WHERE key LIKE 'omdb:%'")   # forget earlier misses so scores appear straight away
     rt = next((x.get("Value") for x in data.get("Ratings") or [] if x.get("Source") == "Rotten Tomatoes"), None)
     return {"ok": True, "has_key": True, "sample": rt}
+
+
+# ---------------------------------------------------------------- Rotten Tomatoes critics + audience (MDBList)
+_mdb_paused_until = 0.0
+
+
+def _mdb_used(add=0):
+    today = date.today().isoformat()
+    row = db.one("SELECT value FROM settings WHERE key='mdb_day'")
+    day, _, n = ((row["value"] if row else "") or ":0").partition(":")
+    n = int(n or 0) if day == today else 0
+    if add:
+        db.run("INSERT OR REPLACE INTO settings(key, value) VALUES('mdb_day', ?)", (f"{today}:{n + add}",))
+    return n + add
+
+
+def _parse_mdblist(data):
+    """Pick the Rotten Tomatoes critics (Tomatometer) and audience (Popcornmeter) scores, plus IMDb and Metacritic."""
+    out = {}
+    for r in data.get("ratings") or []:
+        src, val = str(r.get("source") or "").lower(), r.get("value")
+        if val in (None, "", 0) and src not in ("tomatoes", "popcorn"):
+            continue
+        if val is None:
+            continue
+        if src == "tomatoes":
+            out["rt"] = f"{round(float(val))}%"
+        elif src in ("popcorn", "tomatoesaudience", "audience"):
+            out["rt_audience"] = f"{round(float(val))}%"
+        elif src == "imdb":
+            out["imdb"] = f"{float(val):.1f}"
+        elif src == "metacritic":
+            out["metacritic"] = str(round(float(val)))
+    return out
+
+
+async def _mdblist_ratings(mt, tmdb_id, budget=950):
+    global _mdb_paused_until
+    key = settings.get("mdblist_api_key")
+    if not key:
+        return None
+    ck = f"mdbr:{mt}:{tmdb_id}"
+    hit = db.cache_get(ck, 7 * 86400)
+    if hit is None:
+        if _mdb_used() >= budget or time.time() < _mdb_paused_until:
+            return None
+        import httpx
+        try:
+            async with OMDB_SEM, httpx.AsyncClient(timeout=12) as c:
+                r = await c.get(f"https://api.mdblist.com/tmdb/{'movie' if mt == 'movie' else 'show'}/{tmdb_id}", params={"apikey": key})
+            hit = r.json() if r.status_code in (200, 404) else None
+        except (httpx.HTTPError, ValueError):
+            return None
+        if r.status_code in (401, 403, 429) or hit is None:
+            _mdb_paused_until = time.time() + 600   # refused key or daily allowance used up: remember nothing, wait
+            return None
+        _mdb_used(1)
+        db.cache_put(ck, hit if r.status_code == 200 else {})
+    return _parse_mdblist(hit) or None
+
+
+async def title_scores(mt, tmdb_id, d):
+    """Scores for a title page: MDBList when its key is set (it has both Rotten Tomatoes numbers), topped up from OMDb."""
+    out = dict(await _mdblist_ratings(mt, tmdb_id) or {})
+    if not (out.get("imdb") and out.get("metacritic")):
+        for k, v in (await outside_scores(d) or {}).items():
+            if v and k != "rt":
+                out.setdefault(k, v)
+    return out or None
+
+
+@router.post("/api/admin/mdblist")
+async def admin_mdblist(body: dict = Body(...), me=Depends(admin)):
+    """Save (after testing) or remove the MDBList API key that supplies Rotten Tomatoes critics and audience scores."""
+    global _mdb_paused_until
+    key = str(body.get("key") or "").strip()
+    if not key:
+        settings.put({"mdblist_api_key": ""})
+        return {"ok": True, "has_key": False}
+    import httpx
+    try:
+        async with httpx.AsyncClient(timeout=12) as c:
+            r = await c.get("https://api.mdblist.com/tmdb/movie/155", params={"apikey": key})
+        data = r.json()
+    except (httpx.HTTPError, ValueError):
+        raise HTTPException(502, "Could not reach MDBList to check the key. Try again in a moment.")
+    if r.status_code != 200:
+        raise HTTPException(400, "MDBList did not accept that key" + (f": {data.get('error')}" if isinstance(data, dict) and data.get("error") else "."))
+    sample = _parse_mdblist(data)
+    _mdb_paused_until = 0.0
+    settings.put({"mdblist_api_key": key})
+    db.run("DELETE FROM tmdb_cache WHERE key LIKE 'mdbr:%'")
+    return {"ok": True, "has_key": True, "sample": sample, "sources": sorted({str(x.get("source")) for x in data.get("ratings") or []})}
+
+
+# ---------------------------------------------------------------- watchlist
+@router.get("/api/watchlist")
+async def watchlist(me=Depends(current)):
+    """Titles saved for later: added here, or on the Remux watchlist."""
+    rows = db.q("SELECT media_type, tmdb_id, source, ts FROM signals WHERE user_id=? AND source IN ('want','watchlist') ORDER BY ts DESC",
+                (me["user_id"],))
+    hidden = engine.hidden_keys(me["user_id"])
+    seen, keys = set(), []
+    for r in rows:
+        k = (r["media_type"], r["tmdb_id"])
+        if k in seen or k in hidden:
+            continue
+        seen.add(k)
+        keys.append((k, r["source"], r["ts"]))
+    dets = await asyncio.gather(*[tmdb.details(k[0], k[1]) for k, _, _ in keys])
+    return {"items": [{**tmdb.compact(d, k[0]), "from": "Remux" if src == "watchlist" else "SwiftRecs", "added": ts}
+                      for (k, src, ts), d in zip(keys, dets) if d.get("id")]}
+
+
+# ---------------------------------------------------------------- what was imported from the server, and each person's settings
+IMPORT_GROUPS = [("favorites", "Favourites", ("favorite", "favorite_unseen")), ("watched", "Watched", ("watch", "rewatch")),
+                 ("progress", "In progress", ("progress", "abandon")), ("watchlist", "Watchlist", ("watchlist",))]
+
+
+def user_prefs(me):
+    p = json.loads(me["prefs"] or "{}")
+    return {"fav_import": p.get("fav_import", True), "fav_watched": p.get("fav_watched", True)}
+
+
+@router.get("/api/import")
+async def imported(me=Depends(current)):
+    """Everything read from the person's Remux account, grouped by where it came from, with their own rating if any."""
+    uid = me["user_id"]
+    rows = db.q("SELECT media_type, tmdb_id, source, weight, detail, ts FROM signals WHERE user_id=? ORDER BY ts DESC", (uid,))
+    mine = {}
+    for r in rows:
+        if r["source"] in ("onboard", "thumb"):
+            k = (r["media_type"], r["tmdb_id"])
+            if k not in mine:
+                w = r["weight"]
+                mine[k] = "love" if w >= 0.8 else "like" if w >= 0.5 else "no" if w < 0 else "ok"
+    groups = []
+    for gid, label, sources in IMPORT_GROUPS:
+        keys = list(dict.fromkeys((r["media_type"], r["tmdb_id"]) for r in rows if r["source"] in sources))
+        detail = {(r["media_type"], r["tmdb_id"]): r["detail"] for r in rows if r["source"] in sources}
+        dets = await asyncio.gather(*[tmdb.details(k[0], k[1]) for k in keys[:400]])
+        items = [{**tmdb.compact(d, k[0]), "mine": mine.get(k), "detail": detail.get(k) or ""}
+                 for k, d in zip(keys, dets) if d.get("id")]
+        groups.append({"id": gid, "label": label, "items": items, "rated": len([i for i in items if i["mine"]])})
+    u = db.one("SELECT synced_at FROM users WHERE id=?", (uid,))
+    return {"prefs": user_prefs(me), "groups": groups, "synced_at": u["synced_at"] if u else 0}
+
+
+@router.post("/api/import/prefs")
+async def set_import_prefs(body: dict = Body(...), me=Depends(current)):
+    """Per-person: import favourites at all, and whether a favourite also counts as watched. Applied straight away."""
+    p = user_prefs(me)
+    for k in ("fav_import", "fav_watched"):
+        if k in body:
+            p[k] = bool(body[k])
+    db.run("UPDATE users SET prefs=? WHERE id=?", (json.dumps(p), me["user_id"]))
+    try:
+        for u in await remux.users():
+            if u["Id"].replace("-", "") == me["user_id"].replace("-", ""):
+                await sync.sync_user(u)
+    except remux.RemuxError:
+        pass   # the setting is saved; it takes effect at the next history read
+    db.bump(me["user_id"])
+    return {"ok": True, "prefs": p}

@@ -11,7 +11,7 @@ from datetime import datetime
 
 from . import config, db, remux, settings, tmdb
 
-SYNCED_SOURCES = ("watch", "abandon", "progress", "favorite", "rating", "watchlist", "rewatch")
+SYNCED_SOURCES = ("watch", "abandon", "progress", "favorite", "favorite_unseen", "rating", "watchlist", "rewatch")
 _locks = {}
 
 
@@ -102,10 +102,15 @@ async def sync_user(user):
                     rows[(mt, tid, "watch")] = (min(0.9, 0.2 + 0.07 * n), last, f"{n} episodes")
                     play_rows += [(uid, mt, tid, se, e, t, "remux") for se, e, t in ep_plays.get(s["Id"], [])]
 
-        for it in favorites:
+        # Favourites count as "liked". Each person chooses whether they are imported at all, and whether a
+        # favourite also counts as watched (and so is left out of their picks).
+        row = db.one("SELECT prefs FROM users WHERE id=?", (uid,))
+        prefs = json.loads((row["prefs"] if row else "") or "{}")
+        fav_source = "favorite" if prefs.get("fav_watched", True) else "favorite_unseen"
+        for it in (favorites if prefs.get("fav_import", True) else []):
             mt, tid = await _tmdb_key(it, "movie" if it.get("Type") == "Movie" else "tv")
             if tid:
-                rows[(mt, tid, "favorite")] = (1.0, time.time(), "")
+                rows[(mt, tid, fav_source)] = (0.6, time.time(), "")
         for it in watchlist:
             mt, tid = await _tmdb_key(it, "movie" if it.get("Type") == "Movie" else "tv")
             if tid:

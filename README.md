@@ -20,7 +20,7 @@ What it does:
 
 SwiftRecs never changes Remux catalogs, addons, collections or settings.
 
-Status: early release (0.2.6). Read [Known limitations](#known-limitations-and-status) before relying on it.
+Status: early release (0.3.0). Read [Known limitations](#known-limitations-and-status) before relying on it.
 
 ## Screenshots
 
@@ -366,7 +366,7 @@ docker run -d --name swiftrecs \
 ```
 
 Images are published to `ghcr.io/daivikpatel9/swiftrecs` with the tag `latest` and a version tag (for
-example `0.2.6`). The image has a built-in health check on `/api/health`.
+example `0.3.0`). The image has a built-in health check on `/api/health`.
 
 ### First-run setup
 
@@ -383,8 +383,14 @@ Open the web interface. The setup screen asks for:
 Until setup is complete the form is open to anyone who can reach the port; afterwards only SwiftRecs
 admins can change it (Admin, Change connection).
 
-An optional **OMDb API key** (free from omdbapi.com) can be entered on the same form. With it, title pages show
-Rotten Tomatoes, IMDb and Metacritic scores beside the TMDB score. Without it only the TMDB score is shown.
+Two optional keys add outside scores, both entered in the admin panel:
+
+- An **MDBList API key** adds Rotten Tomatoes critics and audience scores to posters, the home banner and
+  title pages (and IMDb and Metacritic on title pages).
+- An **OMDb API key** adds IMDb and Metacritic numbers on title pages when there is no MDBList key. OMDb no
+  longer provides Rotten Tomatoes scores.
+
+Without either, only the TMDB star rating is shown.
 
 ### Optional environment variables
 
@@ -521,7 +527,8 @@ SwiftRecs stands on other people's work:
 
 - **[Remux](https://github.com/lostb1t/remux)** by lostb1t: the media server this is a companion for. SwiftRecs
   talks to its public, Jellyfin-compatible API and contains none of its code.
-- **[OMDb](https://www.omdbapi.com/)**: optional Rotten Tomatoes, IMDb and Metacritic scores, when a key is entered.
+- **[MDBList](https://mdblist.com/)** ratings API: optional Rotten Tomatoes critics and audience scores.
+- **[OMDb](https://www.omdbapi.com/)**: optional IMDb and Metacritic scores.
 - **[TMDB](https://www.themoviedb.org/)**: all titles, posters, photos, credits, keywords, collections,
   recommendations and trailer listings. This product uses the TMDB API but is not endorsed or certified by TMDB.
 - **[Moonfin](https://github.com/Moonfin-Client/Moonfin-Core)**: the client the Open in Moonfin button links into, through its `moonfin://` links.

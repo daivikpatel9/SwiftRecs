@@ -8,7 +8,7 @@ import os
 from . import db
 
 ENV = {"remux_url": "REMUX_URL", "remux_external_url": "REMUX_EXTERNAL_URL",
-       "remux_api_key": "REMUX_API_KEY", "tmdb_api_key": "TMDB_API_KEY", "omdb_api_key": "OMDB_API_KEY",
+       "remux_api_key": "REMUX_API_KEY", "tmdb_api_key": "TMDB_API_KEY", "omdb_api_key": "OMDB_API_KEY", "mdblist_api_key": "MDBLIST_API_KEY",
        "show_jellyfin": "SHOW_OPEN_JELLYFIN", "show_remux": "SHOW_OPEN_REMUX", "show_moonfin": "SHOW_OPEN_MOONFIN"}
 
 # Which "Open in ..." buttons appear on title pages, and whether each is on unless an admin says otherwise.

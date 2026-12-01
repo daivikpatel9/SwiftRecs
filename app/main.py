@@ -39,7 +39,7 @@ async def fresh_pages(request: Request, call_next):
 
 def current(request: Request):
     sid = request.cookies.get(COOKIE)
-    row = db.one("SELECT s.sid, s.user_id, s.remux_token, u.name, u.is_admin, u.app_admin, u.onboarded, u.langs, u.groups, u.dub "
+    row = db.one("SELECT s.sid, s.user_id, s.remux_token, u.name, u.is_admin, u.app_admin, u.onboarded, u.langs, u.groups, u.dub, u.prefs "
                  "FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.sid = ?", (sid,)) if sid else None
     if not row:
         raise HTTPException(401, "Not signed in")
@@ -57,7 +57,7 @@ def key_of(body):
 @app.get("/api/config")
 async def app_config():
     return {"name": config.APP_NAME, "languages": engine.LANG_NAMES, "configured": settings.configured(), "buttons": settings.buttons(),
-            "rt": bool(settings.get("omdb_api_key"))}
+            "rt": bool(settings.get("mdblist_api_key")), "scores": bool(settings.get("mdblist_api_key") or settings.get("omdb_api_key"))}
 
 
 def _optional_user(request: Request):
@@ -198,6 +198,15 @@ async def rate(body: dict = Body(...), me=Depends(current)):
     source = "thumb" if body.get("source") == "thumb" else "onboard"
     value = body.get("value")
     weights = {"love": 1.0, "like": 0.6, "ok": 0.1, "no": -0.8}  # "ok" = seen it, no strong feeling either way
+    if value in ("want", "unwant"):  # watchlist: something to get round to
+        if value == "want":
+            db.set_signal(me["user_id"], mt, tid, "want", 0.4)
+        else:
+            db.del_signal(me["user_id"], mt, tid, "want")
+        db.bump(me["user_id"])
+        return {"ok": True}
+    if value in ("seen", "love", "like", "ok", "no"):
+        db.del_signal(me["user_id"], mt, tid, "want")   # watched or judged: it has left the watchlist
     if value in ("seen", "unseen"):  # "I have already watched this": hide it without calling it a favourite
         if value == "seen":
             db.set_signal(me["user_id"], mt, tid, "seen", 0.3)
