@@ -111,17 +111,24 @@ const UNI = {
 };
 const GENERIC_UNI = ['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.8 2.6 2.8 15.400 0 18M12 3c-2.800 2.600-2.800 15.400 0 18', 'var(--gold-shine)', '#2b1a00'];
 const SERIES_GLYPH = ['M4 6h12v12H4zM8 3h12v12', 'var(--gold-shine)', '#2b1a00'];
+// Universes with their own picture in /static/universes; the rest fall back to the drawn line symbols above.
+const UNI_ART = new Set(Object.keys(UNI));
 function glyph(kind, id, cls = '') {
+  const art = kind !== 'universe' ? 'series' : UNI_ART.has(id) ? id : 'generic';
   const [d, bg, ink] = kind === 'universe' ? (UNI[id] || GENERIC_UNI) : SERIES_GLYPH;
-  return h('span', { class: 'glyph ' + cls, style: `background:${bg};color:${ink}` }, icon(d));
+  const img = h('img', { src: `/static/universes/${art}.png`, alt: '', draggable: 'false', loading: 'lazy' });
+  const el = h('span', { class: 'glyph art ' + cls }, img);
+  // If a picture is missing, show the old symbol instead of a broken image.
+  img.onerror = () => { el.classList.remove('art'); el.style.cssText = `background:${bg};color:${ink}`; el.replaceChildren(icon(d)); };
+  return el;
 }
 
 // ------------------------------------------------------------------ ratings on posters
-const STAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#f0b429" d="M12 2.6l2.9 6 6.5.9-4.7 4.600 1.100 6.500L12 17.500l-5.800 3.100 1.100-6.500L2.600 9.500l6.500-.9z"/></svg>';
-const TOMATO = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="14" r="8" fill="#e5352b"/><path fill="#3f9c35" d="M11.300 3h1.400v4h-1.400zM12 8c-1-2.400-3-3.200-5-2.800 1.200.8 2 1.800 2.400 3zM12 8c1-2.400 3-3.200 5-2.800-1.200.8-2 1.800-2.400 3z"/></svg>';
-const SPLAT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#6aa84f" d="M12 4c2 0 3 2 5 2.500 2.500.6 4 2.500 4 5 0 2-1.500 3-1.500 5 0 2.500-2 4-4.500 4-1.500 0-2-1-3-1s-1.500 1-3 1c-2.500 0-4.500-1.500-4.500-4 0-2-1.500-3-1.500-5 0-2.500 1.500-4.400 4-5C9 6 10 4 12 4z"/></svg>';
-const POPCORN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#f6c443" d="M5 10a3 3 0 0 1 3.600-2.900A3.400 3.400 0 0 1 12 4.500a3.400 3.400 0 0 1 3.400 2.600A3 3 0 0 1 19 10z"/><path fill="#e5352b" d="M5.200 10h13.600L17.300 21H6.700z"/><path fill="#fff" d="M8.600 10h2.100l.4 11H9.400zM13.300 10h2.100l-.8 11h-1.700z"/></svg>';
-const POPCORN_SPILL = '<svg viewBox="0 0 24 24" aria-hidden="true"><g transform="rotate(-62 12 14)"><path fill="#6aa84f" d="M6 9h12l-1.400 11H7.400z"/><path fill="#d9ead3" d="M9.200 9h1.900l.3 11H9.900zM13 9h1.900l-.7 11h-1.500z"/></g><circle cx="18.500" cy="18.500" r="1.900" fill="#c9b458"/><circle cx="21" cy="14.500" r="1.500" fill="#c9b458"/><circle cx="15" cy="21" r="1.500" fill="#c9b458"/></svg>';
+const STAR = '<img src="/static/scores/star.png" alt="" draggable="false">';
+const TOMATO = '<img src="/static/scores/tomato.png" alt="" draggable="false">';
+const SPLAT = '<img src="/static/scores/splat.png" alt="" draggable="false">';
+const POPCORN = '<img src="/static/scores/popcorn.png" alt="" draggable="false">';
+const POPCORN_SPILL = '<img src="/static/scores/spilled.png" alt="" draggable="false">';
 const popcorn = (score) => pic(parseInt(score, 10) >= 60 ? POPCORN : POPCORN_SPILL);
 const pic = (markup) => { const s = document.createElement('span'); s.className = 'pic'; s.innerHTML = markup; return s; };
 const tomato = (rt) => pic(parseInt(rt, 10) >= 60 ? TOMATO : SPLAT);
@@ -287,7 +294,7 @@ function shell(...content) {
   const sec = navSection(cur);
   const here = (key) => (key === sec ? { class: 'on', 'aria-current': 'page' } : {});
   put(HEAD.nav, NAV.map(([href, label, key]) => h('a', { href, ...here(key) }, label)));
-  put(HEAD.tabbar, TABBAR.map(([href, label, key, d]) => h('a', { href, ...here(key === 'me' && sec === 'watchlist' ? 'watchlist' : key) }, icon(d), h('span', {}, label))));
+  put(HEAD.tabbar, TABBAR.map(([href, label, key, d]) => h('a', { href, ...here(key === 'me' && sec === 'watchlist' ? 'watchlist' : key) }, h('i', { class: 'tabicon', style: `--m:url(/static/tabs/${key}.png)`, 'aria-hidden': 'true' }), h('span', {}, label))));
   HEAD.user.classList.toggle('on', sec === 'me');
   HEAD.setMenu(false);
   const page = '#/' + (cur.split('/')[1] || '');

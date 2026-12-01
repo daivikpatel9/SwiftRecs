@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.3 - 2026-12-01
+
+### Changed
+- **New look for the artwork.** SwiftRecs has a new icon (a red clapperboard with a gold star) and wordmark, used for the
+  app icon, the browser tab, the header and the sign-in screens.
+- Rating icons (star, tomato, splat, popcorn) are redrawn in the same glossy style.
+- Every universe has a new picture in place of the old line symbol.
+- The bottom bar on phones has lighter, rounder icons.
+
 ## 0.3.2 - 2026-12-01
 
 ### Added

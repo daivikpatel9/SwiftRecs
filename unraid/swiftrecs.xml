@@ -13,13 +13,17 @@
   <Requires>A running Remux media server with an API key, and a free TMDB API key from themoviedb.org.</Requires>
   <License>MIT</License>
   <ExtraSearchTerms>remux jellyfin recommendations recommender movies series watchlist tmdb discover</ExtraSearchTerms>
+  <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/social-preview.png</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/discover.jpg</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/franchise.jpg</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/home.jpg</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/person.jpg</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/title.jpg</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/your-stuff.jpg</Screenshot>
-  <Changes>### 0.3.2
+  <Changes>### 0.3.3
+- New icon, wordmark and artwork throughout
+
+### 0.3.2
 - Trained movie model for better picks, with an on/off switch in Admin
 - Per-language dubbed-audio preferences
 - Release tracker, anime taste, more Discover moods
