@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.2 - unreleased
+
+### Added
+- **Anime** is now a taste of its own. Choose it in your taste groups (first-run setup or Preferences), or just like a
+  couple of anime titles, and you get "Anime series for you" and "Anime films for you" rows on Home. Anime is no
+  longer marked down for being in Japanese when you have not chosen Japanese as a language.
+
 ## 0.3.1 - 2026-12-01
 
 ### Fixed

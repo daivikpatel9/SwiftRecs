@@ -40,11 +40,18 @@ GROUPS = [
     {"key": "mystery", "label": "Mysteries & whodunits", "genres": [9648]},
     {"key": "fantasy", "label": "Fantasy & adventure", "genres": [14, 12]},
     {"key": "animation", "label": "Animation", "genres": [16]},
+    {"key": "anime", "label": "Anime", "genres": [16], "anime": True},
     {"key": "family", "label": "Family night", "genres": [10751]},
     {"key": "history", "label": "True stories & history", "genres": [36, 10752]},
     {"key": "docs", "label": "Documentaries", "genres": [99]},
 ]
 GROUP_BY_KEY = {g["key"]: g for g in GROUPS}
+ANIME_KW = 210024   # TMDB's "anime" keyword
+
+
+def is_anime(it):
+    """Japanese animation. TMDB has no anime genre, so this is the working definition everywhere."""
+    return it.get("lang") == "ja" and 16 in (it.get("genres") or [])
 
 # Franchises whose films mostly stand on their own, so a later, better entry is a fair first pick.
 EPISODIC = ("mission: impossible", "james bond", "dhoom", "golmaal", "housefull", "fast and the furious", "jurassic",
@@ -197,6 +204,21 @@ async def build(user_id, force=False):
     for ck, extra in (await collab_extra(pos, neg)).items():
         collab[ck] += extra
 
+    # Anime is a taste of its own, not a language: people who like it mostly do not watch other Japanese titles,
+    # so it must not be judged by how much Japanese they watch. It is on when they chose it or liked a couple.
+    anime_liked = [k for k, _ in pos if is_anime(info.get(k, {}))]
+    anime_on = any(g.get("anime") for g in groups) or len(anime_liked) >= 2
+    anime_keys = set()
+    if anime_on:
+        alists = await asyncio.gather(*[tmdb.discover(mt, pages=3, with_keywords=str(ANIME_KW), sort_by=srt,
+                                                      **{"vote_average.gte": 7.0, "vote_count.gte": 80})
+                                        for mt in ("tv", "movie") for srt in ("vote_count.desc", "popularity.desc")])
+        for lst in alists:
+            for it in lst:
+                if is_anime(it):
+                    cand.setdefault((it["type"], it["id"]), it)
+                    anime_keys.add((it["type"], it["id"]))
+
     top_genres = [g for g, v in sorted(genre_aff.items(), key=lambda x: -x[1]) if v > 0.2][:4]
     disc_langs = [l for l, v in sorted(lang_share.items(), key=lambda x: -x[1]) if v >= 0.1][:4] or ["en"]
     jobs, gem_jobs = [], []
@@ -307,6 +329,8 @@ async def build(user_id, force=False):
             lang_term = 0.3 * ls if ls > 0 else (-0.05 if dub_on else -0.25)
         else:
             lang_term = 0
+        if anime_on and is_anime(it):
+            lang_term = max(lang_term, 0.12)
         q = max(-1.0, min(1.0, (quality(it) - 6.4) / 1.6))
         scores[k] = 1.0 * c + 0.4 * content + 0.25 * q + lang_term
 
@@ -402,6 +426,8 @@ async def build(user_id, force=False):
                 pen = 0.0
                 if lang_share:
                     target = lang_share.get(it["lang"], 0.12 if dub_on else 0.03)
+                    if anime_on and is_anime(it):
+                        target = max(target, 0.15)
                     over = (lang_n[it["lang"]] + 1) / (len(picked) + 1) - target - 0.12
                     pen += 1.5 * max(0.0, over) if len(picked) >= 3 else 0
                 g = (fold(it["genres"]) or [0])[0]
@@ -442,6 +468,11 @@ async def build(user_id, force=False):
             if len(keys) >= 6:
                 add(row_id, title, keys, subtitle, why=why)
 
+        if anime_on:
+            akeys = [k for k in cand if is_anime(cand[k])]
+            for mt, label in (("tv", "Anime series for you"), ("movie", "Anime films for you")):
+                extra(f"anime-{mt}", label, [k for k in akeys if k[0] == mt],
+                      "Picked from what you like, in anime", "Anime that fits your taste", floor=-0.3, n=30)
         if recent_collab:
             extra("recent", "More like what you have watched lately", list(recent_collab), "Based on the last few weeks",
                   "Fits what you have been watching lately", order=lambda k: -(recent_collab[k] + 0.3 * scores[k]))
@@ -533,7 +564,7 @@ async def build(user_id, force=False):
         "sources": dict(Counter(src for s in sig.values() for src in s["sources"])),
     }
     top_c = sorted(((k, collab[k] / cmax[k[0]]) for k in cand), key=lambda x: -x[1])[:900]
-    model = {"genre_aff": {str(g): round(v, 3) for g, v in genre_aff.items()}, "lang_share": lang_share, "dub": dub_on,
+    model = {"genre_aff": {str(g): round(v, 3) for g, v in genre_aff.items()}, "lang_share": lang_share, "dub": dub_on, "anime": anime_on,
              "collab": {f"{k[0]}:{k[1]}": round(c, 3) for k, c in top_c if c > 0.02}}
     result = {"rows": rows, "profile": profile, "built_at": time.time(), "model": model}
     db.run("INSERT OR REPLACE INTO rec_cache(user_id, sigver, body, ts) VALUES(?,?,?,?)",
@@ -553,6 +584,12 @@ async def onboarding_titles(langs, group_keys, liked, exclude):
             if genres:
                 gp = "|".join(str(TV_UNFOLD.get(g, g) if mt == "tv" else g) for g in genres)
                 jobs.append(tmdb.discover(mt, pages=2, with_genres=gp, **base))
+    allowed = set(langs)
+    if "anime" in group_keys:
+        allowed.add("ja")
+        for mt in ("tv", "movie"):
+            jobs.insert(0, tmdb.discover(mt, pages=2, with_keywords=str(ANIME_KW), with_original_language="ja",
+                                         sort_by="vote_count.desc"))
     lists = await asyncio.gather(*jobs)
     near = await asyncio.gather(*[tmdb.recommendations(mt, tid) for mt, tid in liked[-6:]])
     seen, out = set(exclude), []
@@ -563,7 +600,7 @@ async def onboarding_titles(langs, group_keys, liked, exclude):
             while b:
                 it = b.pop(0)
                 k = (it["type"], it["id"])
-                if k not in seen and it["poster"] and (it["lang"] in langs):
+                if k not in seen and it["poster"] and (it["lang"] in allowed):
                     seen.add(k)
                     out.append(it)
                     break
@@ -574,6 +611,10 @@ async def group_previews(langs):
     """Three example posters per taste group, in the person's own languages."""
     langs = langs or ["en"]
     async def one(g):
+        if g.get("anime"):
+            lst = await tmdb.discover("tv", with_keywords=str(ANIME_KW), with_original_language="ja", sort_by="vote_count.desc")
+            return {"key": g["key"], "label": g["label"],
+                    "examples": [{"poster": x["poster"], "title": x["title"]} for x in lst if x["poster"]][:3]}
         lists = await asyncio.gather(*[tmdb.discover("movie", with_original_language=l, sort_by="vote_count.desc",
                                                      with_genres=",".join(map(str, g["genres"][:1])))
                                        for l in langs[:3]])
@@ -603,6 +644,8 @@ def personal_score(model, it):
         lang_term = 0.3 * ls if ls > 0 else (-0.05 if model.get("dub") else -0.25)
     else:
         lang_term = 0
+    if model.get("anime") and is_anime(it):
+        lang_term = max(lang_term, 0.12)
     q = max(-1.0, min(1.0, (quality(it) - 6.4) / 1.6))
     return model["collab"].get(f"{it['type']}:{it['id']}", 0) + 0.4 * content + 0.25 * q + lang_term
 
