@@ -502,6 +502,7 @@ async def admin_overview(request: Request, me=Depends(admin)):
     return {"users": users, "sync_minutes": config.SYNC_MINUTES, "remux_url": settings.get("remux_url"),
             "version": config.VERSION, "latest": await latest_release(), "buttons": settings.buttons(),
             "has_omdb_key": bool(settings.get("omdb_api_key")), "has_mdblist_key": bool(settings.get("mdblist_api_key")),
+            "all_devices_until": all_devices_until(),
             "viewings": db.one("SELECT COUNT(*) c FROM plays")["c"],
             "last_sync": db.one("SELECT MAX(synced_at) m FROM users")["m"] or 0,
             "webhook": {"url": f"{base}/webhook/remux?secret={config.WEBHOOK_SECRET}", "events": events["c"], "last": events["last"]},
@@ -1301,3 +1302,29 @@ async def set_import_prefs(body: dict = Body(...), me=Depends(current)):
         pass   # the setting is saved; it takes effect at the next history read
     db.bump(me["user_id"])
     return {"ok": True, "prefs": p}
+
+
+# ---------------------------------------------------------------- troubleshooting: let admins see everyone's devices, briefly
+ALL_DEVICES_MINUTES = 60
+
+
+def all_devices_until():
+    """When the "show everyone's devices" troubleshooting switch runs out (0 when it is off). It always expires."""
+    row = db.one("SELECT value FROM settings WHERE key='all_devices_until'")
+    try:
+        until = float(row["value"]) if row else 0.0
+    except (TypeError, ValueError):
+        until = 0.0
+    return until if until > time.time() else 0
+
+
+def may_see_all_devices(me):
+    return bool(me["app_admin"]) and all_devices_until() > 0
+
+
+@router.post("/api/admin/all-devices")
+async def admin_all_devices(body: dict = Body(...), me=Depends(admin)):
+    """Turn the troubleshooting switch on (for an hour) or off."""
+    until = time.time() + ALL_DEVICES_MINUTES * 60 if body.get("on") else 0
+    db.run("INSERT OR REPLACE INTO settings(key, value) VALUES('all_devices_until', ?)", (str(until),))
+    return {"ok": True, "until": until}

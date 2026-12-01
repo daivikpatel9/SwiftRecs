@@ -7,6 +7,10 @@
   else's screen. Everyone now sees only devices signed in to their own account, and the server refuses a play
   command aimed at any other device.
 
+### Added
+- A **Troubleshooting** switch in the admin panel that lets admins see everyone's devices under "Play on..." for
+  testing remote play. It is off by default and switches itself off after an hour.
+
 ## 0.3.0 - 2026-11-30
 
 ### Added

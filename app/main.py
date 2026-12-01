@@ -314,9 +314,12 @@ async def devices(me=Depends(current)):
     for s in sess:
         if not s.get("SupportsRemoteControl") or (s.get("Client") or "") == "SwiftRecs":
             continue
-        if not _same_user(s, me):   # everyone, admins included, sees only their own devices
+        own = _same_user(s, me)
+        # Everyone sees only their own devices. The one exception is the admin troubleshooting switch, which is off
+        # unless an admin turns it on and switches itself off again after an hour.
+        if not own and not extras.may_see_all_devices(me):
             continue
-        out.append({"id": s["Id"], "device": s.get("DeviceName"), "client": s.get("Client"),
+        out.append({"id": s["Id"], "device": s.get("DeviceName"), "client": s.get("Client"), "other": not own,
                     "user": s.get("UserName"), "playing": (s.get("NowPlayingItem") or {}).get("Name")})
     return {"devices": out}
 
@@ -344,7 +347,7 @@ async def play(body: dict = Body(...), me=Depends(current)):
         raise HTTPException(400, "Choose a device")
     # Never trust the device id sent by the browser: it must be one of this person's own sessions.
     try:
-        mine = [x for x in await remux.sessions(me["remux_token"]) if _same_user(x, me)]
+        mine = [x for x in await remux.sessions(me["remux_token"]) if _same_user(x, me) or extras.may_see_all_devices(me)]
     except remux.RemuxError as e:
         raise HTTPException(502, str(e))
     if not any(x.get("Id") == session_id for x in mine):

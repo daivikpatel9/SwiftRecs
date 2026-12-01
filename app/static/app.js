@@ -743,7 +743,7 @@ async function showDevices(t, panel) {
           toast(r.confirmed ? `Playing on ${d.device}` : `Sent to ${d.device}, but it has not started. Make sure the app is open there.`, 5000);
         } catch (ex) { state.textContent = 'Failed'; toast(ex.message, 5000); }
         b.disabled = false;
-      } }, h('span', {}, `${d.device} · ${d.client}`), state);
+      } }, h('span', {}, `${d.device} · ${d.client}` + (d.other ? ` (${d.user || 'someone else'})` : '')), state);
       return b;
     })));
   } catch (ex) { panel.replaceChildren(h('p', { class: 'hint' }, ex.message)); }
@@ -1219,6 +1219,16 @@ async function viewAdmin() {
           h('p', { class: 'hint' }, 'OMDb no longer provides Rotten Tomatoes scores. It is only needed for IMDb and Metacritic numbers when you have no MDBList key. Free key at ', h('a', { class: 'link', href: 'https://www.omdbapi.com/apikey.aspx', target: '_blank', rel: 'noopener' }, 'omdbapi.com'),
             ' (choose the free tier and confirm the email it sends), then paste it here.'),
           h('div', { class: 'copyline' }, keyIn, save), remove);
+      })(),
+      (() => {
+        const mins = a.all_devices_until ? Math.max(1, Math.round((a.all_devices_until * 1000 - Date.now()) / 60000)) : 0;
+        const box = h('input', { type: 'checkbox', checked: mins > 0, onchange: async () => {
+          if (box.checked && !await confirmBox("Show everyone's devices?", "For one hour, admins will see every person's devices under \"Play on...\" and can start a title on them. Use this only to test remote play. It switches itself off.", 'Turn on for an hour')) { box.checked = false; return; }
+          try { await api('/api/admin/all-devices', { on: box.checked }); toast(box.checked ? "On for one hour: admins can see everyone's devices" : 'Off: everyone sees only their own devices'); route(true); }
+          catch (ex) { box.checked = !box.checked; toast(ex.message, 5000); } } });
+        return h('section', { class: 'statcard' }, h('header', {}, h('h3', {}, 'Troubleshooting')),
+          h('div', { class: 'switches' }, h('label', { class: 'switch' }, box, h('i', {}), h('span', {}, h('b', {}, "Show everyone's devices in \"Play on...\""),
+            h('small', {}, mins ? `On. Switches itself off in about ${mins} minute${mins === 1 ? '' : 's'}.` : 'Off. Each person sees only their own devices. For testing remote play; turns itself off after an hour.')))));
       })(),
       box('SwiftRecs version', null,
         h('p', { class: 'versionline' }, h('b', {}, a.version), newer(a.latest, a.version)
