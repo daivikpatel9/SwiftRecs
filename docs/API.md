@@ -8,7 +8,7 @@ versions. The automatic FastAPI docs pages are switched off.
 
 - **Authentication.** `POST /api/login` sets an HTTP-only cookie, `swiftrecs_session`. Every endpoint marked
   "User" needs that cookie and answers `401` without it. "Admin" endpoints also need the signed-in person to
-  be a Remux administrator and answer `403` otherwise. "Public" endpoints need nothing.
+  be a SwiftRecs admin (the first person to sign in, or anyone they promoted) and answer `403` otherwise. "Public" endpoints need nothing.
 - **Bodies.** `POST` endpoints take and return JSON. Simple actions return `{"ok": true}`.
 - **Titles** are identified by TMDB media type and id: `type` is `movie` or `tv`, `id` is the TMDB id (an
   integer).
@@ -22,7 +22,7 @@ versions. The automatic FastAPI docs pages are switched off.
 | Method | Path | Access | Purpose |
 | --- | --- | --- | --- |
 | GET | `/api/config` | Public | App name, supported languages, and whether setup is complete. |
-| POST | `/api/setup` | Public until configured, then Admin | Save the connection. Body: `remux_url`, `remux_api_key`, `tmdb_api_key`, `remux_external_url`. Both keys are tested first; blank keys keep the saved ones. Returns the number of Remux users found and starts a history sync. |
+| POST | `/api/setup` | Public until configured, then Admin | Save the connection. Body: `remux_url`, `remux_api_key`, `tmdb_api_key`, `remux_external_url`, optional `omdb_api_key`. Keys are tested first; blank keys keep the saved ones. Returns the number of Remux users found and starts a history sync. |
 | GET | `/api/settings` | Admin | Current Remux addresses and whether each key is set (keys are never returned). |
 | POST | `/api/login` | Public | Body: `username`, `password`. Signs in through Remux and sets the session cookie. Ends the person's other SwiftRecs sessions. |
 | POST | `/api/logout` | User | Ends all of the person's SwiftRecs sessions and signs the SwiftRecs device out of Remux. |
@@ -51,7 +51,7 @@ versions. The automatic FastAPI docs pages are switched off.
 | GET | `/api/new` | User | New releases rows: new movies, new series, coming soon. |
 | GET | `/api/tracking` | User | Your stuff rows (new episodes, franchise films, revisit, coming up, watchlist) and the person's franchises. |
 | GET | `/api/trailers` | User | Titles with a YouTube trailer key (`youtube`). |
-| GET | `/api/stats` | User | Viewing statistics: counts, hours, top genres, languages, decades, actors, directors. |
+| GET | `/api/stats` | User | Everything the Stats page draws: dated viewings (for charts computed in the browser), rating split, top genres, languages, decades, actors and directors with photos, most rewatched and recently watched. |
 | GET | `/api/search?q=` | User | TMDB search over films and series (up to 24 results with posters). |
 | POST | `/api/filter` | User | Discover by filters. Body fields, all optional: `type`, `genres`, `match` (`any`/`all`), `langs`, `year_from`, `year_to`, `min_rating`, `min_votes`, `max_votes`, `runtime_min`, `runtime_max`, `keywords`, `sort` (`for_you`, `popular`, `rating`, `newest`), `hide_seen`. Up to 72 results. |
 | POST | `/api/mood` | User | Body: `text`. Turns a plain sentence into a filter with fixed rules and TMDB keyword lookups, and returns what it understood plus results. Not used by the current page, which builds mood searches with `/api/filter`. |
@@ -100,6 +100,7 @@ versions. The automatic FastAPI docs pages are switched off.
 | Method | Path | Access | Purpose |
 | --- | --- | --- | --- |
 | GET | `/api/admin/overview` | Admin | Every user with counts and sync state, sync interval, Remux address, webhook address and event count, TMDB cache size. |
+| POST | `/api/admin/set-admin` | Admin | Body: `user_id`, `admin` (true/false). Gives or removes SwiftRecs admin rights. Refuses to remove the last admin. |
 | POST | `/api/admin/sync` | Admin | Reads history from Remux for all users now. |
 | POST | `/api/admin/rebuild` | Admin | Clears cached recommendations for everyone. |
 | POST | `/api/admin/reset-user` | Admin | Body: `user_id`. Clears that person's taste answers, feedback and signals; Remux history is read again on the next sync. |

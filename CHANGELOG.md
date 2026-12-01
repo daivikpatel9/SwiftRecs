@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.2.0 - 2026-11-30
+
+### Added
+- Stats page rebuilt: range switch, headline numbers with streaks, viewings per month, by day of the week and by
+  time of day, a 26-week viewing calendar, ranked taste bars, top actors and directors with photos, and Most
+  rewatched and Recently watched rows.
+- SwiftRecs' own admin role: the first person to sign in is the admin, and admins can make or remove other admins.
+  Existing installs keep any Remux administrator who has used the app.
+- Admin panel redesigned, with summary numbers and a people list.
+- Profile page (click your avatar, or "Me" on phones) with sign out, and a Preferences page to edit languages,
+  dubbed content and moods after setup.
+- Back button in the header.
+- In-app confirmation dialogs for important actions; resetting someone's taste requires typing their name.
+- Title pages: large banners for the universe and film series a title belongs to, and optional Rotten Tomatoes,
+  IMDb and Metacritic scores (needs a free OMDb API key).
+- Original symbols and colours for the ten built-in universes.
+- Database versioning: an automatic backup before each upgrade, and a refusal to open a database written by a
+  newer version. `scripts/test_upgrade.py` checks that every released version upgrades cleanly.
+
+### Changed
+- Buttons, dropdowns and text fields are pill-shaped throughout.
+- Being a Remux administrator no longer makes someone a SwiftRecs admin.
+
 ## 0.1.1 - 2026-11-30
 
 ### Added

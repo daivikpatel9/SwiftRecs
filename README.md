@@ -20,7 +20,7 @@ What it does:
 
 SwiftRecs never changes Remux catalogs, addons, collections or settings.
 
-Status: early release (0.1.1). Read [Known limitations](#known-limitations-and-status) before relying on it.
+Status: early release (0.2.0). Read [Known limitations](#known-limitations-and-status) before relying on it.
 
 ## Screenshots
 
@@ -54,8 +54,13 @@ Posters and photos shown are supplied by TMDB.
   save" checks that Remux accepts the key and that TMDB accepts its key before anything is stored.
 - **Sign in with Remux credentials.** The password is passed to Remux once and never stored. SwiftRecs keeps
   the Remux access token it gets back and sets its own session cookie (HTTP-only, valid for a year).
-- **Admin = Remux admin.** Anyone who is an administrator in Remux is an administrator in SwiftRecs. There is
-  no separate role management.
+- **SwiftRecs has its own admin role.** The first person to sign in becomes the admin. Admins can make or
+  remove other admins from the admin panel; there is always at least one. Being a Remux administrator does
+  not make someone a SwiftRecs admin.
+- **Profile and preferences.** Clicking your avatar opens a profile page with sign out. A Preferences page
+  edits everything chosen during setup: languages, dubbed content and moods.
+- **Important actions ask first.** Signing out, changing admins, changing the connection and removing a list
+  all need confirming; resetting someone's taste requires typing their name.
 
 ### Taste profile
 
@@ -100,8 +105,11 @@ episodes and sequels, your Remux watchlist, and chips linking to your franchises
 
 **Trailers**: YouTube trailers for new releases, upcoming films and your top picks, played in an overlay.
 
-**Stats**: titles, films, series, episodes and hours watched, and your top genres, languages, decades, and
-the actors and directors you keep coming back to. Hours and episodes count only what was played in Remux.
+**Stats**: a range switch (all time, this year, 90 days, 30 days) over hours watched, viewings, different
+titles, days with a viewing and longest and current streaks; charts of viewings per month, by day of the week
+and by time of day; a 26-week viewing calendar; ranked genres, languages, decades and how you rate; the actors
+and directors you keep coming back to, with photos; and Most rewatched and Recently watched rows. Hours and
+the time charts count viewings played in Remux or logged by hand.
 
 Cards in most rows have quick buttons: **Mark as watched** (hides the title without calling it a favourite)
 and **Not for me**.
@@ -170,14 +178,14 @@ once with every known date, and series with episodes played more than once.
 
 ### Admin panel
 
-For Remux administrators only:
+For SwiftRecs admins only:
 
 - The Remux connection, with **Change connection** (the setup form again; saved keys can be left blank to keep
   them) and **Read history now**.
 - **Rebuild everyone's picks**, and the number of cached TMDB lookups.
 - The webhook address for instant updates, with how many events have arrived.
-- A table of every Remux user: role, taste setup state, titles watched, favourites, how many titles they
-  rated themselves, languages, when their history was last read, and **Reset taste** (clears what the
+- Everyone on the Remux server: role, taste setup state, titles watched and rated, viewings logged, languages,
+  when their history was last read, **Make admin** / **Remove admin**, and **Reset taste** (clears what the
   person told SwiftRecs; their Remux history is read again on the next sync).
 
 ### Undo
@@ -356,7 +364,7 @@ docker run -d --name swiftrecs \
 ```
 
 Images are published to `ghcr.io/daivikpatel9/swiftrecs` with the tag `latest` and a version tag (for
-example `0.1.1`). The image has a built-in health check on `/api/health`.
+example `0.2.0`). The image has a built-in health check on `/api/health`.
 
 ### First-run setup
 
@@ -370,8 +378,11 @@ Open the web interface. The setup screen asks for:
 | Remux address from outside your home | Optional. Used for "Open in Remux" links. Defaults to the Remux address. |
 
 "Test and save" checks both keys. After that, everyone signs in with their Remux username and password.
-Until setup is complete the form is open to anyone who can reach the port; afterwards only Remux
-administrators can change it (Admin, Change connection).
+Until setup is complete the form is open to anyone who can reach the port; afterwards only SwiftRecs
+admins can change it (Admin, Change connection).
+
+An optional **OMDb API key** (free from omdbapi.com) can be entered on the same form. With it, title pages show
+Rotten Tomatoes, IMDb and Metacritic scores beside the TMDB score. Without it only the TMDB score is shown.
 
 ### Optional environment variables
 
@@ -400,6 +411,10 @@ told to re-check the page files, so a new version shows up straight away.
 
 - `swiftrecs.db`, a single SQLite database (with its `-wal` and `-shm` companion files while running);
 - `webhook_secret`.
+
+**Upgrades.** The database carries a version number. When a new version needs to change it, SwiftRecs first
+writes a copy to `/data/swiftrecs.backup-before-vN.db` (the three most recent are kept) and then upgrades in
+place. A build that finds a database from a newer version stops with a message instead of touching it.
 
 **Backup.** Stop the container and copy the `/data` folder. Copying only `swiftrecs.db` while the container is
 running may miss recent changes that are still in the `-wal` file.
@@ -506,6 +521,7 @@ SwiftRecs stands on other people's work:
 
 - **[Remux](https://github.com/lostb1t/remux)** by lostb1t: the media server this is a companion for. SwiftRecs
   talks to its public, Jellyfin-compatible API and contains none of its code.
+- **[OMDb](https://www.omdbapi.com/)**: optional Rotten Tomatoes, IMDb and Metacritic scores, when a key is entered.
 - **[TMDB](https://www.themoviedb.org/)**: all titles, posters, photos, credits, keywords, collections,
   recommendations and trailer listings. This product uses the TMDB API but is not endorsed or certified by TMDB.
 - **[MDBList](https://mdblist.com/)**: the public lists people can add under Catalogs.
