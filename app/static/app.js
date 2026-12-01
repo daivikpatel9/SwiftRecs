@@ -787,13 +787,17 @@ async function viewDiscover(mode = 'mood') {
   let form;
   if (mode === 'mood') {
     // Tap-to-build mood: every tap refreshes the results, ordered by the person's own taste.
-    const MOODS = [['Make me laugh', 'laugh'], ['Edge of my seat', 'edge'], ['Scare me', 'scare'], ['Something moving', 'moving'], ['Mind-bending', 'mind'],
-      ['Romantic', 'romantic'], ['Big action', 'action'], ['Crime and gangsters', 'crime'], ['Sci-fi', 'scifi'], ['Fantasy', 'fantasy'], ['A good mystery', 'mystery'],
-      ['Adventure', 'adventure'], ['True story', 'true'], ['Family night', 'family'], ['Animated', 'animated'], ['Documentary', 'docs'],
-      ['Uplifting', 'feelgood'], ['Dark comedy', 'darkcomedy'], ['Heists', 'heist'], ['Spies', 'spy'], ['Revenge', 'revenge'], ['Serial killers', 'killer'],
-      ['Courtroom', 'court'], ['Superheroes', 'hero'], ['Out in space', 'space'], ['Time travel', 'time'], ['End of the world', 'dystopia'], ['Survival', 'survival'],
-      ['Supernatural', 'supernatural'], ['War', 'war'], ['Western', 'western'], ['Martial arts', 'martial'], ['Sports', 'sports'], ['Musical', 'musical'],
-      ['Coming of age', 'comingofage'], ['Anime', 'anime']];
+    // [label, key, section]. Section 0 is how it should feel, section 1 is what it is about.
+    const MOODS = [['Chill and easy', 'chill', 0], ['Make me laugh', 'laugh', 0], ['Witty and fun', 'fun', 0], ['Feel-good', 'feelgood', 0],
+      ['Something moving', 'moving', 0], ['Romantic', 'romantic', 0], ['Edge of my seat', 'edge', 0], ['Big action', 'action', 0], ['Scare me', 'scare', 0],
+      ['Mind-bending', 'mind', 0], ['Dark comedy', 'darkcomedy', 0], ['Family night', 'family', 0],
+      ['Crime and gangsters', 'crime', 1], ['Cops and detectives', 'cops', 1], ['Case of the week', 'procedural', 1], ['A good mystery', 'mystery', 1],
+      ['Sitcoms', 'sitcom', 1], ['Rom-com', 'romcom', 1], ['Friends and found family', 'friends', 1], ['Small town', 'smalltown', 1], ['Coming of age', 'comingofage', 1],
+      ['True story', 'true', 1], ['Sci-fi', 'scifi', 1], ['Fantasy', 'fantasy', 1], ['Adventure', 'adventure', 1], ['Heists', 'heist', 1], ['Spies', 'spy', 1],
+      ['Revenge', 'revenge', 1], ['Serial killers', 'killer', 1], ['Courtroom', 'court', 1], ['Superheroes', 'hero', 1], ['Out in space', 'space', 1],
+      ['Time travel', 'time', 1], ['End of the world', 'dystopia', 1], ['Survival', 'survival', 1], ['Supernatural', 'supernatural', 1], ['War', 'war', 1],
+      ['Western', 'western', 1], ['Martial arts', 'martial', 1], ['Sports', 'sports', 1], ['Musical', 'musical', 1], ['Animated', 'animated', 1],
+      ['Anime', 'anime', 1], ['Documentary', 'docs', 1]];
     const year = new Date().getFullYear();
     const GROUPS = [
       ['What to watch', 'type', [['Anything', {}], ['A movie', { type: 'movie' }], ['A series', { type: 'tv' }]]],
@@ -830,15 +834,17 @@ async function viewDiscover(mode = 'mood') {
     const moodCount = h('span', { class: 'moodcount' });
     const paintMoods = () => {
       const full = pick.moods.size >= MAX_MOODS;
-      [...moodChips.children].forEach((c, j) => { c.disabled = full && !pick.moods.has(j); });
+      moodBtns.forEach((c, j) => { c.disabled = full && !pick.moods.has(j); });
       moodCount.textContent = pick.moods.size ? `${pick.moods.size} of ${MAX_MOODS} chosen` : `Choose up to ${MAX_MOODS}`;
     };
-    const moodChips = h('div', { class: 'chips' }, MOODS.map(([label], i) => {
+    const moodBtns = MOODS.map(([label], i) => {
       const b = h('button', { type: 'button', class: 'chip', onclick: () => {
         if (!pick.moods.has(i) && pick.moods.size >= MAX_MOODS) return;
         pick.moods.has(i) ? pick.moods.delete(i) : pick.moods.add(i); b.classList.toggle('s2'); paintMoods(); run(); } }, label);
       return b;
-    }));
+    });
+    const moodChips = h('div', {}, ['How it should feel', 'What it is about'].map((label, sec) => h('div', { class: 'field moodsec' }, h('span', {}, label),
+      h('div', { class: 'chips' }, moodBtns.filter((_, i) => MOODS[i][2] === sec)))));
     paintMoods();
     const langChips = chipSet(Object.entries(CFG.languages), pick.langs, (v) => (v ? 0 : 1));
     langChips.classList.add('small'); langChips.addEventListener('click', run);

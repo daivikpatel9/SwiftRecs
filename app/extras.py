@@ -1419,7 +1419,17 @@ MOOD_DEFS = {
     "family": ("Family night", 10751, []),
     "animated": ("Animated", 16, []),
     "docs": ("Documentary", 99, []),
-    "feelgood": ("Uplifting", None, [281585, 240]),
+    # Tone. TMDB tags titles with how they feel (comforting, cheerful, amused...), which is what "chill" means here;
+    # dramedies, sitcoms and workplace comedies count as easy watching too.
+    "chill": ("Chill and easy", None, [325784, 288816, 325782, 305015, 203322, 193171, 210605]),
+    "fun": ("Witty and fun", None, [320420, 319397, 324713, 259376, 325765]),
+    "feelgood": ("Feel-good", None, [281585, 240, 319357, 325832, 325782]),
+    "sitcom": ("Sitcoms", None, [193171, 210605, 11800]),
+    "procedural": ("Case of the week", None, [268067, 207694, 262371, 208788, 222517]),
+    "cops": ("Cops and detectives", None, [6149, 15090, 703, 167316, 15167]),
+    "friends": ("Friends and found family", None, [6054, 248927, 9713, 3230]),
+    "romcom": ("Rom-com", None, [9799]),
+    "smalltown": ("Small town", None, [1415]),
     "darkcomedy": ("Dark comedy", None, [10123, 8201]),
     "heist": ("Heists", None, [10051]),
     "spy": ("Spies", None, [470, 5265]),
@@ -1440,6 +1450,11 @@ MOOD_DEFS = {
     "comingofage": ("Coming of age", None, [10683, 6270]),
     "anime": ("Anime", None, [210024]),
 }
+
+# Genres a light mood should not return, unless another chosen mood asks for that genre ("chill" + "big action").
+MOOD_AVOID = {"chill": [27, 53, 10752, 28], "fun": [27], "feelgood": [27, 53, 28, 80, 10752, 878]}
+# TMDB's tone tags are loose on their own ("amused" is on Die Hard), so these moods also need the genre.
+MOOD_ALSO = {"fun": 35}
 
 
 def _mood_terms(key, mt):
@@ -1465,6 +1480,8 @@ async def _mood_search(me, moods, f, types):
         genres, groups = [], []
         for key in moods:
             g, kws = _mood_terms(key, mt)
+            if key in MOOD_ALSO:
+                genres.append(MOOD_ALSO[key])
             if g:
                 genres.append(g)
             elif kws:
@@ -1475,16 +1492,25 @@ async def _mood_search(me, moods, f, types):
             params = disc_params(mt, {**f, "genres": []})
             if genres:
                 params["with_genres"] = ",".join(str(g) for g in dict.fromkeys(genres))   # comma = all of them
+            wanted = {MOOD_DEFS[k][1] for k in moods}
+            avoid = []
+            for g in dict.fromkeys(g for k in moods for g in MOOD_AVOID.get(k, []) if g not in wanted):
+                if mt == "movie":
+                    avoid.append(g)
+                elif g in TV_GENRES or g in engine.TV_UNFOLD:
+                    avoid.append(engine.TV_UNFOLD.get(g, g))
+            avoid = [g for g in dict.fromkeys(avoid) if g not in genres]
+            if avoid:
+                params["without_genres"] = ",".join(str(g) for g in avoid)
             combos = [c for c in itertools.product(*groups)] if len(groups) > 1 else []
-            if combos and len(combos) <= 24:
+            if combos and len(combos) <= 48:
                 # Several keyword moods: TMDB cannot mix "any of" and "all of", so ask once per pairing of one
                 # keyword from each mood (comma = all of them). Exact, and needs no checking afterwards.
                 if langs[0]:
-                    params["with_original_language"] = "|".join(langs[:6])
-                for c in combos:
-                    if len(set(c)) == len(c):
-                        jobs.append(tmdb.discover(mt, pages=1, sort_by="vote_count.desc",
-                                                  **{**params, "with_keywords": ",".join(str(k) for k in c)}))
+                    params["with_original_language"] = "|".join(langs[:4])
+                # A keyword shared by two moods satisfies both, so it is asked for once, not skipped.
+                for kws in dict.fromkeys(",".join(str(k) for k in dict.fromkeys(c)) for c in combos):
+                    jobs.append(tmdb.discover(mt, pages=1, sort_by="vote_count.desc", **{**params, "with_keywords": kws}))
                 continue
             if groups:
                 params["with_keywords"] = "|".join(str(k) for k in groups[0])            # pipe = any of this group
@@ -1496,9 +1522,9 @@ async def _mood_search(me, moods, f, types):
     items = await ranked(me, [x for lst in await asyncio.gather(*jobs) for x in lst], hide=True, limit=120)
     need = [it for it in items if checks.get(it["type"])]
     if need:   # verify the remaining keyword moods on the title's own keyword list
-        dets = await asyncio.gather(*[tmdb.details(it["type"], it["id"]) for it in need[:90]])
+        dets = await asyncio.gather(*[tmdb.details(it["type"], it["id"]) for it in need])
         ok = set()
-        for it, d in zip(need[:90], dets):
+        for it, d in zip(need, dets):
             kw = d.get("keywords") or {}
             have = {k["id"] for k in (kw.get("keywords") or kw.get("results") or [])}
             if all(have & set(group) for group in checks[it["type"]]):

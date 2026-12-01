@@ -3,6 +3,9 @@
 ## 0.3.2 - unreleased
 
 ### Added
+- Discover by mood has lighter options: Chill and easy, Witty and fun, Feel-good, Sitcoms, Case of the week,
+  Cops and detectives, Friends and found family, Rom-com and Small town. Moods are now split into "How it should
+  feel" and "What it is about", so a tone and a subject are easy to combine.
 - **Anime** is now a taste of its own. Choose it in your taste groups (first-run setup or Preferences), or just like a
   couple of anime titles, and you get "Anime series for you" and "Anime films for you" rows on Home. Anime is no
   longer marked down for being in Japanese when you have not chosen Japanese as a language.
