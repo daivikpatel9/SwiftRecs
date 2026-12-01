@@ -59,7 +59,8 @@ header.top { position: sticky; top: 0; z-index: 10; display: flex; align-items: 
 header.top::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; pointer-events: none;
   background: linear-gradient(90deg, transparent, rgba(216,30,40,.7) 30%, rgba(255,90,98,.95) 50%, rgba(216,30,40,.7) 70%, transparent); box-shadow: 0 0 14px 1px rgba(216,30,40,.45); }
 .brand { flex: none; }
-.logo { font-size: 19px; font-weight: 700; letter-spacing: -.02em; white-space: nowrap; }
+.logo { font-size: 19px; font-weight: 700; letter-spacing: -.02em; white-space: nowrap; display: inline-flex; align-items: center; }
+.logo .mark { height: 1.5em; width: 1.5em; margin-right: .4em; flex: none; object-fit: contain; }
 .logo em { font-style: normal; background: var(--gold-shine); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: sheen 7s ease-in-out infinite; }
 @keyframes sheen { 0%, 100% { background-position: 0% 0; } 50% { background-position: 100% 0; } }
 .back { margin-right: -10px; color: var(--text); flex: none; }

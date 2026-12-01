@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/logo.png" alt="SwiftRecs" width="128"></p>
+
 # SwiftRecs
 
 SwiftRecs is a self-hosted companion web app for a [Remux](https://github.com/lostb1t/remux) media server.
