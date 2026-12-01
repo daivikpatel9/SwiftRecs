@@ -515,3 +515,5 @@ a.user:hover { border-color: #3d3d3d; } a.user span { color: var(--text); font-s
 .filepick { margin-top: 10px; color: var(--dim); font-size: 14px; }
 .filepick::file-selector-button { font: inherit; font-weight: 550; color: var(--text); padding: 9px 18px; margin-right: 12px; border-radius: 999px; border: 1px solid #2c2c2c; background: linear-gradient(180deg, #1f1f1f, #171717); cursor: pointer; }
 .listrow.pick { cursor: pointer; } .listrow.pick input { width: 17px; height: 17px; accent-color: var(--accent); flex: none; }
+.tags { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; max-width: 55%; }
+@media (max-width: 760px) { .tags { display: none; } }

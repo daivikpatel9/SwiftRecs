@@ -7,6 +7,8 @@
   else's screen. Everyone now sees only devices signed in to their own account, and the server refuses a play
   command aimed at any other device.
 
+- History listed a title once for every way it was known (watched, favourite, rated, marked as seen), which looked
+  like duplicates. Each title now has one row, with those shown as tags.
 - Title pages with no trailer or cast, and Stats pages with no repeat actors or directors, showed the word "null"
   in place of the missing section.
 

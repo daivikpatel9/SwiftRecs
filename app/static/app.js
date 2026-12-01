@@ -943,9 +943,13 @@ async function viewHistory() {
   let filter = '';
   const list = h('div', { class: 'list' });
   const chips = h('div', { class: 'chips small' });
+  // One row per title. A title can be known several ways (watched, favourite, rated...): those become tags on its row.
+  const byTitle = new Map();
+  for (const i of data.items) { const k = i.type + ':' + i.id; if (!byTitle.has(k)) byTitle.set(k, { ...i, entries: [] }); const row = byTitle.get(k); row.entries.push(i); row.ts = Math.max(row.ts, i.ts); }
+  const titles = [...byTitle.values()].sort((a, b) => b.ts - a.ts);
   const paint = () => {
-    chips.replaceChildren(h('button', { class: 'chip' + (filter ? '' : ' s2'), onclick: () => { filter = ''; paint(); } }, `All (${data.items.length})`),
-      ...data.counts.map((c) => h('button', { class: 'chip' + (filter === c.source ? ' s2' : ''), onclick: () => { filter = c.source; paint(); } }, `${c.label} (${c.n})`)));
+    chips.replaceChildren(h('button', { class: 'chip' + (filter ? '' : ' s2'), onclick: () => { filter = ''; paint(); } }, `All (${titles.length})`),
+      ...data.counts.filter((c) => c.source !== 'rewatch').map((c) => h('button', { class: 'chip' + (filter === c.source ? ' s2' : ''), onclick: () => { filter = c.source; paint(); } }, `${c.label} (${c.n})`)));
     chips.append(h('button', { class: 'chip' + (filter === '#rewatched' ? ' s2' : ''), onclick: () => { filter = '#rewatched'; paint(); } }, `Rewatched (${re.items.length})`));
     if (filter === '#rewatched') {
       list.replaceChildren(...(re.items.length ? re.items.map((i) => h('a', { class: 'listrow', href: `#/title/${i.type}/${i.id}` },
@@ -955,11 +959,12 @@ async function viewHistory() {
         : [empty('Nothing rewatched yet', 'When you watch something a second time in Remux, or log an extra viewing on its page, it appears here with every date.')]));
       return;
     }
-    const rows = data.items.filter((i) => !filter || i.source === filter);
+    const rows = titles.filter((i) => !filter || i.entries.some((e) => e.source === filter));
     list.replaceChildren(...rows.map((i) => h('a', { class: 'listrow', href: `#/title/${i.type}/${i.id}` },
       i.poster ? h('img', { src: IMG + 'w92' + i.poster, alt: '', loading: 'lazy' }) : h('span', { class: 'noimg' }),
       h('span', { class: 'grow' }, h('b', {}, i.title), h('small', {}, [i.year, i.type === 'tv' ? 'Series' : 'Movie', langName(i.lang)].filter(Boolean).join(' · '))),
-      h('span', { class: 'tag ' + (i.weight < 0 ? 'neg' : '') }, i.label + (i.detail ? ` · ${i.detail}` : '')), h('time', {}, day(i.ts)))));
+      h('span', { class: 'tags' }, i.entries.filter((e) => !filter || e.source === filter || i.entries.length <= 3).slice(0, 3).map((e) =>
+        h('span', { class: 'tag ' + (e.weight < 0 ? 'neg' : '') }, e.label + (e.detail ? ` · ${e.detail}` : '')))), h('time', {}, day(i.ts)))));
     if (!rows.length) list.replaceChildren(empty('Nothing here yet'));
   };
   paint();
