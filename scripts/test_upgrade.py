@@ -18,6 +18,9 @@ db.run("INSERT INTO users(id,name,is_admin,onboarded,langs) VALUES('u1','Alpha',
 db.run("INSERT INTO users(id,name,is_admin) VALUES('u2','Beta',0)")
 db.set_signal('u1','movie',155,'onboard',1.0)
 db.run("INSERT INTO sessions(sid,user_id,remux_token,created) VALUES('s','u1','tok',1)")
+# From 0.2.0 the admin is whoever signed in first; older versions had no such column and are migrated instead.
+if "app_admin" in [r["name"] for r in db.q("PRAGMA table_info(users)")]:
+    db.run("UPDATE users SET app_admin=1 WHERE id='u1'")
 """
 CHECK = """
 import os
