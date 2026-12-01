@@ -63,6 +63,46 @@ function glyph(kind, id, cls = '') {
   return h('span', { class: 'glyph ' + cls, style: `background:${bg};color:${ink}` }, icon(d));
 }
 
+// ------------------------------------------------------------------ ratings on posters
+const STAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#f0b429" d="M12 2.6l2.9 6 6.5.9-4.7 4.600 1.100 6.500L12 17.500l-5.800 3.100 1.100-6.500L2.600 9.500l6.500-.9z"/></svg>';
+const TOMATO = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="14" r="8" fill="#e5352b"/><path fill="#3f9c35" d="M11.300 3h1.400v4h-1.400zM12 8c-1-2.400-3-3.200-5-2.800 1.200.8 2 1.800 2.400 3zM12 8c1-2.400 3-3.200 5-2.800-1.200.8-2 1.800-2.400 3z"/></svg>';
+const SPLAT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#6aa84f" d="M12 4c2 0 3 2 5 2.500 2.500.6 4 2.500 4 5 0 2-1.500 3-1.500 5 0 2.500-2 4-4.500 4-1.500 0-2-1-3-1s-1.500 1-3 1c-2.500 0-4.500-1.500-4.500-4 0-2-1.500-3-1.500-5 0-2.500 1.500-4.400 4-5C9 6 10 4 12 4z"/></svg>';
+const pic = (markup) => { const s = document.createElement('span'); s.className = 'pic'; s.innerHTML = markup; return s; };
+const tomato = (rt) => pic(parseInt(rt, 10) >= 60 ? TOMATO : SPLAT);
+// Rotten Tomatoes scores are fetched only for posters that scroll into view, in small batches.
+const RATE = { pending: new Set(), els: new Map(), cache: {}, timer: null };
+const rateObserver = 'IntersectionObserver' in window ? new IntersectionObserver((entries) => {
+  for (const e of entries) if (e.isIntersecting) { rateObserver.unobserve(e.target); wantScore(e.target); }
+}, { rootMargin: '250px' }) : null;
+function fillScore(el, sc) {
+  if (!sc || !sc.rt || el.querySelector('.rt')) return;
+  el.append(h('span', { class: 'rt', title: 'Rotten Tomatoes' }, tomato(sc.rt), sc.rt));
+}
+function wantScore(el) {
+  const k = el.dataset.rate;
+  if (k in RATE.cache) return fillScore(el, RATE.cache[k]);
+  if (!RATE.els.has(k)) RATE.els.set(k, []);
+  RATE.els.get(k).push(el); RATE.pending.add(k);
+  clearTimeout(RATE.timer); RATE.timer = setTimeout(flushScores, 350);
+}
+async function flushScores() {
+  const keys = [...RATE.pending].slice(0, 40);
+  keys.forEach((k) => RATE.pending.delete(k));
+  if (!keys.length || !ME) return;
+  try {
+    const { scores } = await api('/api/scores', { items: keys });
+    for (const k of keys) { RATE.cache[k] = scores[k] || null; (RATE.els.get(k) || []).forEach((el) => fillScore(el, RATE.cache[k])); RATE.els.delete(k); }
+  } catch { keys.forEach((k) => RATE.els.delete(k)); }
+  if (RATE.pending.size) RATE.timer = setTimeout(flushScores, 200);
+}
+// The rating badge for a poster or banner: star and TMDB score now, tomato and score when it arrives.
+function rateEl(it, cls = '') {
+  if (!(it.vote > 0) || !it.id || (it.votes !== undefined && it.votes < 5)) return null;
+  const el = h('span', { class: 'rate ' + cls, 'data-rate': `${it.type}:${it.id}` }, h('span', { class: 'st', title: 'TMDB rating' }, pic(STAR), it.vote.toFixed(1)));
+  if (CFG.rt && rateObserver) rateObserver.observe(el);
+  return el;
+}
+
 // ------------------------------------------------------------------ cards
 async function rate(it, value, source = 'thumb') { await api('/api/rate', { type: it.type, id: it.id, value, source }); }
 
@@ -85,7 +125,7 @@ function card(it, opts = {}) {
       toast(`Fewer like "${it.title}"`, 7000, ['Undo', async () => { await rate(it, 'clear'); back(); }]); } }, icon(IC.x)));
   el.append(h('div', { class: 'art', onclick: opts.onclick || (() => go(`#/title/${it.type}/${it.id}`)) },
       it.poster ? h('img', { src: IMG + 'w342' + it.poster, alt: '', loading: 'lazy' }) : h('div', { class: 'noart' }, it.title),
-      opts.badge ? h('span', { class: 'badge ' + (opts.badgeCls || '') }, opts.badge) : null, quick,
+      opts.badge ? h('span', { class: 'badge ' + (opts.badgeCls || '') }, opts.badge) : null, quick, rateEl(it),
       opts.progress ? h('span', { class: 'prog' }, h('i', { style: `width:${Math.max(4, Math.round(opts.progress * 100))}%` })) : null),
     h('div', { class: 'name', title: it.title }, it.title),
     h('div', { class: 'sub' }, opts.note || [it.year, it.type === 'tv' ? 'Series' : 'Movie'].filter(Boolean).join(' · ')));
@@ -308,7 +348,7 @@ async function viewHome(tab = 'foryou', refresh = false) {
       if (!rows.length) return body.replaceChildren(empty('No picks yet', 'Open My taste and rate a few titles.'));
       const hero = rows[0].items.find((i) => i.backdrop) || rows[0].items[0];
       body.replaceChildren(h('section', { class: 'hero', style: hero.backdrop ? `background-image:url(${IMG}w1280${hero.backdrop})` : '' },
-        h('div', { class: 'heroin' }, h('span', { class: 'kicker' }, 'Top pick for you'), h('h1', {}, hero.title),
+        h('div', { class: 'heroin' }, h('span', { class: 'kicker' }, 'Top pick for you'), h('h1', {}, hero.title), rateEl(hero, 'inline'),
           h('p', {}, (hero.overview || '').slice(0, 210) + ((hero.overview || '').length > 210 ? '...' : '')),
           h('div', { class: 'actions' }, h('button', { class: 'primary', onclick: () => go(`#/title/${hero.type}/${hero.id}`) }, 'View details'),
             h('span', { class: 'why' }, hero.why || '')))),
@@ -577,9 +617,9 @@ async function viewTitle(type, id) {
   };
   paintWatch();
   const sc = x.scores || {};
-  const chip = (label, value, cls = '') => (value ? h('span', { class: 'scorechip ' + cls, title: label }, h('small', {}, label), h('b', {}, value)) : null);
-  const scores = h('div', { class: 'scores' }, chip('TMDB', t.vote ? t.vote.toFixed(1) : null),
-    chip('Rotten Tomatoes', sc.rt, sc.rt ? (parseInt(sc.rt, 10) >= 60 ? 'fresh' : 'rotten') : ''), chip('IMDb', sc.imdb), chip('Metacritic', sc.metacritic));
+  const chip = (label, value, mark = null) => (value ? h('span', { class: 'scorechip', title: label }, mark || h('small', {}, label), h('b', {}, value)) : null);
+  const scores = h('div', { class: 'scores' }, chip('TMDB rating', t.vote ? t.vote.toFixed(1) : null, pic(STAR)),
+    chip('Rotten Tomatoes', sc.rt, sc.rt ? tomato(sc.rt) : null), chip('IMDb', sc.imdb), chip('Metacritic', sc.metacritic));
   const universes = x.franchises.length ? h('div', { class: 'universes' }, x.franchises.map((f) => h('a', { class: 'universe', href: `#/franchise/${f.kind}/${f.id}` },
     glyph(f.kind, f.id),
     h('span', { class: 'txt' }, h('small', {}, f.kind === 'universe' ? 'Part of a universe' : 'Part of a film series'), h('b', {}, f.name), h('em', {}, 'See every title in order')),

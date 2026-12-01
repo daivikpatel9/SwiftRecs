@@ -3,6 +3,8 @@
 ## 0.2.6 - unreleased
 
 ### Added
+- Ratings on every poster and on the home banner: a star with the TMDB score, plus a tomato with the Rotten
+  Tomatoes score when an OMDb key is set. Tomato scores load as posters scroll into view and are cached for a week.
 - A **Rotten Tomatoes scores** card in the admin panel, to add, test and remove the OMDb key in one place. Before
   this the key could only be entered on the connection form, where it was easy to miss.
 

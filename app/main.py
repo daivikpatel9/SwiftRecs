@@ -56,7 +56,8 @@ def key_of(body):
 # ---------------------------------------------------------------- session
 @app.get("/api/config")
 async def app_config():
-    return {"name": config.APP_NAME, "languages": engine.LANG_NAMES, "configured": settings.configured(), "buttons": settings.buttons()}
+    return {"name": config.APP_NAME, "languages": engine.LANG_NAMES, "configured": settings.configured(), "buttons": settings.buttons(),
+            "rt": bool(settings.get("omdb_api_key"))}
 
 
 def _optional_user(request: Request):

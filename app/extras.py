@@ -1021,27 +1021,62 @@ async def set_play_count(body: dict = Body(...), me=Depends(current)):
 
 
 # ---------------------------------------------------------------- Rotten Tomatoes, IMDb and Metacritic scores (optional)
-async def outside_scores(d):
+async def outside_scores(d, budget=950):
     """Critic and audience scores from OMDb, when an OMDb key has been entered in the settings. Cached for a week."""
-    key = settings.get("omdb_api_key")
     imdb = (d.get("external_ids") or {}).get("imdb_id") or d.get("imdb_id")
-    if not key or not imdb:
+    if not settings.get("omdb_api_key") or not imdb:
         return None
+    return await _omdb(imdb, budget)
+
+
+OMDB_SEM = asyncio.Semaphore(6)
+
+
+def _omdb_used(add=0):
+    """OMDb's free tier allows 1,000 lookups a day. Count today's so poster overlays can never use them all up."""
+    today = date.today().isoformat()
+    row = db.one("SELECT value FROM settings WHERE key='omdb_day'")
+    day, _, n = ((row["value"] if row else "") or ":0").partition(":")
+    n = int(n or 0) if day == today else 0
+    if add:
+        db.run("INSERT OR REPLACE INTO settings(key, value) VALUES('omdb_day', ?)", (f"{today}:{n + add}",))
+    return n + add
+
+
+async def _omdb(imdb, budget):
     hit = db.cache_get("omdb:" + imdb, 7 * 86400)
     if hit is None:
+        if _omdb_used() >= budget:
+            return None   # out of lookups for today; cached titles keep working
         import httpx
         try:
-            async with httpx.AsyncClient(timeout=10) as c:
-                r = await c.get("https://www.omdbapi.com/", params={"i": imdb, "apikey": key})
+            async with OMDB_SEM, httpx.AsyncClient(timeout=10) as c:
+                r = await c.get("https://www.omdbapi.com/", params={"i": imdb, "apikey": settings.get("omdb_api_key")})
             hit = r.json() if r.status_code == 200 else {}
         except (httpx.HTTPError, ValueError):
             return None   # try again next time rather than caching a failure
+        _omdb_used(1)
         db.cache_put("omdb:" + imdb, hit)
     if hit.get("Response") != "True":
         return None
     by = {x.get("Source"): x.get("Value") for x in hit.get("Ratings") or []}
     ok = lambda v: v if v and v != "N/A" else None
     return {"rt": ok(by.get("Rotten Tomatoes")), "imdb": ok(hit.get("imdbRating")), "metacritic": ok(hit.get("Metascore"))}
+
+
+@router.post("/api/scores")
+async def poster_scores(body: dict = Body(...), me=Depends(current)):
+    """Rotten Tomatoes scores for a batch of posters. Poster lookups stop at 800 a day, leaving room for title pages."""
+    if not settings.get("omdb_api_key"):
+        return {"scores": {}}
+    keys = []
+    for item in (body.get("items") or [])[:40]:
+        mt, _, tid = str(item).partition(":")
+        if mt in ("movie", "tv") and tid.isdigit():
+            keys.append((mt, int(tid)))
+    dets = await asyncio.gather(*[tmdb.details(mt, tid) for mt, tid in keys])
+    found = await asyncio.gather(*[outside_scores(d, budget=800) for d in dets])
+    return {"scores": {f"{mt}:{tid}": sc for (mt, tid), sc in zip(keys, found) if sc and sc.get("rt")}}
 
 
 # ---------------------------------------------------------------- version check
