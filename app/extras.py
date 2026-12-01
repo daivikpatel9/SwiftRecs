@@ -1,5 +1,6 @@
 """Extra pages: new releases, tracked shows, trailers, discovery (mood + filters), history, stats, admin."""
 import asyncio
+import itertools
 import json
 import re
 import time
@@ -1329,3 +1330,136 @@ async def admin_all_devices(body: dict = Body(...), me=Depends(admin)):
     until = time.time() + ALL_DEVICES_MINUTES * 60 if body.get("on") else 0
     db.run("INSERT OR REPLACE INTO settings(key, value) VALUES('all_devices_until', ?)", (str(until),))
     return {"ok": True, "until": until}
+
+
+# ---------------------------------------------------------------- Discover by mood: every chosen mood must hold
+# Each mood is a film genre, a set of TMDB keywords, or both. Series have no Thriller, Horror, Romance or History
+# genre, so for series those moods use keywords instead. "True story" is always the "based on true story" keyword:
+# the History genre is mostly period drama, not true stories.
+TV_GENRES = {16, 35, 80, 99, 18, 10751, 9648, 37}
+MOOD_DEFS = {
+    "laugh": ("Make me laugh", 35, []),
+    "edge": ("Edge of my seat", 53, [316362, 288394]),
+    "scare": ("Scare me", 27, [315058]),
+    "moving": ("Something moving", 18, []),
+    "mind": ("Mind-bending", None, [275311, 326438, 12565, 157171, 10854]),
+    "romantic": ("Romantic", 10749, [9840, 9673]),
+    "action": ("Big action", 28, []),
+    "crime": ("Crime and gangsters", 80, []),
+    "scifi": ("Sci-fi", 878, []),
+    "fantasy": ("Fantasy", 14, []),
+    "mystery": ("A good mystery", 9648, []),
+    "adventure": ("Adventure", 12, []),
+    "true": ("True story", None, [9672, 5565]),
+    "family": ("Family night", 10751, []),
+    "animated": ("Animated", 16, []),
+    "docs": ("Documentary", 99, []),
+    "feelgood": ("Uplifting", None, [281585, 240]),
+    "darkcomedy": ("Dark comedy", None, [10123, 8201]),
+    "heist": ("Heists", None, [10051]),
+    "spy": ("Spies", None, [470, 5265]),
+    "revenge": ("Revenge", None, [9748]),
+    "killer": ("Serial killers", None, [10714]),
+    "court": ("Courtroom", None, [33519, 222517]),
+    "hero": ("Superheroes", None, [9715]),
+    "space": ("Out in space", None, [9882, 9951]),
+    "time": ("Time travel", None, [4379, 10854]),
+    "dystopia": ("End of the world", None, [4565, 4458, 10617]),
+    "survival": ("Survival", None, [10349]),
+    "supernatural": ("Supernatural", None, [6152, 3133, 12377, 1299]),
+    "war": ("War", 10752, [273967, 1956]),
+    "western": ("Western", 37, []),
+    "martial": ("Martial arts", None, [779, 1462]),
+    "sports": ("Sports", None, [6075]),
+    "musical": ("Musical", None, [4344]),
+    "comingofage": ("Coming of age", None, [10683, 6270]),
+    "anime": ("Anime", None, [210024]),
+}
+
+
+def _mood_terms(key, mt):
+    """-> (genre id or None, keyword ids) that express this mood for films or for series."""
+    _, genre, kws = MOOD_DEFS[key]
+    if genre is None:
+        return None, kws
+    if mt == "movie":
+        return genre, []
+    if genre in TV_GENRES:
+        return genre, []
+    if genre in engine.TV_UNFOLD:
+        return engine.TV_UNFOLD[genre], []
+    return None, kws   # no such genre for series: fall back to keywords
+
+
+async def _mood_search(me, moods, f, types):
+    """Titles satisfying every mood in `moods`. Genres and the first keyword group go to TMDB; any further keyword
+    groups are checked against each title's own keywords."""
+    langs = [l for l in f.get("langs") or [] if l in engine.LANG_NAMES] or [None]
+    jobs, checks = [], {}
+    for mt in types:
+        genres, groups = [], []
+        for key in moods:
+            g, kws = _mood_terms(key, mt)
+            if g:
+                genres.append(g)
+            elif kws:
+                groups.append(kws)
+            else:
+                break   # this mood cannot be expressed for this type
+        else:
+            params = disc_params(mt, {**f, "genres": []})
+            if genres:
+                params["with_genres"] = ",".join(str(g) for g in dict.fromkeys(genres))   # comma = all of them
+            combos = [c for c in itertools.product(*groups)] if len(groups) > 1 else []
+            if combos and len(combos) <= 24:
+                # Several keyword moods: TMDB cannot mix "any of" and "all of", so ask once per pairing of one
+                # keyword from each mood (comma = all of them). Exact, and needs no checking afterwards.
+                if langs[0]:
+                    params["with_original_language"] = "|".join(langs[:6])
+                for c in combos:
+                    if len(set(c)) == len(c):
+                        jobs.append(tmdb.discover(mt, pages=1, sort_by="vote_count.desc",
+                                                  **{**params, "with_keywords": ",".join(str(k) for k in c)}))
+                continue
+            if groups:
+                params["with_keywords"] = "|".join(str(k) for k in groups[0])            # pipe = any of this group
+            checks[mt] = groups[1:]
+            for l in langs[:4]:
+                extra = {"with_original_language": l} if l else {}
+                for sort in ("vote_count.desc", "popularity.desc"):
+                    jobs.append(tmdb.discover(mt, pages=2, sort_by=sort, **extra, **params))
+    items = await ranked(me, [x for lst in await asyncio.gather(*jobs) for x in lst], hide=True, limit=120)
+    need = [it for it in items if checks.get(it["type"])]
+    if need:   # verify the remaining keyword moods on the title's own keyword list
+        dets = await asyncio.gather(*[tmdb.details(it["type"], it["id"]) for it in need[:90]])
+        ok = set()
+        for it, d in zip(need[:90], dets):
+            kw = d.get("keywords") or {}
+            have = {k["id"] for k in (kw.get("keywords") or kw.get("results") or [])}
+            if all(have & set(group) for group in checks[it["type"]]):
+                ok.add((it["type"], it["id"]))
+        items = [it for it in items if not checks.get(it["type"]) or (it["type"], it["id"]) in ok]
+    return items[:72]
+
+
+@router.post("/api/moodpick")
+async def moodpick(body: dict = Body(...), me=Depends(current)):
+    """Discover by mood. Every chosen mood has to match. If nothing does, the closest combinations are offered and
+    the response says which mood was left out, so results are never silently off-target."""
+    moods = [m for m in dict.fromkeys(body.get("moods") or []) if m in MOOD_DEFS][:3]   # the page allows three
+    types = [body["type"]] if body.get("type") in ("movie", "tv") else ["movie", "tv"]
+    try:
+        items = await _mood_search(me, moods, body, types)
+        if len(items) >= 6 or len(moods) < 2:
+            return {"items": items, "all": True, "dropped": []}
+        # Too few titles are all of these things at once: try leaving out one mood at a time, keep the best fit.
+        options = []
+        for i in range(len(moods)):
+            alt = await _mood_search(me, moods[:i] + moods[i + 1:], body, types)
+            options.append((len(alt), -i, moods[i], alt))
+        n, _, left_out, alt = max(options)
+        seen = {(it["type"], it["id"]) for it in items}
+        return {"items": items + [it for it in alt if (it["type"], it["id"]) not in seen], "all": False,
+                "exact": len(items), "dropped": [MOOD_DEFS[left_out][0]] if n else []}
+    except (ValueError, TypeError):
+        raise HTTPException(400, "Bad mood filter")

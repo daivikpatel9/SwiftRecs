@@ -763,9 +763,13 @@ async function viewDiscover(mode = 'mood') {
   let form;
   if (mode === 'mood') {
     // Tap-to-build mood: every tap refreshes the results, ordered by the person's own taste.
-    const MOODS = [['Make me laugh', [35]], ['Edge of my seat', [53]], ['Scare me', [27]], ['Something moving', [18]], ['Mind-bending', [9648, 878]],
-      ['Romantic', [10749]], ['Big action', [28]], ['Crime and gangsters', [80]], ['Sci-fi', [878]], ['Fantasy', [14]], ['A good mystery', [9648]],
-      ['Adventure', [12]], ['True story', [36]], ['Family night', [10751]], ['Animated', [16]], ['Documentary', [99]]];
+    const MOODS = [['Make me laugh', 'laugh'], ['Edge of my seat', 'edge'], ['Scare me', 'scare'], ['Something moving', 'moving'], ['Mind-bending', 'mind'],
+      ['Romantic', 'romantic'], ['Big action', 'action'], ['Crime and gangsters', 'crime'], ['Sci-fi', 'scifi'], ['Fantasy', 'fantasy'], ['A good mystery', 'mystery'],
+      ['Adventure', 'adventure'], ['True story', 'true'], ['Family night', 'family'], ['Animated', 'animated'], ['Documentary', 'docs'],
+      ['Uplifting', 'feelgood'], ['Dark comedy', 'darkcomedy'], ['Heists', 'heist'], ['Spies', 'spy'], ['Revenge', 'revenge'], ['Serial killers', 'killer'],
+      ['Courtroom', 'court'], ['Superheroes', 'hero'], ['Out in space', 'space'], ['Time travel', 'time'], ['End of the world', 'dystopia'], ['Survival', 'survival'],
+      ['Supernatural', 'supernatural'], ['War', 'war'], ['Western', 'western'], ['Martial arts', 'martial'], ['Sports', 'sports'], ['Musical', 'musical'],
+      ['Coming of age', 'comingofage'], ['Anime', 'anime']];
     const year = new Date().getFullYear();
     const GROUPS = [
       ['What to watch', 'type', [['Anything', {}], ['A movie', { type: 'movie' }], ['A series', { type: 'tv' }]]],
@@ -777,16 +781,20 @@ async function viewDiscover(mode = 'mood') {
     let seq = 0, timer;
     const run = () => { clearTimeout(timer); timer = setTimeout(async () => {
       const mine = ++seq;
-      const genres = [...new Set([...pick.moods].flatMap((i) => MOODS[i][1]))];
-      const f = { genres, match: pick.moods.size === 2 ? 'all' : 'any', sort: 'for_you', hide_seen: true,
+      const f = { moods: [...pick.moods].map((i) => MOODS[i][1]), sort: 'for_you', hide_seen: true,
         langs: Object.keys(pick.langs).filter((l) => pick.langs[l]) };
       for (const [, key, opts] of GROUPS) Object.assign(f, opts[pick[key]][1]);
       if (pick.type) Object.assign(f, GROUPS[0][2][pick.type][1]);   // an explicit movie/series choice wins over a length default
       results.replaceChildren(spinner());
       try {
-        let { items } = await api('/api/filter', f);
-        if (items.length < 8 && f.match === 'all') ({ items } = await api('/api/filter', { ...f, match: 'any' }));
-        if (mine === seq) show(items);
+        const r = await api('/api/moodpick', f);
+        if (mine !== seq) return;
+        const names = [...pick.moods].map((i) => MOODS[i][0]);
+        // Say plainly when the results are not everything that was asked for.
+        const note = r.all || !names.length ? null : h('p', { class: 'moodnote' },
+          r.exact ? `Only ${r.exact} title${r.exact === 1 ? ' is' : 's are'} all of: ${names.join(', ')}. ` : `Nothing is all of: ${names.join(', ')}. `,
+          r.dropped.length ? `The rest match everything except "${r.dropped[0]}".` : 'Try removing a mood.');
+        show(r.items, note);
       } catch (ex) { if (mine === seq) results.replaceChildren(empty('Could not load picks', ex.message)); }
     }, 250); };
     const single = (key, opts) => h('div', { class: 'chips small' }, opts.map(([label], i) => {
@@ -794,17 +802,26 @@ async function viewDiscover(mode = 'mood') {
         pick[key] = i; [...b.parentNode.children].forEach((c, j) => c.classList.toggle('s2', j === i)); run(); } }, label);
       return b;
     }));
+    const MAX_MOODS = 3;   // every mood must match, so more than a few leaves nothing
+    const moodCount = h('span', { class: 'moodcount' });
+    const paintMoods = () => {
+      const full = pick.moods.size >= MAX_MOODS;
+      [...moodChips.children].forEach((c, j) => { c.disabled = full && !pick.moods.has(j); });
+      moodCount.textContent = pick.moods.size ? `${pick.moods.size} of ${MAX_MOODS} chosen` : `Choose up to ${MAX_MOODS}`;
+    };
     const moodChips = h('div', { class: 'chips' }, MOODS.map(([label], i) => {
       const b = h('button', { type: 'button', class: 'chip', onclick: () => {
-        pick.moods.has(i) ? pick.moods.delete(i) : pick.moods.add(i); b.classList.toggle('s2'); run(); } }, label);
+        if (!pick.moods.has(i) && pick.moods.size >= MAX_MOODS) return;
+        pick.moods.has(i) ? pick.moods.delete(i) : pick.moods.add(i); b.classList.toggle('s2'); paintMoods(); run(); } }, label);
       return b;
     }));
+    paintMoods();
     const langChips = chipSet(Object.entries(CFG.languages), pick.langs, (v) => (v ? 0 : 1));
     langChips.classList.add('small'); langChips.addEventListener('click', run);
-    form = h('div', { class: 'moodform' }, h('h2', {}, 'What are you in the mood for?'), moodChips,
+    form = h('div', { class: 'moodform' }, h('h2', {}, 'What are you in the mood for? ', moodCount), moodChips,
       h('div', { class: 'moodgrid' }, GROUPS.map(([label, key, opts]) => h('div', { class: 'field' }, h('span', {}, label), single(key, opts))),
         h('div', { class: 'field' }, h('span', {}, 'Language'), langChips)),
-      h('p', { class: 'hint' }, 'Tap as many moods as you like. Results update as you tap, are ordered by your taste, and skip what you have watched.'));
+      h('p', { class: 'hint' }, 'Every mood you tap has to match, so more moods means fewer, more specific results. They are ordered by your taste and skip what you have watched.'));
     setTimeout(run, 0);
   } else {
     const f = { type: '', genres: {}, langs: {}, match: 'any', sort: 'for_you', hide_seen: true };
@@ -813,8 +830,10 @@ async function viewDiscover(mode = 'mood') {
     const field = (label, ...c) => h('label', { class: 'field' }, h('span', {}, label), c);
     const hide = h('input', { type: 'checkbox', checked: true, onchange: () => (f.hide_seen = hide.checked) });
     form = h('form', { class: 'panel filters', onsubmit: async (e) => {
-      e.preventDefault(); results.replaceChildren(spinner());
+      e.preventDefault();
       const body = { ...f, genres: Object.keys(f.genres).filter((g) => f.genres[g]), langs: Object.keys(f.langs).filter((l) => f.langs[l]) };
+      if (body.match === 'all' && body.genres.length > 3) return toast('Almost nothing is more than 3 genres at once. Choose up to 3, or match "any of these".', 6000);
+      results.replaceChildren(spinner());
       try { show((await api('/api/filter', body)).items); } catch (ex) { results.replaceChildren(empty('Could not filter', ex.message)); }
     } },
       h('div', { class: 'fieldrow' }, field('Type', sel('type', [['', 'Movies and series'], ['movie', 'Movies'], ['tv', 'Series']])),

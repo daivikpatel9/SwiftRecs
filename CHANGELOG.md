@@ -7,12 +7,18 @@
   else's screen. Everyone now sees only devices signed in to their own account, and the server refuses a play
   command aimed at any other device.
 
+- Discover by mood: choosing three or more moods returned titles matching any one of them. Every chosen mood now
+  has to match, and if too few titles do, the page says so and which mood it left out.
+- Discover by mood allows up to three moods, and "match all" filters up to three genres, since more leaves nothing.
+- "True story" used the History genre, which is mostly period drama. It now uses TMDB's "based on true story" tag.
+- Thriller, horror and romance moods returned nothing for series, which have no such genres; they use keywords there.
 - History listed a title once for every way it was known (watched, favourite, rated, marked as seen), which looked
   like duplicates. Each title now has one row, with those shown as tags.
 - Title pages with no trailer or cast, and Stats pages with no repeat actors or directors, showed the word "null"
   in place of the missing section.
 
 ### Added
+- Twenty more moods in Discover, from heists and spies to time travel, courtroom, sports and anime.
 - **More home rows learned from your taste**: trending titles that suit you, themes that recur in what you like
   (for example "Investigation" or "Spy"), genre blends ("Thriller meets Crime"), directors and actors you keep
   choosing, critically acclaimed picks, "More like what you have watched lately" and "Something different". Each
