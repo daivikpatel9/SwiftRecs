@@ -1,6 +1,6 @@
 /* SwiftRecs. Dark, quiet, poster-led: the artwork carries the colour, the chrome stays out of the way. */
 :root {
-  --bg: #000; --surface: #0b0b0b; --raised: #151515; --line: #242424;
+  --bg: #0f0f0f; --surface: #181818; --raised: #222222; --line: #303030;
   --text: #f2f0ea; --dim: #a09c92; --faint: #6d6a62;
   --accent: #d81e28; --accent-ink: #fff; --good: #e2bd55; --bad: #8c8c8c;
   --gold: #d9b24a; --gold-shine: linear-gradient(120deg, #8a6a1c 0%, #f7e29a 28%, #d9b24a 50%, #fff2bf 68%, #9c7a22 100%);
@@ -223,3 +223,23 @@ button.on.good { border-color: var(--gold); color: var(--gold); } button.on.bad 
 .panel, .tile, .list, .tablewrap, .activity, .searchbox { border-color: #1e1e1e; }
 ::selection { background: var(--accent); color: #fff; }
 @media (prefers-reduced-motion: reduce) { .logo em, .kicker { animation: none; } }
+
+
+/* ---- softer neutral blacks with gentle gradients (no colour cast) ---- */
+html, body { background: var(--bg); }
+header.top, .bar { background: linear-gradient(180deg, rgba(24,24,24,.94), rgba(15,15,15,.9)); }
+.hero::before { background: linear-gradient(90deg, rgba(15,15,15,.95) 0%, rgba(15,15,15,.6) 42%, rgba(15,15,15,.08) 76%), linear-gradient(0deg, var(--bg) 0%, rgba(15,15,15,0) 40%); }
+.titlehero::after { background: linear-gradient(0deg, var(--bg) 2%, rgba(15,15,15,.4) 58%, rgba(15,15,15,.6)); }
+.panel, .tile, .searchbox, .group { background: linear-gradient(180deg, #1c1c1c, #151515); border-color: #2a2a2a; }
+.list, .tablewrap, .activity { border-color: #2a2a2a; background: #141414; }
+th { background: linear-gradient(180deg, #1f1f1f, #191919); }
+button { background: linear-gradient(180deg, #262626, #1e1e1e); }
+button:hover { background: linear-gradient(180deg, #303030, #262626); }
+button.primary { background: linear-gradient(180deg, #e3262f, #c41922); border-color: #c41922; }
+button.primary:hover { background: linear-gradient(180deg, #f0323b, #d31f28); }
+button.ghost, .quick button { background: none; } .quick button { background: rgba(15,15,15,.86); }
+.chip { background: linear-gradient(180deg, #1e1e1e, #171717); } .chip.s2 { background: linear-gradient(180deg, #e3262f, #c41922); }
+input[type=text], input[type=password], input[type=search], input[type=number], select { background: #161616; }
+.card .art, .person img, .nophoto, .thumb { background-color: #1a1a1a; }
+.votes { background-color: rgba(15,15,15,.9); }
+.b-soon { background: #0f0f0f; }
