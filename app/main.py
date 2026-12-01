@@ -307,7 +307,10 @@ async def play(body: dict = Body(...), me=Depends(current)):
     item_id = await _resolve(me, mt, tid)
     play_id = item_id
     if mt == "tv":
-        play_id = await remux.first_episode(me["remux_token"], me["user_id"], item_id) or item_id
+        # If they told us which episode they are up to, start on the one after it; otherwise Remux decides.
+        nxt = await extras.next_for(me["user_id"], tid)
+        play_id = (await remux.episode_id(me["remux_token"], me["user_id"], item_id, *nxt) if nxt else None) \
+            or await remux.first_episode(me["remux_token"], me["user_id"], item_id) or item_id
     result = await remux.play_on(me["remux_token"], session_id, play_id)
     if not result["sent"]:
         raise HTTPException(403 if result.get("status") == 403 else 502, "Remux refused the play command")

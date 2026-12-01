@@ -52,7 +52,7 @@ EPISODIC = ("mission: impossible", "james bond", "dhoom", "golmaal", "housefull"
             "singham", "hera pheri", "dabangg", "tiger", "jack reacher", "jack ryan")
 
 EXPLICIT = ("thumb", "onboard", "rating")          # what the person told us directly
-HIDE_SOURCES = ("watch", "thumb", "onboard", "favorite", "rating", "abandon", "rewatch", "progress", "seen")
+HIDE_SOURCES = ("watch", "thumb", "onboard", "favorite", "rating", "abandon", "rewatch", "progress", "seen", "manual_progress")
 YEAR = 365 * 86400
 
 
@@ -260,7 +260,7 @@ async def build(user_id, force=False):
         ek = ("movie", entry["id"])
         gset = set(fold(entry["genres"]))
         episodic = any(w in name.lower() for w in EPISODIC) or (
-            len(parts) >= 5 and not gset & {14, 878} and bool(gset & {28, 53, 80, 35, 27}))
+            len(parts) >= 8 and not gset & {14, 878} and bool(gset & {28, 53, 80, 35, 27}))
         keep = ek
         # Stand-alone series: lead with the strongest unseen film, leaning modern, rather than a decades-old opener.
         pick = max([x for x in parts if ("movie", x["id"]) not in hidden],

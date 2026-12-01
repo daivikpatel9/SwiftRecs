@@ -154,3 +154,12 @@ async def play_on(token, session_id, item_id):
             if s.get("Id") == session_id and s.get("NowPlayingItem"):
                 return {"sent": True, "confirmed": True}
     return {"sent": True, "confirmed": False}
+
+
+async def episode_id(token, user_id, series_id, season, episode):
+    """Remux id of one specific episode, or None if Remux does not have it."""
+    _, body = await call("GET", f"/Shows/{series_id}/Episodes", token, {"userId": user_id, "season": season, "Limit": 200})
+    for e in (body or {}).get("Items") or []:
+        if e.get("ParentIndexNumber") == season and e.get("IndexNumber") == episode:
+            return e["Id"]
+    return None

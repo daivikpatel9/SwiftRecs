@@ -289,3 +289,6 @@ a.person { display: block; } a.person:hover .name { color: #ff6b72; } a.person i
 .toast { display: flex; align-items: center; gap: 12px; } .toast button { background: #111; color: #fff; border-color: #111; padding: 4px 10px; font-size: 13px; }
 
 .video.inline { width: min(960px, 100%); margin-top: 12px; box-shadow: 0 0 0 1px #2a2a2a; }
+
+.upto { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid #2a2a2a; border-radius: var(--r); background: linear-gradient(180deg, #1c1c1c, #151515); max-width: 560px; }
+.upto select { width: auto; } .upto b { font-weight: 600; }

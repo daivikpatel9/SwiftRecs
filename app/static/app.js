@@ -377,8 +377,30 @@ async function viewTitle(type, id) {
   bDown.onclick = vote('no', 'Got it - fewer like this');
   paint();
   const panel = h('div', { class: 'devicepanel' });
+  // Series: "which episode are you up to?" - sets where Play starts and counts as watching it.
+  let upto = null;
+  if (t.type === 'tv' && x.season_list.length) {
+    let cur = x.progress;
+    const status = h('span', { class: 'dim' });
+    const season = h('select', {}, x.season_list.map((s) => h('option', { value: s.n }, `Season ${s.n}`)));
+    const episode = h('select', {});
+    const fill = () => { const s = x.season_list.find((v) => String(v.n) === season.value);
+      episode.replaceChildren(...Array.from({ length: s.episodes }, (_, i) => h('option', { value: i + 1 }, `Episode ${i + 1}`))); };
+    const paintUp = (next) => { status.textContent = cur ? `You are up to S${cur.season} E${cur.episode}` + (next ? `. Play starts at S${next.season} E${next.episode}.` : next === null ? '. That is the last episode.' : '')
+      : 'Not set'; clear.hidden = !cur; };
+    const save = h('button', { onclick: async () => {
+      const r = await api('/api/progress', { id: t.id, season: +season.value, episode: +episode.value });
+      cur = { season: +season.value, episode: +episode.value }; paintUp(r.next); toast('Saved. This series now shows in Continue watching.'); } }, 'Save');
+    const clear = h('button', { class: 'ghost', onclick: async () => { await api('/api/progress', { id: t.id, season: 0, episode: 0 }); cur = null; paintUp(); toast('Cleared'); } }, 'Clear');
+    season.onchange = fill;
+    if (cur) season.value = cur.season;
+    fill();
+    if (cur) episode.value = cur.episode;
+    paintUp(undefined);
+    upto = h('div', { class: 'upto' }, h('b', {}, 'Which episode are you up to?'), h('div', { class: 'inline' }, season, episode, save, clear), status);
+  }
   const label = { watch: 'Watched in Remux', favorite: 'Favourite in Remux', watchlist: 'On your Remux watchlist', progress: 'In progress', abandon: 'Stopped early',
-    rating: 'Rated in Remux', rewatch: 'Rewatched', onboard: 'You rated this', thumb: 'Your feedback', seen: 'You marked it as watched' };
+    rating: 'Rated in Remux', rewatch: 'Rewatched', onboard: 'You rated this', thumb: 'Your feedback', seen: 'You marked it as watched', manual_progress: 'You said you are up to' };
   main.replaceChildren(
     h('section', { class: 'titlehero', style: t.backdrop ? `background-image:url(${IMG}w1280${t.backdrop})` : '' }),
     h('div', { class: 'titlebody pad' },
@@ -392,7 +414,7 @@ async function viewTitle(type, id) {
           h('button', { class: 'primary', onclick: () => showDevices(t, panel) }, 'Play on...'),
           h('button', { onclick: (e) => openInRemux(t, e.currentTarget) }, 'Open in Remux'),
           bSeen, bLove, bLike, bDown),
-        panel, h('p', { class: 'overview' }, t.overview || 'No description available.'),
+        panel, upto, h('p', { class: 'overview' }, t.overview || 'No description available.'),
         h('dl', { class: 'credits' }, x.makers.length ? [h('dt', {}, t.type === 'tv' ? 'Created by' : 'Director'),
           h('dd', {}, x.makers.map((m, i) => [i ? ', ' : '', h('a', { class: 'link', href: `#/person/${m.id}` }, m.name)]))] : null,
           x.franchises.length ? [h('dt', {}, 'Part of'), h('dd', {}, x.franchises.map((f, i) => [i ? ', ' : '', h('a', { class: 'link', href: `#/franchise/${f.kind}/${f.id}` }, f.name)]),

@@ -232,6 +232,9 @@ async def title_extra(media_type: str, tmdb_id: int, me=Depends(current)):
     return {"trailer": pick_trailer(vids), "cast": cast, "activity": mine, "plays": plays,
             "similar": await ranked(me, similar, hide=False, limit=14, by_score=False),
             "collection": (d.get("belongs_to_collection") or {}).get("name"), "franchises": franchise_links(d),
+            "season_list": [{"n": s["season_number"], "episodes": s.get("episode_count") or 0} for s in d.get("seasons") or []
+                            if s.get("season_number") and s.get("episode_count")] if media_type == "tv" else [],
+            "progress": saved_progress(me["user_id"], tmdb_id) if media_type == "tv" else None,
             "makers": [{"id": p["id"], "name": p["name"]} for p in (d.get("credits") or {}).get("crew") or [] if p.get("job") == "Director"][:3]
             or [{"id": p["id"], "name": p["name"]} for p in d.get("created_by") or []][:3],
             "status": d.get("status"), "networks": [n["name"] for n in d.get("networks") or []][:2]}
@@ -387,7 +390,8 @@ async def mood(body: dict = Body(...), me=Depends(current)):
 # ---------------------------------------------------------------- history + stats
 SOURCE_LABEL = {"watch": "Watched in Remux", "favorite": "Favourite in Remux", "watchlist": "Remux watchlist",
                 "progress": "In progress", "abandon": "Stopped early", "rating": "Rated in Remux", "rewatch": "Rewatched",
-                "onboard": "You told us", "thumb": "Your feedback", "seen": "Marked as seen"}
+                "onboard": "You told us", "thumb": "Your feedback", "seen": "Marked as seen",
+                "manual_progress": "Episode you are up to"}
 
 
 @router.get("/api/history")
@@ -636,6 +640,15 @@ async def continue_watching(me=Depends(current)):
         d = await tmdb.details(kind, tid)
         if d.get("id"):
             out.append({**tmdb.compact(d, kind), "note": note, "progress": round(pct, 3)})
+    # Series the person said they are part-way through, if Remux is not already tracking them.
+    have = {(i["type"], i["id"]) for i in out}
+    for r in db.q("SELECT tmdb_id FROM signals WHERE user_id=? AND source='manual_progress' ORDER BY ts DESC LIMIT 20", (uid,)):
+        if ("tv", r["tmdb_id"]) in have:
+            continue
+        nxt = await next_for(uid, r["tmdb_id"])
+        d = await tmdb.details("tv", r["tmdb_id"])
+        if nxt and d.get("id"):
+            out.append({**tmdb.compact(d, "tv"), "note": f"Next: S{nxt[0]} E{nxt[1]}", "progress": 0})
     return {"items": out[:24]}
 
 
@@ -660,7 +673,7 @@ UNIVERSES = {
     "cop-universe": {"name": "Cop Universe", "kw": [287118]},
     "lcu": {"name": "Lokesh Cinematic Universe", "kw": [352123]},
 }
-SEEN_SOURCES = {"watch", "seen", "rewatch", "favorite", "onboard", "rating", "progress"}
+SEEN_SOURCES = {"watch", "seen", "rewatch", "favorite", "onboard", "rating", "progress", "manual_progress"}
 
 
 def franchise_links(d):
@@ -816,3 +829,48 @@ async def person(pid: int, me=Depends(current)):
     return {"id": d["id"], "name": d.get("name"), "bio": d.get("biography") or "", "photo": d.get("profile_path"),
             "born": d.get("birthday"), "died": d.get("deathday"), "place": d.get("place_of_birth"),
             "known_for": "Director" if directing else (d.get("known_for_department") or "Acting"), "items": items}
+
+
+# ---------------------------------------------------------------- "which episode are you up to?"
+def saved_progress(user_id, tmdb_id):
+    r = db.one("SELECT detail FROM signals WHERE user_id=? AND media_type='tv' AND tmdb_id=? AND source='manual_progress'",
+               (user_id, tmdb_id))
+    m = re.fullmatch(r"S(\d+) E(\d+)", (r["detail"] if r else "") or "")
+    return {"season": int(m.group(1)), "episode": int(m.group(2))} if m else None
+
+
+async def next_for(user_id, tmdb_id):
+    """(season, episode) to watch next, given the last episode the person said they watched. None when finished or unset."""
+    p = saved_progress(user_id, tmdb_id)
+    if not p:
+        return None
+    d = await tmdb.details("tv", tmdb_id)
+    seasons = sorted([(s["season_number"], s.get("episode_count") or 0) for s in d.get("seasons") or [] if s.get("season_number")])
+    for n, count in seasons:
+        if n == p["season"] and p["episode"] < count:
+            return n, p["episode"] + 1
+        if n > p["season"] and count:
+            return n, 1
+    return None
+
+
+@router.post("/api/progress")
+async def set_progress(body: dict = Body(...), me=Depends(current)):
+    """Record the last episode watched of a series (episode 0 clears it)."""
+    try:
+        tid, season, episode = int(body.get("id")), int(body.get("season") or 0), int(body.get("episode") or 0)
+    except (TypeError, ValueError):
+        raise HTTPException(400, "Bad episode")
+    if season < 1 or episode < 1:
+        db.del_signal(me["user_id"], "tv", tid, "manual_progress")
+        db.bump(me["user_id"])
+        return {"ok": True, "next": None}
+    d = await tmdb.details("tv", tid)
+    total = sum(s.get("episode_count") or 0 for s in d.get("seasons") or [] if s.get("season_number"))
+    done = sum(s.get("episode_count") or 0 for s in d.get("seasons") or [] if 0 < s.get("season_number", 0) < season) + episode
+    # The further in they are, the stronger the sign they like it: one episode is a taste, a season is a commitment.
+    weight = min(0.85, 0.25 + 0.6 * (done / total if total else 0.3))
+    db.set_signal(me["user_id"], "tv", tid, "manual_progress", weight, f"S{season} E{episode}")
+    db.bump(me["user_id"])
+    nxt = await next_for(me["user_id"], tid)
+    return {"ok": True, "next": {"season": nxt[0], "episode": nxt[1]} if nxt else None}
