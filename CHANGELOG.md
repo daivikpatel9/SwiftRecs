@@ -1,10 +1,11 @@
 # Changelog
 
-## 0.2.4 - unreleased
+## 0.2.4 - 2026-11-30
 
 ### Added
 - **Open in Moonfin** on title pages. It uses Moonfin's `moonfin://item` link, so the title opens in the Moonfin app on
-  the same phone, tablet or computer, including titles that were in no library a moment ago.
+  the same phone, tablet or computer (Android, iOS, Windows, macOS, Linux), including titles that were in no library
+  a moment ago.
 
 ## 0.2.3 - 2026-11-30
 
