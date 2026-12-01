@@ -297,3 +297,4 @@ a.person { display: block; } a.person:hover .name { color: #ff6b72; } a.person i
 .watchlog input[type=date] { width: auto; padding: 7px 10px; background: #161616; border: 1px solid var(--line); border-radius: var(--r); color: inherit; color-scheme: dark; }
 .activity li { align-items: center; } .activity li button { padding: 4px; margin-left: 6px; }
 .setcount label { display: flex; align-items: center; gap: 8px; } .setcount input[type=number] { width: 76px; padding: 7px 10px; }
+.watchlog input[type=month] { width: auto; padding: 7px 10px; background: #161616; border: 1px solid var(--line); border-radius: var(--r); color: inherit; color-scheme: dark; }

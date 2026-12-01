@@ -889,6 +889,10 @@ async def log_play(body: dict = Body(...), me=Depends(current)):
         raise HTTPException(400, "Bad date")
     if ts > time.time() + 86400:
         raise HTTPException(400, "That date is in the future")
+    # Dates are entered by month, so two viewings in one month share a timestamp: nudge until it is free.
+    while db.one("SELECT 1 FROM plays WHERE user_id=? AND media_type=? AND tmdb_id=? AND season=0 AND episode=0 AND ts=?",
+                 (me["user_id"], mt, tid, ts)):
+        ts += 60
     db.run("INSERT OR IGNORE INTO plays(user_id, media_type, tmdb_id, season, episode, ts, source) VALUES(?,?,?,?,?,?,?)",
            (me["user_id"], mt, tid, 0, 0, ts, "manual"))
     db.set_signal(me["user_id"], mt, tid, "seen", 0.3)

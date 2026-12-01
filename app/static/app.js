@@ -36,6 +36,7 @@ const empty = (title, text) => h('div', { class: 'empty' }, h('b', {}, title), t
 const logo = () => { const m = CFG.name.match(/^(.*?)([A-Z][a-z]+)$/) || [0, CFG.name, '']; return h('span', { class: 'logo' }, m[1], h('em', {}, m[2])); };
 const go = (hash) => { location.hash = hash; };
 const day = (ts) => (typeof ts === 'number' && ts < 100000) ? 'date not recorded' : new Date(typeof ts === 'number' ? ts * 1000 : ts).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+const monthYear = (ts) => (typeof ts === 'number' && ts < 100000) ? 'date not recorded' : new Date(ts * 1000).toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
 const langName = (c) => CFG.languages[c] || (c || '').toUpperCase();
 const icon = (d) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24');
   s.innerHTML = `<path d="${d}" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`; return s; };
@@ -44,7 +45,7 @@ const IC = { check: 'M5 12.5l4.5 4.5L19 7.5', x: 'M6 6l12 12M18 6L6 18', play: '
 // ------------------------------------------------------------------ cards
 async function rate(it, value, source = 'thumb') { await api('/api/rate', { type: it.type, id: it.id, value, source }); }
 
-const TODAY = new Date().toISOString().slice(0, 10);
+const TODAY = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();   // local date, not UTC
 const unreleased = (it) => !!it.date && it.date > TODAY;
 function card(it, opts = {}) {
   const el = h('article', { class: 'card' });
@@ -395,21 +396,21 @@ async function viewTitle(type, id) {
   const paintWatch = () => {
     const isWhole = (pl) => pl.season === 0 && pl.episode === 0;
     const whole = x.plays.filter(isWhole), eps = x.plays.filter((pl) => !isWhole(pl));
-    const dateIn = h('input', { type: 'date', value: TODAY, max: TODAY });
+    const dateIn = h('input', { type: 'month', value: TODAY.slice(0, 7), max: TODAY.slice(0, 7), 'aria-label': 'Month watched' });
     const add = h('button', { onclick: async () => {
-      await api('/api/plays', { type: t.type, id: t.id, date: dateIn.value });
+      await api('/api/plays', { type: t.type, id: t.id, date: dateIn.value + '-01' });
       x = await api(`/api/title/${t.type}/${t.id}/extra`); seen = true; paint(); paintWatch(); toast('Viewing logged'); } }, t.type === 'tv' ? 'Log a full watch' : 'Log a watch');
     const line = (pl) => h('li', {}, h('b', {}, isWhole(pl) ? 'Watched' : (pl.season ? `S${pl.season} E${pl.episode}` : `Special ${pl.episode > 0 ? pl.episode : ''}`)), h('span', {}, pl.source === 'manual' ? 'added by you' : 'played in Remux'),
-      h('time', {}, day(pl.ts)), pl.source === 'manual' ? h('button', { class: 'ghost', title: 'Remove this entry', onclick: async () => {
+      h('time', {}, monthYear(pl.ts)), pl.source === 'manual' ? h('button', { class: 'ghost', title: 'Remove this entry', onclick: async () => {
         await api('/api/plays/remove', { id: pl.id }); x.plays = x.plays.filter((q) => q.id !== pl.id); paintWatch(); } }, icon(IC.x)) : null);
     const head = t.type === 'tv'
       ? (eps.length || whole.length ? `${eps.length} episode play${eps.length === 1 ? '' : 's'} logged` + (whole.length ? `, ${whole.length} full watch${whole.length === 1 ? '' : 'es'}` : '') : 'No viewings logged yet')
       : (whole.length ? `Watched ${whole.length} time${whole.length === 1 ? '' : 's'}` : 'No viewings logged yet');
     const known = whole.filter((pl) => pl.ts > 100000);
     const countIn = h('input', { type: 'number', min: 0, max: 500, value: whole.length, 'aria-label': 'Times watched' });
-    const lastIn = h('input', { type: 'date', max: TODAY, value: known.length ? new Date(known[0].ts * 1000).toISOString().slice(0, 10) : TODAY, 'aria-label': 'Last watched' });
+    const lastIn = h('input', { type: 'month', max: TODAY.slice(0, 7), value: known.length ? new Date(known[0].ts * 1000).toISOString().slice(0, 7) : TODAY.slice(0, 7), 'aria-label': 'Last watched' });
     const setBtn = h('button', { onclick: async () => {
-      try { const r = await api('/api/plays/set', { type: t.type, id: t.id, count: +countIn.value, last: lastIn.value });
+      try { const r = await api('/api/plays/set', { type: t.type, id: t.id, count: +countIn.value, last: lastIn.value + '-01' });
         x = await api(`/api/title/${t.type}/${t.id}/extra`); seen = r.count > 0 || seen; paint(); paintWatch();
         toast(r.count < +countIn.value || r.from_remux > +countIn.value ? `Remux already logged ${r.from_remux} viewings, so the total is ${r.count}` : 'Saved. Your picks will take this into account.');
       } catch (ex) { toast(ex.message, 5000); } } }, 'Save');
@@ -701,8 +702,8 @@ async function viewHistory() {
     if (filter === '#rewatched') {
       list.replaceChildren(...(re.items.length ? re.items.map((i) => h('a', { class: 'listrow', href: `#/title/${i.type}/${i.id}` },
         i.poster ? h('img', { src: IMG + 'w92' + i.poster, alt: '', loading: 'lazy' }) : h('span', { class: 'noimg' }),
-        h('span', { class: 'grow' }, h('b', {}, i.title), h('small', {}, i.note || i.dates.map(day).join('  ·  '))),
-        h('span', { class: 'tag' }, i.count ? `Watched ${i.count} times` : 'Series'), h('time', {}, day(i.last))))
+        h('span', { class: 'grow' }, h('b', {}, i.title), h('small', {}, i.note || [...new Set(i.dates.map(monthYear))].join('  ·  '))),
+        h('span', { class: 'tag' }, i.count ? `Watched ${i.count} times` : 'Series'), h('time', {}, monthYear(i.last))))
         : [empty('Nothing rewatched yet', 'When you watch something a second time in Remux, or log an extra viewing on its page, it appears here with every date.')]));
       return;
     }
