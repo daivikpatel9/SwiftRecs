@@ -2,8 +2,8 @@
 :root {
   --bg: #0f0f0f; --surface: #181818; --raised: #222222; --line: #303030;
   --text: #f2f0ea; --dim: #a09c92; --faint: #6d6a62;
-  --accent: #d81e28; --accent-ink: #fff; --good: #e2bd55; --bad: #8c8c8c;
-  --gold: #d9b24a; --gold-shine: linear-gradient(120deg, #8a6a1c 0%, #f7e29a 28%, #d9b24a 50%, #fff2bf 68%, #9c7a22 100%);
+  --accent: #d81e28; --accent-ink: #fff; --good: #f0b429; --bad: #8c8c8c;
+  --gold: #f0b429; --gold-shine: linear-gradient(120deg, #c9820a 0%, #ffd66b 30%, #f0b429 50%, #ffe7a3 70%, #d18f0f 100%);
   --r: 8px; --gutter: clamp(16px, 3.5vw, 48px);
 }
 * { box-sizing: border-box; }
@@ -243,3 +243,20 @@ input[type=text], input[type=password], input[type=search], input[type=number], 
 .card .art, .person img, .nophoto, .thumb { background-color: #1a1a1a; }
 .votes { background-color: rgba(15,15,15,.9); }
 .b-soon { background: #0f0f0f; }
+
+.moodgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px 28px; margin-top: 10px; }
+.moodform h2 { font-size: 22px; }
+.moodform .chips:not(.small) .chip { padding: 10px 18px; font-size: 15px; }
+
+
+/* ---- mostly red and black; warm gold only as an accent ---- */
+.tile b { background: none; -webkit-background-clip: border-box; background-clip: border-box; color: var(--text); }
+.rowhead h2::before { background: var(--accent); }
+.heroin h1 { background: none; -webkit-background-clip: border-box; background-clip: border-box; color: #fff; }
+header.top::after { background: linear-gradient(90deg, transparent, rgba(240,180,41,.5) 35%, rgba(255,231,163,.75) 50%, rgba(240,180,41,.5) 65%, transparent); }
+.hero::after { background: radial-gradient(ellipse 55% 50% at 80% 0%, rgba(255,205,110,.16), transparent 70%), radial-gradient(ellipse 34% 44% at 96% 6%, rgba(216,30,40,.2), transparent 70%); }
+.titlehero::before { background: radial-gradient(ellipse 55% 60% at 80% 0%, rgba(255,205,110,.13), transparent 70%); }
+.posterbox img { box-shadow: 0 0 0 1px rgba(240,180,41,.3), 0 18px 44px rgba(0,0,0,.8); }
+.b-like { background: #3d1418; color: #ffb9bd; } .rated-like .art { box-shadow: 0 0 0 2px #a3262d; }
+.b-love { color: #2b1a00; }
+.playbtn { border-color: rgba(255,255,255,.4); color: #fff; }

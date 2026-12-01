@@ -432,19 +432,50 @@ async function viewDiscover(mode = 'mood') {
     : empty('Nothing matched', 'Try loosening it a little.'));
   let form;
   if (mode === 'mood') {
-    const input = h('input', { type: 'text', class: 'big', placeholder: 'What are you in the mood for?', maxlength: 300 });
-    const run = async () => {
-      if (!input.value.trim()) return;
+    // Tap-to-build mood: every tap refreshes the results, ordered by the person's own taste.
+    const MOODS = [['Make me laugh', [35]], ['Edge of my seat', [53]], ['Scare me', [27]], ['Something moving', [18]], ['Mind-bending', [9648, 878]],
+      ['Romantic', [10749]], ['Big action', [28]], ['Crime and gangsters', [80]], ['Sci-fi', [878]], ['Fantasy', [14]], ['A good mystery', [9648]],
+      ['Adventure', [12]], ['True story', [36]], ['Family night', [10751]], ['Animated', [16]], ['Documentary', [99]]];
+    const year = new Date().getFullYear();
+    const GROUPS = [
+      ['What to watch', 'type', [['Anything', {}], ['A movie', { type: 'movie' }], ['A series', { type: 'tv' }]]],
+      ['How long', 'len', [['Any length', {}], ['Short (under 100 min)', { runtime_max: 100, type: 'movie' }], ['Under 2 hours', { runtime_max: 120, type: 'movie' }], ['Long and epic', { runtime_min: 150, type: 'movie' }]]],
+      ['From when', 'era', [['Any time', {}], ['Brand new', { year_from: year - 2 }], ['2010s', { year_from: 2010, year_to: 2019 }], ['2000s', { year_from: 2000, year_to: 2009 }], ['90s', { year_from: 1990, year_to: 1999 }], ['Classics', { year_to: 1989 }]]],
+      ['What kind', 'kind', [['Best for me', {}], ['Crowd favourites', { min_votes: 1500 }], ['Hidden gems', { max_votes: 2500, min_rating: 6.8 }], ['Critically loved', { min_rating: 7.6, min_votes: 300 }]]],
+    ];
+    const pick = { moods: new Set(), type: 0, len: 0, era: 0, kind: 0, langs: { ...Object.fromEntries(Object.keys(ME.langs || {}).map((l) => [l, 1])) } };
+    let seq = 0, timer;
+    const run = () => { clearTimeout(timer); timer = setTimeout(async () => {
+      const mine = ++seq;
+      const genres = [...new Set([...pick.moods].flatMap((i) => MOODS[i][1]))];
+      const f = { genres, match: pick.moods.size === 2 ? 'all' : 'any', sort: 'for_you', hide_seen: true,
+        langs: Object.keys(pick.langs).filter((l) => pick.langs[l]) };
+      for (const [, key, opts] of GROUPS) Object.assign(f, opts[pick[key]][1]);
+      if (pick.type) Object.assign(f, GROUPS[0][2][pick.type][1]);   // an explicit movie/series choice wins over a length default
       results.replaceChildren(spinner());
-      try { const r = await api('/api/mood', { text: input.value });
-        show(r.items, h('div', { class: 'understood' }, r.understood.length ? ['Looking for: ', r.understood.map((c) => h('span', { class: 'chip' }, c))]
-          : 'No specific mood recognised, so these are your best matches overall.'));
-      } catch (ex) { results.replaceChildren(empty('Could not search', ex.message)); }
-    };
-    form = h('form', { class: 'moodform', onsubmit: (e) => { e.preventDefault(); run(); } },
-      h('div', { class: 'moodrow' }, input, h('button', { class: 'primary', type: 'submit' }, 'Find something')),
-      h('div', { class: 'chips small' }, MOOD_EXAMPLES.map((ex) => h('button', { type: 'button', class: 'chip', onclick: () => { input.value = ex; run(); } }, ex))),
-      h('p', { class: 'hint' }, 'Describe it in your own words: a feeling, a genre, a theme, an era, a language or a length. Results are ordered by your taste and skip what you have seen.'));
+      try {
+        let { items } = await api('/api/filter', f);
+        if (items.length < 8 && f.match === 'all') ({ items } = await api('/api/filter', { ...f, match: 'any' }));
+        if (mine === seq) show(items);
+      } catch (ex) { if (mine === seq) results.replaceChildren(empty('Could not load picks', ex.message)); }
+    }, 250); };
+    const single = (key, opts) => h('div', { class: 'chips small' }, opts.map(([label], i) => {
+      const b = h('button', { type: 'button', class: 'chip' + (pick[key] === i ? ' s2' : ''), onclick: () => {
+        pick[key] = i; [...b.parentNode.children].forEach((c, j) => c.classList.toggle('s2', j === i)); run(); } }, label);
+      return b;
+    }));
+    const moodChips = h('div', { class: 'chips' }, MOODS.map(([label], i) => {
+      const b = h('button', { type: 'button', class: 'chip', onclick: () => {
+        pick.moods.has(i) ? pick.moods.delete(i) : pick.moods.add(i); b.classList.toggle('s2'); run(); } }, label);
+      return b;
+    }));
+    const langChips = chipSet(Object.entries(CFG.languages), pick.langs, (v) => (v ? 0 : 1));
+    langChips.classList.add('small'); langChips.addEventListener('click', run);
+    form = h('div', { class: 'moodform' }, h('h2', {}, 'What are you in the mood for?'), moodChips,
+      h('div', { class: 'moodgrid' }, GROUPS.map(([label, key, opts]) => h('div', { class: 'field' }, h('span', {}, label), single(key, opts))),
+        h('div', { class: 'field' }, h('span', {}, 'Language'), langChips)),
+      h('p', { class: 'hint' }, 'Tap as many moods as you like. Results update as you tap, are ordered by your taste, and skip what you have watched.'));
+    setTimeout(run, 0);
   } else {
     const f = { type: '', genres: {}, langs: {}, match: 'any', sort: 'for_you', hide_seen: true };
     const sel = (key, opts) => { const s = h('select', { onchange: () => (f[key] = s.value) }, opts.map(([v, l]) => h('option', { value: v }, l))); return s; };
