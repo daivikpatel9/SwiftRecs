@@ -332,7 +332,7 @@ async def webhook(request: Request, secret: str = ""):
 
 @app.get("/api/health")
 async def health():
-    return {"ok": True, "users": db.one("SELECT COUNT(*) c FROM users")["c"]}
+    return {"ok": True}
 
 
 app.include_router(extras.router)

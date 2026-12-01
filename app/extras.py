@@ -522,9 +522,12 @@ async def catalogs(me=Depends(current)):
 async def catalog_remux(view_id: str, page: int = 0, me=Depends(current)):
     if not re.fullmatch(r"[0-9a-fA-F-]{32,36}", view_id):
         raise HTTPException(404)
-    _, body = await remux.call("GET", "/Items", me["remux_token"], {
-        "ParentId": view_id, "Recursive": "true", "IncludeItemTypes": "Movie,Series", "Fields": "ProviderIds",
-        "StartIndex": max(0, page) * PAGE, "Limit": PAGE, "EnableTotalRecordCount": "true"})
+    try:
+        _, body = await remux.call("GET", "/Items", me["remux_token"], {
+            "ParentId": view_id, "Recursive": "true", "IncludeItemTypes": "Movie,Series", "Fields": "ProviderIds",
+            "StartIndex": max(0, page) * PAGE, "Limit": PAGE, "EnableTotalRecordCount": "true"})
+    except remux.RemuxError as e:
+        raise HTTPException(502, str(e))
     raw = (body or {}).get("Items") or []
     pairs = []
     for it in raw:

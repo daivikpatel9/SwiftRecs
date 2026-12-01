@@ -1,4 +1,7 @@
 FROM python:3.13-slim
+LABEL org.opencontainers.image.title="SwiftRecs"
+LABEL org.opencontainers.image.description="Personal recommendations and remote play for a Remux media server"
+LABEL org.opencontainers.image.source="https://github.com/daivikpatel9/SwiftRecs"
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 DATA_DIR=/data PORT=3233
 WORKDIR /srv
 COPY requirements.txt .

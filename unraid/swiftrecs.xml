@@ -8,9 +8,12 @@
   <Privileged>false</Privileged>
   <Support>https://github.com/daivikpatel9/SwiftRecs/issues</Support>
   <Project>https://github.com/daivikpatel9/SwiftRecs</Project>
-  <Overview>Personal recommendations for Remux. Sign in with your Remux account, build a taste profile, and play any recommended title on your devices.</Overview>
-  <Category>MediaApp:Video</Category>
+  <Overview>Personal recommendations, watch tracking and remote play for a Remux media server. Sign in with your Remux account, build a taste profile in a minute, and play any recommended title on your devices, even if it is in no library. After installing, open the WebUI and enter your Remux address, a Remux API key and a free TMDB API key on the setup screen.</Overview>
+  <Category>MediaApp:Video MediaApp:Other</Category>
   <WebUI>http://[IP]:[PORT:3233]/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/unraid/swiftrecs.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/unraid/icon.png</Icon>
+  <ExtraParams>--restart=unless-stopped</ExtraParams>
   <Config Name="Web port" Target="3233" Default="3233" Mode="tcp" Description="Web interface" Type="Port" Display="always" Required="true" Mask="false">3233</Config>
-  <Config Name="Data" Target="/data" Default="/mnt/user/appdata/swiftrecs" Mode="rw" Description="Database and cache" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/swiftrecs</Config>
+  <Config Name="Data" Target="/data" Default="/mnt/user/appdata/swiftrecs" Mode="rw" Description="Database, cache and settings" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/swiftrecs</Config>
 </Container>

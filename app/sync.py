@@ -112,9 +112,9 @@ async def sync_user(user):
                 rows[(mt, tid, "watchlist")] = (0.4, time.time(), "")
 
         db.many("INSERT OR IGNORE INTO plays(user_id, media_type, tmdb_id, season, episode, ts, source) VALUES(?,?,?,?,?,?,?)", play_rows)
-        for r in db.q("SELECT tmdb_id, COUNT(*) n, MAX(ts) last FROM plays WHERE user_id=? AND media_type='movie' AND season=0 AND episode=0 "
-                      "GROUP BY tmdb_id HAVING n >= 2", (uid,)):
-            rows[("movie", r["tmdb_id"], "rewatch")] = (min(0.8, 0.4 + 0.1 * r["n"]), r["last"], f"watched {r['n']} times")   # came back to it: a strong like
+        for r in db.q("SELECT media_type, tmdb_id, COUNT(*) n, MAX(ts) last FROM plays WHERE user_id=? AND season=0 AND episode=0 "
+                      "GROUP BY media_type, tmdb_id HAVING n >= 2", (uid,)):   # films and whole-series watches alike
+            rows[(r["media_type"], r["tmdb_id"], "rewatch")] = (min(0.8, 0.4 + 0.1 * r["n"]), r["last"], f"watched {r['n']} times")   # came back to it: a strong like
 
         old = {(r["media_type"], r["tmdb_id"], r["source"]): round(r["weight"], 3) for r in db.q(
             "SELECT media_type, tmdb_id, source, weight FROM signals WHERE user_id=? AND source IN (%s)"

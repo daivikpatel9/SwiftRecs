@@ -1,42 +1,517 @@
 # SwiftRecs
 
-Personal recommendations for a [Remux](https://github.com/lostb1t/remux) server.
+SwiftRecs is a self-hosted companion web app for a [Remux](https://github.com/lostb1t/remux) media server.
+Remux is a Rust server with a Jellyfin-compatible API that streams through Stremio addons. SwiftRecs signs
+people in with their existing Remux accounts, reads their watch history, and gives each of them personal
+recommendations drawn from the whole TMDB catalogue, not just what is in a library. Any title it shows can
+be started on one of that person's Remux devices, even when the title is in no library.
 
-- Sign in with your existing Remux username and password. No separate accounts.
-- Build a taste profile in a minute: languages, moods, and titles you loved or disliked.
-- Watch history, favourites and watchlist are read from Remux for every user and keep the profile current.
-- Recommendations come from the whole TMDB catalogue, not just your libraries.
-- "Play on..." starts a title on any of your active Remux devices, even if it is in no library:
-  SwiftRecs asks Remux to look the title up through its metadata addons and plays the result.
+It is a single Docker container: a Python (FastAPI) server, a SQLite database and a plain JavaScript page.
+
+What it does:
+
+- Signs people in with their Remux username and password. There are no separate accounts.
+- Builds a taste profile from a short setup (languages, moods, titles rated) plus everything Remux knows
+  about what each person watched, favourited, rated or put on their watchlist.
+- Recommends films and series from TMDB, explains each pick ("Because you liked ...", "Start of ...") and
+  keeps the mix of languages close to what the person actually watches.
+- Starts any title on an active Remux device ("Play on...") or opens it in the Remux web player.
+- Tracks new episodes, franchise sequels and rewatches, and shows simple viewing statistics.
 
 SwiftRecs never changes Remux catalogs, addons, collections or settings.
 
-## Install on Unraid
+Status: first release (0.1.0). Read [Known limitations](#known-limitations-and-status) before relying on it.
+
+## Screenshots
+
+| | |
+|---|---|
+| ![Home: picks for you](docs/screenshots/home.jpg) Home, with a featured pick and personal rows | ![Title page](docs/screenshots/title.jpg) Title page, with play, rating and trailer |
+| ![Discover by mood](docs/screenshots/discover.jpg) Discover by mood | ![Franchise in watch order](docs/screenshots/franchise.jpg) A universe in watch order |
+| ![Your stuff](docs/screenshots/your-stuff.jpg) Your stuff: franchises you follow | ![Person page](docs/screenshots/person.jpg) Director and actor pages |
+
+Posters and photos shown are supplied by TMDB.
+
+## Contents
+
+- [Features](#features)
+- [How recommendations work](#how-recommendations-work)
+- [How SwiftRecs talks to Remux](#how-swiftrecs-talks-to-remux)
+- [Install](#install)
+- [Updating, data and backup](#updating-data-and-backup)
+- [Privacy](#privacy)
+- [Known limitations and status](#known-limitations-and-status)
+- [Development](#development)
+- [Licence](#licence)
+- [Credits](#credits)
+
+## Features
+
+### Sign-in and setup
+
+- **First-run setup screen.** Until SwiftRecs is configured, opening it shows a setup form: Remux address,
+  Remux API key, TMDB API key, and an optional address for reaching Remux from outside your home. "Test and
+  save" checks that Remux accepts the key and that TMDB accepts its key before anything is stored.
+- **Sign in with Remux credentials.** The password is passed to Remux once and never stored. SwiftRecs keeps
+  the Remux access token it gets back and sets its own session cookie (HTTP-only, valid for a year).
+- **Admin = Remux admin.** Anyone who is an administrator in Remux is an administrator in SwiftRecs. There is
+  no separate role management.
+
+### Taste profile
+
+A three-step setup runs the first time someone signs in (skipped if Remux already holds enough history):
+
+1. **Languages.** Tap a language once for "sometimes" or twice for "a lot". Sixteen languages are offered:
+   English, Hindi, Tamil, Telugu, Malayalam, Kannada, Bengali, Marathi, Punjabi, Korean, Japanese, Spanish,
+   French, German, Italian and Chinese.
+   **Dubbed content.** Say whether you watch dubs (and in which languages). With dubs on, titles from any
+   original language are penalised much less.
+2. **Mood groups.** Pick any of fourteen groups such as "Edge-of-seat thrillers", "Feel-good comedy" or
+   "True stories & history", each shown with three example posters in your languages.
+3. **Rate titles you have seen.** Well-known titles in your languages and moods, with **Loved it**, **Liked
+   it**, **It was fine**, **Not for me** or **Haven't seen**. A search box finds anything else. After a few
+   loves, "Show me more" mixes in titles similar to them.
+
+Later, the **My taste** page shows your language mix and genre scores, lists what you loved, liked and
+rejected, and lets you rate more titles, revisit languages and moods, or rebuild your picks. **Rate from my
+history** lists everything you watched in Remux (or marked as watched) that you have not rated yet.
+
+### Home tabs
+
+**For you**
+
+- **Continue watching**, read live from Remux: unfinished films and episodes, the next episode of series in
+  progress, and series where you have told SwiftRecs which episode you are up to.
+- **Top movie picks for you** and **Top series picks for you**, with a large "Top pick" banner.
+- **Seen any of these?** A strip of titles to rate in place, so the profile keeps improving.
+- **Because you liked ...** rows (up to four) built around individual titles you liked.
+- **Worth a rewatch**: titles you clearly liked that fit your current taste and that you have not watched in
+  the last four months.
+- **Hidden gems**: highly rated, lesser-known titles that fit your genres.
+- **More in (language)** rows when two or more languages each make up a real share of your taste.
+- With no taste information at all, a single "Popular right now" row.
+
+**New releases**: new films and series from the last ten weeks in your languages, ordered by your taste, and
+films coming out in the next ten weeks sorted by date. With dubs on, releases in all languages are included.
+
+**Your stuff**: new episodes (last six weeks) of series you watch, the newest unseen film in each franchise
+you have started, earlier films you missed from those franchises, "Been a while" picks to revisit, upcoming
+episodes and sequels, your Remux watchlist, and chips linking to your franchises with "seen X of Y".
+
+**Trailers**: YouTube trailers for new releases, upcoming films and your top picks, played in an overlay.
+
+**Stats**: titles, films, series, episodes and hours watched, and your top genres, languages, decades, and
+the actors and directors you keep coming back to. Hours and episodes count only what was played in Remux.
+
+Cards in most rows have quick buttons: **Mark as watched** (hides the title without calling it a favourite)
+and **Not for me**.
+
+### Title pages
+
+- Backdrop, poster, year, runtime or season count, language, series status and network, TMDB score, genres.
+- **Play on...** lists your Remux devices that accept remote control and starts the title there.
+  For a series it starts on the episode after the one you said you are up to, otherwise on Remux's next-up
+  episode or the first unwatched one.
+- **Open in Remux** makes sure Remux knows the title and opens its page in the Remux web player.
+- **Mark as watched**, **Loved it**, **Liked it**, **Not for me**. Loving or liking an unwatched title also
+  marks it as watched.
+- **Trailer**, embedded.
+- **Your activity**: everything SwiftRecs knows about you and this title (watched in Remux, favourite,
+  rated, rewatched, your own ratings) with dates.
+- **Watch counter**: "How many times have you watched this?" with a minus/plus stepper and a month and year
+  picker for the last viewing. Viewings that came from Remux cannot be removed here. For series it counts
+  full watch-throughs, and episode plays logged from Remux are summarised.
+- **Which episode are you up to?** (series only): choose season and episode. This sets where Play starts,
+  puts the series in Continue watching, and counts as a like that grows the further in you are.
+- **Cast** (linking to people pages), director or creators, links to the franchise or shared universe the
+  title belongs to, and **More like this**.
+
+### People pages
+
+An actor's or director's photo, short biography, birth and death dates, and filmography (directing credits
+for directors, acting credits otherwise). Talk shows, news and "as themselves" appearances are left out.
+Sort by newest, oldest, most popular, highest rated or best for you; filter to films or series. Titles you
+have seen are badged.
+
+### Franchises and shared universes, in watch order
+
+Every TMDB film collection has a page listing all its films in release order, numbered, with your progress
+("7 of 12 watched"), a **Next up** badge and the number still to come. Tick a poster to mark it as watched.
+Long franchises are split into eras.
+
+Shared universes are defined in the code: Marvel Cinematic Universe (grouped by phase), DC Extended Universe,
+DC Universe, Star Wars, Wizarding World, Middle-earth, X-Men, MonsterVerse, Cop Universe and the Lokesh
+Cinematic Universe. Universe pages can include TV series, and larger ones can also be viewed grouped by film
+series.
+
+### Discover
+
+- **By mood**: tap moods ("Make me laugh", "Edge of my seat", "Mind-bending" and others), then narrow by
+  movie or series, length, era, kind ("Crowd favourites", "Hidden gems", "Critically loved") and language.
+  Results update on each tap, skip what you have watched, and are ordered by your taste.
+- **By filters**: type, sort (best for me, popular, highest rated, newest), year range, minimum rating,
+  length, genres (match any or all), original language, and "Hide what I have watched".
+
+Search in the header looks up any film or series on TMDB.
+
+### Catalogs
+
+- **Remux libraries** you can see in Remux (your own Remux permissions apply), shown as poster grids.
+- **Universes**, linking to the universe pages above.
+- **My lists**: add any public [MDBList](https://mdblist.com) list by its address. Lists are personal; only
+  the person who added a list sees it.
+
+### History
+
+Everything SwiftRecs knows about what you watched and rated, newest first, with a filter per source
+(watched in Remux, favourite, Remux watchlist, in progress, stopped early, rated in Remux, your feedback,
+marked as seen, episode you are up to, and so on). The **Rewatched** filter lists titles watched more than
+once with every known date, and series with episodes played more than once.
+
+### Admin panel
+
+For Remux administrators only:
+
+- The Remux connection, with **Change connection** (the setup form again; saved keys can be left blank to keep
+  them) and **Read history now**.
+- **Rebuild everyone's picks**, and the number of cached TMDB lookups.
+- The webhook address for instant updates, with how many events have arrived.
+- A table of every Remux user: role, taste setup state, titles watched, favourites, how many titles they
+  rated themselves, languages, when their history was last read, and **Reset taste** (clears what the
+  person told SwiftRecs; their Remux history is read again on the next sync).
+
+### Undo
+
+Marking a title as watched, "Not for me", and changing a rating all show a short message with an **Undo**
+button.
+
+## How recommendations work
+
+All of this lives in `app/engine.py`. Recommendations are rebuilt when a person's taste data changes, and
+otherwise cached for up to 12 hours.
+
+### 1. Signals
+
+Every piece of evidence about a person and a title is stored as a signal with a weight from -1 to 1.
+
+| Signal | Weight |
+| --- | --- |
+| Loved it / Liked it / It was fine / Not for me | 1.0 / 0.6 / 0.1 / -0.8 |
+| Marked as watched in SwiftRecs | 0.3 |
+| "Up to episode ..." (series) | 0.25 to 0.85, higher the further in |
+| Film watched in Remux | 0.7, or 0.9 if Remux shows more than one play |
+| Series watched in Remux | 0.2 + 0.07 per episode played, up to 0.9 |
+| Favourite in Remux | 1.0 |
+| On the Remux watchlist | 0.4 |
+| Rated in Remux | the Remux rating mapped onto -1..1 |
+| Film more than half watched | 0.3 |
+| Film stopped before halfway and not resumed for two weeks | -0.4 |
+| Rewatched (two or more logged viewings) | 0.4 + 0.1 per viewing, up to 0.8 |
+
+The signals for one title are combined into a single weight:
+
+- If the person rated it directly (in SwiftRecs or in Remux), the latest direct rating wins. A positive
+  rating gets +0.15 if the title is also a Remux favourite and +0.15 if it was rewatched.
+- Otherwise the signals are added up and capped to -1..1, then faded with age: half of the weight is kept
+  for good and the other half halves every year, so old viewing still counts. Direct ratings do not fade.
+
+Titles with a combined weight above 0.15 become positive seeds (up to 40), below -0.15 negative seeds (up to
+20). Anything the person has watched, rated or dismissed is never recommended.
+
+### 2. Taste summary
+
+- **Genre affinity**: each seed spreads its weight over its genres, every mood group picked adds 0.8 to its
+  genres, and the result is scaled so the strongest genre is 1. TV genres such as "Action & Adventure" are
+  folded into film genres so one profile covers both.
+- **Language share**: a blend of the languages the person chose and the languages of what they liked. While
+  they have fewer than five positive seeds the stated languages dominate; after that both count equally.
+
+### 3. Candidates
+
+- **TMDB recommendations** ("people who liked this also liked") for every positive seed, two pages for the
+  top 15 seeds. A candidate earns credit from each seed it appears under, more for higher-ranked appearances.
+  Recommendations for negative seeds subtract credit.
+- **Same-language thematic neighbours** for the top 20 seeds: TMDB titles in the seed's original language
+  that share its keywords and first genre, rated at least 6.2. TMDB's audience data is thin for regional
+  cinema, so this keeps "Because you liked" useful for those titles.
+- **Discovery** in up to four of the person's main languages and four strongest genres, for films and series:
+  well-known titles rated 6.5 or more, and a separate "hidden gem" search for titles rated 7.2 or more with
+  a modest number of votes.
+
+### 4. Quality floor
+
+A candidate must have a poster, at least 30 votes, be released already, and have a shrunk rating of at
+least 6.35. The shrunk rating pulls a title's TMDB score towards 6.4 as if 300 extra votes had been cast,
+so a 9.0 from a dozen voters is not trusted like an 8.0 from thousands.
+
+### 5. Score
+
+```
+score = 1.0 x audience credit   (from step 3, scaled per films/series)
+      + 0.4 x genre fit
+      + 0.25 x quality          (shrunk rating around 6.4)
+      + language term           (up to +0.3 for your main language;
+                                 -0.25 for a language you do not watch, only -0.05 with dubs on)
+```
+
+### 6. Franchise watch order
+
+Among the top films, entries of the same TMDB collection are collapsed to one card:
+
+- For a story told in order, the first film, or the next one you have not seen
+  ("Start of ...", "Next for you in ...").
+- For franchises whose films stand on their own (a built-in list such as Mission: Impossible and James Bond,
+  or long action, thriller, crime, comedy or horror series), the strongest unseen film, leaning slightly
+  towards newer ones ("A high point of ... that works on its own").
+- Team-up films (Avengers, Justice League) are replaced by the first unseen film of their universe until
+  you have seen at least four films from it.
+
+Order is release order; there is no in-story chronology.
+
+### 7. Rows, language calibration and diversity
+
+The top picks rows are filled greedily from the best-scoring candidates. Each pick is penalised if its
+language would push that language's share of the row well past the person's own share, and if its main genre
+already appeared in the last four picks. "Because you liked" rows require a shared genre and a shrunk rating
+of at least 6.7 and prefer the seed's language. Each pick carries a short reason.
+
+The same scoring formula orders New releases and Discover results (when sorted "best for me"), and is the
+"Best for me" sort on people pages.
+
+### Not included yet
+
+A collaborative model trained on MovieLens data is planned. The code has a hook for it (`collab_extra`), but
+the model is **not included** in this release and the hook currently adds nothing.
+
+## How SwiftRecs talks to Remux
+
+SwiftRecs uses Remux's Jellyfin-compatible API.
+
+**Reading.** With the Remux API key, SwiftRecs lists Remux users and reads each user's played films, played
+episodes, part-watched films, favourites, watchlist and ratings. This runs for every user on start and then
+every 15 minutes, so recommendations are ready the first time someone signs in. Titles are matched to TMDB
+by their TMDB id, or by IMDb id through TMDB. Remux only keeps the latest play date per title, so SwiftRecs
+records each new play date it sees to build a viewing history from installation onwards. Continue watching,
+the Catalogs page and device lists are read live with the signed-in person's own Remux token.
+
+**Titles that are in no library.** For "Play on..." and "Open in Remux", SwiftRecs:
+
+1. asks Remux whether it already knows the title by TMDB or IMDb id;
+2. if not, searches Remux by name (and by the original title for regional films), and picks the result
+   whose TMDB or IMDb id matches; an exact name and year match is used only when the result has no
+   conflicting id;
+3. opens that result once, which makes Remux store it, exactly as when a person opens a search result in a
+   Remux client. From then on the title has a permanent Remux id.
+
+**Remote play.** SwiftRecs lists active Remux sessions that support remote control (people see their own
+devices; administrators see everyone's), sends a "play now" command through the sessions API, and then
+watches the session for about 12 seconds to confirm that playback really started, because Remux accepts the
+command even when the device is not listening.
+
+**Optional webhook.** For immediate updates, add a webhook in the Remux dashboard for the `PlaybackStop` and
+`UserDataSaved` events, sending all properties as JSON, to:
+
+```
+http://SWIFTRECS-HOST:3233/webhook/remux?secret=SECRET
+```
+
+The full address, including the secret, is shown on the Admin page. The secret is generated on first start
+and kept in the `webhook_secret` file in the data folder. Each event triggers an immediate re-read of that
+user's history and is logged; a film played to the end twice or more counts as a rewatch.
+
+**What it changes.** Apart from signing users in and out, opening a searched title once (above) and sending
+play commands, SwiftRecs only reads. It never changes Remux catalogs, addons, collections or settings.
+
+## Install
+
+You need a running Remux server, a Remux API key (create one in the Remux dashboard under API keys) and a free
+TMDB API key (the v3 key from your TMDB account settings).
+
+### Unraid
+
+Using the template file:
 
 1. Copy `unraid/swiftrecs.xml` to `/boot/config/plugins/dockerMan/templates-user/` on the server.
-2. Docker tab, Add Container, choose the SwiftRecs template.
-3. Apply. Only a port and a data folder are needed.
-4. Open `http://SERVER-IP:3233` and enter your Remux address, a Remux API key and a free TMDB key on the setup screen.
+2. In the Docker tab choose **Add Container** and pick the SwiftRecs template.
+3. Apply.
 
-## Run anywhere with Docker
+Or manually with **Add Container**:
+
+| Setting | Value |
+| --- | --- |
+| Repository | `ghcr.io/daivikpatel9/swiftrecs:latest` |
+| Port | container port `3233` (TCP), host port of your choice |
+| Path | container path `/data`, host path e.g. `/mnt/user/appdata/swiftrecs` |
+
+Then open `http://SERVER-IP:3233`.
+
+### Docker
 
 ```
-docker run -d --name swiftrecs -p 3233:3233 -v /path/to/data:/data ghcr.io/daivikpatel9/swiftrecs:latest
+docker run -d --name swiftrecs \
+  -p 3233:3233 \
+  -v /path/to/swiftrecs-data:/data \
+  --restart unless-stopped \
+  ghcr.io/daivikpatel9/swiftrecs:latest
 ```
 
-## Optional: instant updates and rewatch tracking
+Images are published to `ghcr.io/daivikpatel9/swiftrecs` with the tag `latest` and a version tag (for
+example `0.1.0`). The image has a built-in health check on `/api/health`.
 
-History is read from Remux every 15 minutes. For immediate updates, add a webhook in the Remux
-dashboard for the PlaybackStop and UserDataSaved events, sending all properties as JSON to
-`http://SWIFTRECS-IP:3233/webhook/remux?secret=SECRET`. The secret is in the `webhook_secret`
-file in the data folder.
+### First-run setup
+
+Open the web interface. The setup screen asks for:
+
+| Field | Notes |
+| --- | --- |
+| Remux address | The address SwiftRecs uses to reach Remux, e.g. `http://REMUX-HOST:PORT`. `http://` is added if left out. |
+| Remux API key | Lets SwiftRecs read watch history for every user. |
+| TMDB API key | The free v3 key. Supplies posters, details, recommendations and discovery. |
+| Remux address from outside your home | Optional. Used for "Open in Remux" links. Defaults to the Remux address. |
+
+"Test and save" checks both keys. After that, everyone signs in with their Remux username and password.
+Until setup is complete the form is open to anyone who can reach the port; afterwards only Remux
+administrators can change it (Admin, Change connection).
+
+### Optional environment variables
+
+None are required. The connection settings entered on the setup screen are stored in the database and take
+precedence; the matching environment variables are only used while a setting is empty.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `REMUX_URL` | | Remux address |
+| `REMUX_EXTERNAL_URL` | `REMUX_URL` | Remux address used for "Open in Remux" links |
+| `REMUX_API_KEY` | | Remux API key |
+| `TMDB_API_KEY` | | TMDB v3 API key |
+| `SYNC_MINUTES` | `15` | How often Remux history is read for all users |
+| `WEBHOOK_SECRET` | generated | Fixed webhook secret instead of the generated one |
+| `APP_NAME` | `SwiftRecs` | Name shown in the interface |
+| `PORT` | `3233` | Port the server listens on inside the container |
+| `DATA_DIR` | `/data` in the image | Where the database and webhook secret are kept |
+
+## Updating, data and backup
+
+**Updating.** Pull the new image and recreate the container (on Unraid, update it from the Docker tab).
+Your data stays in `/data`. Cached recommendations are rebuilt after every restart, and browsers are
+told to re-check the page files, so a new version shows up straight away.
+
+**Data.** Everything lives in the `/data` folder:
+
+- `swiftrecs.db`, a single SQLite database (with its `-wal` and `-shm` companion files while running);
+- `webhook_secret`.
+
+**Backup.** Stop the container and copy the `/data` folder. Copying only `swiftrecs.db` while the container is
+running may miss recent changes that are still in the `-wal` file.
+
+## Privacy
+
+**Stored in `/data`:**
+
+- Connection settings, including the Remux API key and the TMDB key, in plain text in the database.
+- For each Remux user: id, name, admin flag, chosen languages, dub preference and mood groups.
+- Sign-in sessions, each holding the person's Remux access token. Passwords are never stored.
+- Taste signals (watched, favourites, ratings, feedback) and the viewing log, keyed by TMDB id.
+- Webhook events, including a copy of each event payload (up to 4,000 characters).
+- Personal MDBList list addresses, a cache of TMDB responses, cached recommendations and an IMDb-to-TMDB id map.
+
+**What leaves the server:**
+
+- **TMDB** (`api.themoviedb.org`): requests for title details, recommendations, discovery, search and
+  keywords, sent with your TMDB key. Requests carry title ids (including IMDb ids read from Remux), search
+  text typed in SwiftRecs and filter values; no user names or account details.
+- **MDBList** (`mdblist.com`): only if someone adds a list; the server fetches that public list.
+- **Remux**: only the server you configured.
+
+**What each viewer's browser loads from elsewhere:**
+
+- Poster, backdrop and profile images from `image.tmdb.org`.
+- Trailers as YouTube embeds from `www.youtube-nocookie.com`, and trailer thumbnails from `i.ytimg.com`
+  when a title has no backdrop.
+
+There is no analytics or telemetry in the code.
+
+## Known limitations and status
+
+- **Remote play to a real device has not been verified end to end.** The play command and its confirmation
+  check are implemented, but have not been confirmed on a physical TV or phone app.
+- **The container has been built but mainly exercised as a plain Python process** during development.
+- **The phone layout has only been lightly checked.**
+- **Mood search is rule-based, not AI.** The Discover mood options map to genres, length, era and rating
+  filters.
+- **Franchise order is release order.** There is no in-story chronology.
+- **Rewatch history from before installation cannot be recovered.** Remux keeps only the latest play date, so
+  rewatches are counted from the day SwiftRecs starts watching (and more reliably with the webhook). Earlier
+  viewings can be added by hand with the watch counter on a title page.
+- **No collaborative model yet.** See [Not included yet](#not-included-yet).
+- **One SwiftRecs session per person.** Signing in on a second browser signs the first one out, because Remux
+  replaces the token for the SwiftRecs device. Signing out ends all of that person's SwiftRecs sessions.
+- **Setup is open until it is done.** Complete the first-run setup right after starting the container.
+- Only titles that Remux can find through its metadata sources can be played; if Remux cannot find a title,
+  "Play on..." and "Open in Remux" report that.
+- Built-in shared universes and the list of stand-alone franchises are fixed in the code.
 
 ## Development
 
+Requirements: Python 3.12 or newer.
+
 ```
 pip install -r requirements.txt
-cp .env.example .env   # fill in
+cp .env.example .env    # fill in REMUX_URL, REMUX_API_KEY and TMDB_API_KEY
 python -m uvicorn app.main:app --port 3233
 ```
 
-This product uses the TMDB API but is not endorsed or certified by TMDB.
+In development the `.env` file in the project root is read on start (set `NO_DOTENV=1` to skip it) and data
+is kept in `./data`. The interface is at `http://127.0.0.1:3233`.
+
+Two helper scripts in `scripts/` read their settings from `.env`. Both expect `TEST_USER` and `TEST_PASS` for
+a throwaway Remux test account:
+
+- `scripts/live_check.py` runs read-only checks against the Remux server: server info, users, history depth,
+  the shape of played items, test sign-in, searching titles that are probably in no library, and active
+  sessions. With `--resolve` it also opens one searched title, which makes Remux store that title's
+  metadata.
+- `scripts/e2e_test.py` runs against a locally running SwiftRecs (default `http://127.0.0.1:3233`, or pass a
+  base address). It signs in as the test account, fills in a taste profile through the same API the web
+  page uses, and prints the resulting recommendation rows. It changes that test account's taste profile.
+
+Building the image yourself:
+
+```
+docker build -t swiftrecs .
+```
+
+The GitHub workflow in `.github/workflows/docker.yml` builds and publishes the image when a version tag
+(`v*`) is pushed, or when run by hand.
+
+### Tech stack
+
+- Python, [FastAPI](https://fastapi.tiangolo.com/), Uvicorn, httpx
+- SQLite (WAL mode), one file
+- A single-page interface in plain JavaScript and CSS, with no build step
+- Docker image based on `python:3.13-slim`
+
+The app's own HTTP endpoints are listed in [docs/API.md](docs/API.md). Changes are recorded in
+[CHANGELOG.md](CHANGELOG.md).
+
+## Licence
+
+SwiftRecs is released under the [MIT Licence](LICENSE).
+
+## Credits
+
+SwiftRecs stands on other people's work:
+
+- **[Remux](https://github.com/lostb1t/remux)** by lostb1t: the media server this is a companion for. SwiftRecs
+  talks to its public, Jellyfin-compatible API and contains none of its code.
+- **[TMDB](https://www.themoviedb.org/)**: all titles, posters, photos, credits, keywords, collections,
+  recommendations and trailer listings. This product uses the TMDB API but is not endorsed or certified by TMDB.
+- **[MDBList](https://mdblist.com/)**: the public lists people can add under Catalogs.
+- **YouTube**: trailers are embedded from YouTube and belong to their publishers.
+- **[Jellyfin](https://jellyfin.org/)**: the API design Remux implements, which makes companions like this possible.
+- **[FastAPI](https://fastapi.tiangolo.com/)**, **[Uvicorn](https://www.uvicorn.org/)**, **[HTTPX](https://www.python-httpx.org/)**
+  and **SQLite**: the software it is built with.
+
+Film, series and franchise names and artwork are the property of their respective owners.
+
+SwiftRecs was built with substantial help from an AI coding assistant (Claude), directed and tested by the author.

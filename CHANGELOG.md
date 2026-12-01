@@ -1,0 +1,67 @@
+# Changelog
+
+## 0.1.0 - 2026-11-30
+
+First release.
+
+### Setup and sign-in
+
+- First-run setup screen for the Remux address, Remux API key, TMDB API key and an optional external Remux
+  address; both keys are checked before saving.
+- Sign-in with Remux username and password; passwords are not stored.
+- Remux administrators are SwiftRecs administrators.
+- Connection settings stored in the database, with environment variables as fallbacks.
+
+### Taste profile
+
+- Three-step taste setup: languages (16, "sometimes" or "a lot"), dubbed-content preference, mood groups,
+  and rating titles as Loved / Liked / Fine / Not for me.
+- My taste page with language mix, genre scores and rated titles; "Rate from my history" for watched titles
+  not yet rated.
+- Watch history, favourites, watchlist, ratings and part-watched films read from Remux for every user every
+  15 minutes, plus an optional Remux webhook for immediate updates.
+- Per-play viewing log, rewatch detection, a watch counter with month and year picker, and
+  "Which episode are you up to?" for series.
+
+### Recommendations
+
+- Candidates from TMDB recommendations for each liked title, same-language thematic neighbours via TMDB
+  keywords, and discovery by language and genre.
+- Scoring by audience overlap, genre fit, shrunk rating and language, with a quality floor.
+- Language-calibrated, genre-diverse re-ranking of the top rows.
+- Franchise watch-order logic: start of a series or the next unseen film; stand-alone franchises lead with a
+  strong entry; team-up films wait for their universe.
+- A short reason on every pick.
+
+### Pages
+
+- Home tabs: For you (Continue watching, top picks, "Seen any of these?", Because you liked, Worth a rewatch,
+  Hidden gems, per-language rows), New releases, Your stuff, Trailers, Stats.
+- Title pages with Play on..., Open in Remux, ratings, trailer, activity, watch counter, cast, similar titles
+  and franchise links.
+- People pages with filmography, sorting and filtering.
+- Franchise and shared-universe pages in release order with progress tracking.
+- Discover by mood options or by filters.
+- Catalogs: Remux libraries, shared universes and personal MDBList lists.
+- History with per-source filters and a Rewatched view.
+- Admin panel: connection, manual history sync, rebuild picks, webhook address, per-user overview and taste
+  reset.
+- Undo for marking as watched, "Not for me" and rating changes.
+
+### Remux integration
+
+- Titles not in any library are found through Remux search (matched by TMDB or IMDb id) and opened once so
+  Remux stores them.
+- Remote play to Remux devices through the sessions API, with a check that playback started.
+- Read-only otherwise: no changes to Remux catalogs, addons, collections or settings.
+
+### Packaging
+
+- Single Docker image `ghcr.io/daivikpatel9/swiftrecs` with a health check; all data in one SQLite file
+  under `/data`.
+- Unraid template in `unraid/swiftrecs.xml`.
+- GitHub workflow that publishes the image for version tags.
+
+### Not included yet
+
+- A MovieLens-trained collaborative model (a hook exists in the engine, but no model ships).

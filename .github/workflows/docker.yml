@@ -1,7 +1,8 @@
 name: Build image
+# Images are published for releases only: push a version tag (v1.2.3), or run this workflow by hand.
 on:
   push:
-    branches: [main]
+    tags: ["v*"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -16,8 +17,16 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/daivikpatel9/swiftrecs
+          tags: |
+            type=raw,value=latest
+            type=semver,pattern={{version}}
       - uses: docker/build-push-action@v6
         with:
           context: .
           push: true
-          tags: ghcr.io/daivikpatel9/swiftrecs:latest
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
