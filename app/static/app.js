@@ -60,6 +60,25 @@ function card(it, opts = {}) {
     h('div', { class: 'sub' }, opts.note || [it.year, it.type === 'tv' ? 'Series' : 'Movie'].filter(Boolean).join(' · ')));
   return el;
 }
+const RATED = { love: 'Loved', like: 'Liked', ok: 'Fine', no: 'No' };
+function rateCard(it, onChange) {
+  let state = null;
+  const set = async (value) => {
+    votes.remove();
+    const was = state; state = value === 'clear' ? null : value;
+    if (onChange) onChange(was, state);
+    el.className = 'card ' + (state ? 'rated-' + state : '');
+    art.querySelector('.badge')?.remove();
+    if (state) art.append(h('span', { class: 'badge b-' + state }, RATED[state]));
+    await rate(it, value, 'onboard');
+  };
+  const btn = (label, v) => h('button', { onclick: (e) => { e.stopPropagation(); set(v); } }, label);
+  const votes = h('div', { class: 'votes' }, btn('Loved it', 'love'), btn('Liked it', 'like'), btn('It was fine', 'ok'), btn('Not for me', 'no'), btn("Haven't seen", 'clear'));
+  // Here a tap means "rate this", not "open the title page".
+  const el = card(it, { quick: false, onclick: () => { if (!art.querySelector('.votes')) art.append(votes); } });
+  const art = el.querySelector('.art');
+  return el;
+}
 const rowEl = (row, opts) => h('section', { class: 'row' },
   h('div', { class: 'rowhead' }, h('h2', {}, row.title), row.subtitle ? h('span', {}, row.subtitle) : null),
   h('div', { class: 'strip' }, row.items.map((it) => card(it, typeof opts === 'function' ? opts(it) : opts))));
@@ -202,23 +221,7 @@ async function viewOnboarding(step = 1) {
     const grid = h('div', { class: 'grid' });
     const search = h('input', { type: 'search', placeholder: 'Search for any movie or series you love...' });
     const more = h('button', { onclick: () => load() }, 'Show me more');
-    const ratable = (it) => {
-      let state = null;
-      const set = async (value) => {
-        votes.remove(); if (!state && value !== 'clear') count++; if (state && value === 'clear') count--;
-        state = value === 'clear' ? null : value; paintCount();
-        el.className = 'card ' + (state ? 'rated-' + state : '');
-        art.querySelector('.badge')?.remove();
-        if (state) art.append(h('span', { class: 'badge b-' + state }, { love: 'Loved', ok: 'Fine', no: 'No' }[state]));
-        await rate(it, value, 'onboard');
-      };
-      const btn = (label, v) => h('button', { onclick: (e) => { e.stopPropagation(); set(v); } }, label);
-      const votes = h('div', { class: 'votes' }, btn('Loved it', 'love'), btn('It was fine', 'ok'), btn('Not for me', 'no'), btn("Haven't seen", 'clear'));
-      // Here a tap means "rate this", not "open the title page".
-      const el = card(it, { quick: false, onclick: () => { if (!art.querySelector('.votes')) art.append(votes); } });
-      const art = el.querySelector('.art');
-      return el;
-    };
+    const ratable = (it) => rateCard(it, (was, now) => { if (!was && now) count++; if (was && !now) count--; paintCount(); });
     const load = async () => {
       more.disabled = true;
       const { items, rated } = await api('/api/onboarding/titles');
@@ -260,6 +263,13 @@ async function viewHome(tab = 'foryou', refresh = false) {
           h('div', { class: 'actions' }, h('button', { class: 'primary', onclick: () => go(`#/title/${hero.type}/${hero.id}`) }, 'View details'),
             h('span', { class: 'why' }, hero.why || '')))),
         ...rows.map((r) => rowEl(r)));
+      api('/api/onboarding/titles').then(({ items }) => {
+        if (items.length < 6 || !body.isConnected) return;
+        const strip = h('div', { class: 'strip' }, items.slice(0, 24).map((it) => rateCard(it)));
+        const section = h('section', { class: 'row' }, h('div', { class: 'rowhead' }, h('h2', {}, 'Seen any of these?'),
+          h('span', {}, 'Tap a poster to rate it. Every rating sharpens your picks.')), strip);
+        (body.querySelectorAll('.row')[1] || body.lastChild).after(section);
+      }).catch(() => {});
     } else if (tab === 'new') {
       const { rows } = await api('/api/new');
       body.replaceChildren(...(rows.length ? rows.map((r) => rowEl(r, (it) => (r.id === 'coming' ? { note: day(it.date), quick: false } : {})))
@@ -328,17 +338,22 @@ async function viewTitle(type, id) {
   const facts = [t.year, t.type === 'tv' ? (t.seasons ? `${t.seasons} season${t.seasons > 1 ? 's' : ''}` : 'Series') : (t.runtime ? `${Math.floor(t.runtime / 60)}h ${t.runtime % 60}m` : 'Movie'),
     langName(t.lang), x.status && t.type === 'tv' ? x.status : null, x.networks?.join(', ')].filter(Boolean);
   const src = Object.keys(t.mine);
-  let liked = (t.mine.thumb ?? t.mine.onboard) > 0.5, disliked = (t.mine.thumb ?? t.mine.onboard) < 0;
+  const cur0 = t.mine.thumb ?? t.mine.onboard;
+  let mine = cur0 == null ? null : cur0 >= 0.8 ? 'love' : cur0 >= 0.5 ? 'like' : cur0 < 0 ? 'no' : null;
   let seen = src.some((s) => ['seen', 'watch', 'rewatch'].includes(s));
-  const bSeen = h('button', {}), bUp = h('button', {}), bDown = h('button', {});
+  const bSeen = h('button', {}), bLove = h('button', {}, 'Loved it'), bLike = h('button', {}, 'Liked it'), bDown = h('button', {}, 'Not for me');
   const paint = () => {
     bSeen.textContent = seen ? 'Watched' : 'Mark as watched'; bSeen.className = seen ? 'on' : '';
-    bUp.textContent = liked ? 'Loved' : 'More like this'; bUp.className = liked ? 'on good' : '';
-    bDown.textContent = 'Not for me'; bDown.className = disliked ? 'on bad' : '';
+    bLove.className = mine === 'love' ? 'on good' : ''; bLike.className = mine === 'like' ? 'on good' : ''; bDown.className = mine === 'no' ? 'on bad' : '';
   };
   bSeen.onclick = async () => { if ('watch' in t.mine) return toast('This comes from your Remux history'); seen = !seen; await rate(it, seen ? 'seen' : 'unseen'); paint(); };
-  bUp.onclick = async () => { liked = !liked; disliked = false; await rate(it, liked ? 'love' : 'clear'); paint(); toast(liked ? 'Your picks will lean this way' : 'Feedback removed'); };
-  bDown.onclick = async () => { disliked = !disliked; liked = false; await rate(it, disliked ? 'no' : 'clear'); paint(); toast(disliked ? 'Got it - fewer like this' : 'Feedback removed'); };
+  const vote = (value, msg) => async () => {
+    mine = mine === value ? null : value;
+    await rate(it, mine || 'clear'); paint(); toast(mine ? msg : 'Rating removed');
+  };
+  bLove.onclick = vote('love', 'Your picks will lean this way');
+  bLike.onclick = vote('like', 'Noted - a mild nudge in this direction');
+  bDown.onclick = vote('no', 'Got it - fewer like this');
   paint();
   const panel = h('div', { class: 'devicepanel' });
   const label = { watch: 'Watched in Remux', favorite: 'Favourite in Remux', watchlist: 'On your Remux watchlist', progress: 'In progress', abandon: 'Stopped early',
@@ -355,7 +370,7 @@ async function viewTitle(type, id) {
         h('div', { class: 'actions' },
           h('button', { class: 'primary', onclick: () => showDevices(t, panel) }, 'Play on...'),
           h('button', { onclick: (e) => openInRemux(t, e.currentTarget) }, 'Open in Remux'),
-          x.trailer ? h('button', { onclick: () => playTrailer(x.trailer, t.title) }, 'Trailer') : null, bSeen, bUp, bDown),
+          x.trailer ? h('button', { onclick: () => playTrailer(x.trailer, t.title) }, 'Trailer') : null, bSeen, bLove, bLike, bDown),
         panel, h('p', { class: 'overview' }, t.overview || 'No description available.'),
         h('dl', { class: 'credits' }, t.directors.length ? [h('dt', {}, t.type === 'tv' ? 'Created by' : 'Director'), h('dd', {}, t.directors.join(', '))] : null,
           x.collection ? [h('dt', {}, 'Part of'), h('dd', {}, x.collection)] : null))),
@@ -519,7 +534,7 @@ async function viewTaste() {
   const meter = (label, v) => h('div', { class: 'meter' }, h('span', {}, label),
     h('span', { class: 'track' }, h('i', { class: v < 0 ? 'neg' : '', style: `width:${Math.round(Math.min(1, Math.abs(v)) * 100)}%` })),
     h('span', { class: 'dim' }, Math.round(v * 100) + '%'));
-  const loved = p.titles.filter((t) => t.weight >= 0.8), no = p.titles.filter((t) => t.weight < 0);
+  const loved = p.titles.filter((t) => t.weight >= 0.8), likedOnes = p.titles.filter((t) => t.weight >= 0.5 && t.weight < 0.8 && ['onboard', 'thumb'].includes(t.source)), no = p.titles.filter((t) => t.weight < 0);
   main.replaceChildren(h('div', { class: 'pad' },
     h('h1', { class: 'pagetitle' }, `${ME.name}'s taste`),
     h('p', { class: 'dim' }, `${p.profile.liked || 0} liked and ${p.profile.disliked || 0} disliked titles shape your picks.` +
@@ -530,6 +545,7 @@ async function viewTaste() {
       h('div', { class: 'panel' }, h('h3', {}, 'Language mix'), p.profile.languages?.length ? p.profile.languages.map((l) => meter(l.name, l.share)) : h('p', { class: 'dim' }, 'Not set yet')),
       h('div', { class: 'panel' }, h('h3', {}, 'Genres'), p.profile.genres?.length ? p.profile.genres.slice(0, 12).map((g) => meter(g.name, g.score)) : h('p', { class: 'dim' }, 'Not enough data yet'))),
     loved.length ? rowEl({ title: 'Loved', items: loved }, { quick: false }) : null,
+    likedOnes.length ? rowEl({ title: 'Liked', items: likedOnes }, { quick: false }) : null,
     no.length ? rowEl({ title: 'Not for you', items: no }, { quick: false }) : null));
 }
 

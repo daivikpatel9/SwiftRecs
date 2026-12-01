@@ -28,6 +28,15 @@ async def lifespan(app):
 app = FastAPI(title=config.APP_NAME, lifespan=lifespan, docs_url=None, redoc_url=None)
 
 
+@app.middleware("http")
+async def fresh_pages(request: Request, call_next):
+    """Make browsers re-check the page files, so an updated container never shows a stale interface."""
+    response = await call_next(request)
+    if not request.url.path.startswith(("/api", "/webhook")):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
 def current(request: Request):
     sid = request.cookies.get(COOKIE)
     row = db.one("SELECT s.user_id, s.remux_token, u.name, u.is_admin, u.onboarded, u.langs, u.groups, u.dub "
@@ -159,7 +168,7 @@ async def set_groups(body: dict = Body(...), me=Depends(current)):
 @app.get("/api/onboarding/titles")
 async def onboarding_titles(me=Depends(current)):
     rated = db.q("SELECT media_type, tmdb_id, weight, ts FROM signals WHERE user_id=? ORDER BY ts", (me["user_id"],))
-    liked = [(r["media_type"], r["tmdb_id"]) for r in rated if r["weight"] >= 0.8]
+    liked = [(r["media_type"], r["tmdb_id"]) for r in rated if r["weight"] >= 0.55]
     exclude = [(r["media_type"], r["tmdb_id"]) for r in rated]
     langs = sorted(json.loads(me["langs"] or "{}").items(), key=lambda x: -x[1])
     items = await engine.onboarding_titles([l for l, _ in langs], json.loads(me["groups"] or "[]"), liked, exclude)
@@ -168,11 +177,11 @@ async def onboarding_titles(me=Depends(current)):
 
 @app.post("/api/rate")
 async def rate(body: dict = Body(...), me=Depends(current)):
-    """value: love | ok | no | clear.  source: onboard (taste setup) or thumb (feedback on a recommendation)."""
+    """value: love | like | ok | no | clear.  source: onboard (taste setup) or thumb (feedback on a recommendation)."""
     mt, tid = key_of(body)
     source = "thumb" if body.get("source") == "thumb" else "onboard"
     value = body.get("value")
-    weights = {"love": 1.0, "ok": 0.25, "no": -0.8}
+    weights = {"love": 1.0, "like": 0.6, "ok": 0.1, "no": -0.8}  # "ok" = seen it, no strong feeling either way
     if value in ("seen", "unseen"):  # "I have already watched this": hide it without calling it a favourite
         if value == "seen":
             db.set_signal(me["user_id"], mt, tid, "seen", 0.3)
