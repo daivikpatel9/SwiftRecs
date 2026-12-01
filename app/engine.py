@@ -51,6 +51,12 @@ EPISODIC = ("mission: impossible", "james bond", "dhoom", "golmaal", "housefull"
             "indiana jones", "die hard", "mad max", "predator", "final destination", "conjuring", "pink panther",
             "singham", "hera pheri", "dabangg", "tiger", "jack reacher", "jack ryan")
 
+# TMDB keywords that describe how a title was made or sold rather than what it is about.
+DULL_KEYWORDS = {"based on novel or book", "duringcreditsstinger", "aftercreditsstinger", "woman director", "sequel", "remake",
+                 "based on comic", "based on true story", "anime", "based on manga", "based on video game", "based on play or musical",
+                 "based on short story", "reboot", "spin off", "based on young adult novel", "miniseries", "based on tv series",
+                 "live action remake", "black and white", "independent film", "3d", "imax", "female protagonist", "male protagonist"}
+
 EXPLICIT = ("thumb", "onboard", "rating")          # what the person told us directly
 HIDE_SOURCES = ("watch", "thumb", "onboard", "favorite", "rating", "abandon", "rewatch", "progress", "seen", "manual_progress", "netflix")
 YEAR = 365 * 86400
@@ -213,6 +219,74 @@ async def build(user_id, force=False):
             cand.setdefault((it["type"], it["id"]), it)
             gem_keys.add((it["type"], it["id"]))
 
+    # --- more ways in, all learned from the person's own likes ---------------------
+    # Themes (recurring TMDB keywords), people (directors and actors who keep turning up), genre blends, what the
+    # wider audience is watching this week, and what they have been into lately.
+    kw_w, kw_n, kw_name = Counter(), Counter(), {}
+    dir_w, dir_n, act_w, act_n, person_name = Counter(), Counter(), Counter(), Counter(), {}
+    pair_w, pair_n = Counter(), Counter()
+    for k, sg in pos:
+        d = det_by_key.get(k) or {}
+        kws = d.get("keywords") or {}
+        for kw in (kws.get("keywords") or kws.get("results") or []):
+            if kw["name"].lower() not in DULL_KEYWORDS:
+                kw_w[kw["id"]] += sg["eff"]
+                kw_n[kw["id"]] += 1
+                kw_name[kw["id"]] = kw["name"]
+        credits = d.get("credits") or {}
+        for person in (credits.get("cast") or [])[:4]:
+            act_w[person["id"]] += sg["eff"]
+            act_n[person["id"]] += 1
+            person_name[person["id"]] = person["name"]
+        for person in credits.get("crew") or []:
+            if person.get("job") == "Director":
+                dir_w[person["id"]] += sg["eff"]
+                dir_n[person["id"]] += 1
+                person_name[person["id"]] = person["name"]
+        gs = sorted(set(fold(info.get(k, {}).get("genres"))))
+        for i in range(len(gs)):
+            for j in range(i + 1, len(gs)):
+                pair_w[(gs[i], gs[j])] += sg["eff"]
+                pair_n[(gs[i], gs[j])] += 1
+    need = 3 if len(pos) >= 12 else 2
+    themes = [kid for kid, _ in kw_w.most_common(15) if kw_n[kid] >= need][:2]
+    directors = [pid for pid, _ in dir_w.most_common(6) if dir_n[pid] >= 2][:2]
+    actors = [pid for pid, _ in act_w.most_common(10) if act_n[pid] >= need and pid not in directors][:2]
+    blends = [pr for pr, _ in pair_w.most_common(6) if pair_n[pr] >= need][:2]
+
+    kw_lists = await asyncio.gather(*[tmdb.discover(mt, pages=1, with_keywords=str(kid), sort_by="vote_count.desc",
+                                                    **{"vote_average.gte": 6.3}) for kid in themes for mt in ("movie", "tv")])
+    people_raw = await asyncio.gather(*[tmdb.get(f"/person/{pid}/combined_credits", {}, ttl=7 * tmdb.DAY)
+                                        for pid in directors + actors])
+    trend_raw = await asyncio.gather(tmdb.get("/trending/movie/week", {}, ttl=6 * 3600), tmdb.get("/trending/tv/week", {}, ttl=6 * 3600))
+
+    def take(items):
+        keys = []
+        for it in items:
+            if it.get("id") and it.get("poster"):
+                cand.setdefault((it["type"], it["id"]), it)
+                keys.append((it["type"], it["id"]))
+        return keys
+    theme_rows = [(kid, take(kw_lists[2 * i] + kw_lists[2 * i + 1])) for i, kid in enumerate(themes)]
+    people_rows = []
+    for pid, raw in zip(directors + actors, people_raw):
+        directing = pid in directors
+        credits = [x for x in raw.get("crew") or [] if x.get("job") == "Director"] if directing else [
+            x for x in raw.get("cast") or [] if not set(x.get("genre_ids") or []) & {10767, 10763, 10764}
+            and "self" not in (x.get("character") or "").lower()]
+        people_rows.append((pid, directing, take([tmdb.compact(x, x.get("media_type")) for x in credits
+                                                  if x.get("media_type") in ("movie", "tv")])))
+    trend_keys = take([tmdb.compact(x, mt) for mt, body in zip(("movie", "tv"), trend_raw) for x in body.get("results") or []])
+    # What the last few weeks point to, kept separate from long-term taste.
+    recent_cut = time.time() - 45 * 86400
+    recent_seeds = [(k, sg) for k, sg in pos if sg["ts"] >= recent_cut]
+    recent_collab = defaultdict(float)
+    if 2 <= len(recent_seeds) <= 0.6 * len(pos):   # only meaningful when "lately" differs from "always"
+        for (k, sg), recs in zip(pos, rec_lists):
+            if sg["ts"] >= recent_cut:
+                for rank, it in enumerate(recs):
+                    recent_collab[(it["type"], it["id"])] += sg["eff"] / (1 + rank / 10)
+
     for k in hidden:
         cand.pop(k, None)
     # Quality floor: weakly rated or barely voted titles never reach a row.
@@ -355,9 +429,34 @@ async def build(user_id, force=False):
     if has_taste:
         add("top-movies", "Top movie picks for you", rerank(movies, 30))
         add("top-tv", "Top series picks for you", rerank(shows, 30))
+
+        def fit_of(k):   # how well a title's genres match the person's taste, -1..1
+            gs = fold(cand[k]["genres"])
+            return sum(genre_aff.get(g, 0) for g in gs) / len(gs) if gs else 0
+
+        def extra(row_id, title, keys, subtitle, why, floor=0.0, n=24, order=None):
+            """A row built from its own candidate source, still ordered by the person's score and never repeating
+            what the rows above already show."""
+            keys = sorted({k for k in keys if k in cand and k not in used and scores[k] > floor},
+                          key=order or (lambda k: -scores[k]))[:n]
+            if len(keys) >= 6:
+                add(row_id, title, keys, subtitle, why=why)
+
+        if recent_collab:
+            extra("recent", "More like what you have watched lately", list(recent_collab), "Based on the last few weeks",
+                  "Fits what you have been watching lately", order=lambda k: -(recent_collab[k] + 0.3 * scores[k]))
+        extra("trending", "Trending and right for you", trend_keys, "Popular this week, kept only if it suits your taste",
+              "Trending this week", floor=0.2)
+        for kid, keys in theme_rows:
+            extra(f"theme-{kid}", kw_name[kid].title(), keys, "A theme that keeps turning up in what you like",
+                  f"You like stories about {kw_name[kid]}", floor=0.05)
+        for a, b in blends:
+            keys = [k for k in cand if {a, b} <= set(fold(cand[k]["genres"]))]
+            extra(f"blend-{a}-{b}", f"{GENRES[a]} meets {GENRES[b]}", keys, "A mix you keep coming back to",
+                  f"Your kind of {GENRES[a].lower()} and {GENRES[b].lower()}", floor=0.25)
         shown_seed = 0
         for (k, s), recs in zip(pos, rec_lists):
-            if shown_seed >= 4 or k not in info:
+            if shown_seed >= 2 or k not in info:
                 continue
             near = list(recs) + list(theme_by_seed.get(k, []))
             sg, sl = set(fold(info[k]["genres"])), info[k]["lang"]
@@ -372,6 +471,20 @@ async def build(user_id, force=False):
                 add(f"because-{k[0]}-{k[1]}", f"Because you liked {info[k]['title']}", keys,
                     why=f"Similar audiences to {info[k]['title']}")
                 shown_seed += 1
+        for pid, directing, keys in people_rows:
+            n = (dir_n if directing else act_n)[pid]
+            extra(f"person-{pid}", f"{'Directed by' if directing else 'Starring'} {person_name[pid]}", keys,
+                  f"You liked {n} of their titles", f"You liked {n} titles {'by' if directing else 'with'} {person_name[pid]}",
+                  floor=-0.2, n=20)
+        extra("acclaimed", "Critically acclaimed, picked for you",
+              [k for k in cand if quality(cand[k]) >= 7.7 and cand[k]["votes"] >= 800], "The best-reviewed titles that fit your taste",
+              "Among the best reviewed", floor=0.2)
+        # Something different: people with similar taste rate it, but it sits outside the genres or languages they
+        # usually choose. Kept short so it reads as a suggestion, not a mistake.
+        outside = [k for k in cand if collab[k] / cmax[k[0]] >= 0.15 and
+                   ((lang_share and cand[k]["lang"] not in lang_share) or fit_of(k) < 0.05)]
+        extra("different", "Something different", outside, "Outside your usual, but liked by people with your taste",
+              "A step outside your usual picks", floor=-0.4, n=16, order=lambda k: -collab[k] / cmax[k[0]])
         # Worth a rewatch: things they rated highly, not watched lately, that fit what they are into now.
         now = time.time()
         again = []

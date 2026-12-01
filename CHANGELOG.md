@@ -13,6 +13,10 @@
   in place of the missing section.
 
 ### Added
+- **More home rows learned from your taste**: trending titles that suit you, themes that recur in what you like
+  (for example "Investigation" or "Spy"), genre blends ("Thriller meets Crime"), directors and actors you keep
+  choosing, critically acclaimed picks, "More like what you have watched lately" and "Something different". Each
+  appears only when there is enough evidence for it. "Because you liked" is limited to two rows to make room.
 - **Import from Netflix**: upload your Netflix viewing-history file on the Imported page, review the matched titles,
   and import them as watched. Each person imports their own, and can remove the import again.
 - A **Troubleshooting** switch in the admin panel that lets admins see everyone's devices under "Play on..." for
