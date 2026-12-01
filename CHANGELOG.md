@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.1 - 2026-11-30
+
+### Added
+- Phone layout: a compact header, a bottom tab bar (Home, Discover, Catalogs, History, Me), full-width title-page
+  actions and larger touch targets.
+- Home-screen app support: web app manifest, icons, full-screen mode and spacing for the notch and home bar.
+
+### Fixed
+- Taste setup: answering "Yes" to dubbed content showed `[object HTMLParagraphElement]` instead of the language
+  choices.
+- Text fields no longer make iOS zoom in on focus.
+
 ## 0.1.0 - 2026-11-30
 
 First release.

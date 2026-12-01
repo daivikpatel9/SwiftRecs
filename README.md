@@ -20,7 +20,7 @@ What it does:
 
 SwiftRecs never changes Remux catalogs, addons, collections or settings.
 
-Status: first release (0.1.0). Read [Known limitations](#known-limitations-and-status) before relying on it.
+Status: early release (0.1.1). Read [Known limitations](#known-limitations-and-status) before relying on it.
 
 ## Screenshots
 
@@ -356,7 +356,7 @@ docker run -d --name swiftrecs \
 ```
 
 Images are published to `ghcr.io/daivikpatel9/swiftrecs` with the tag `latest` and a version tag (for
-example `0.1.0`). The image has a built-in health check on `/api/health`.
+example `0.1.1`). The image has a built-in health check on `/api/health`.
 
 ### First-run setup
 
@@ -436,7 +436,9 @@ There is no analytics or telemetry in the code.
 - **Remote play to a real device has not been verified end to end.** The play command and its confirmation
   check are implemented, but have not been confirmed on a physical TV or phone app.
 - **The container has been built but mainly exercised as a plain Python process** during development.
-- **The phone layout has only been lightly checked.**
+- **The phone layout is checked in a desktop browser emulating a phone, not on real devices.** It has a
+  bottom tab bar and can be added to the home screen as a full-screen app; offline use and notifications are
+  not included.
 - **Mood search is rule-based, not AI.** The Discover mood options map to genres, length, era and rating
   filters.
 - **Franchise order is release order.** There is no in-story chronology.
