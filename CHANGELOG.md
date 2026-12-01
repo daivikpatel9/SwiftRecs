@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.5 - unreleased
+## 0.2.5 - 2026-11-30
 
 ### Added
 - The admin panel shows which version is running and whether a newer one has been released.
