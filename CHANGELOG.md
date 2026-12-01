@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.6 - unreleased
+## 0.2.6 - 2026-11-30
 
 ### Added
 - Ratings on every poster and on the home banner: a star with the TMDB score, plus a tomato with the Rotten

@@ -20,7 +20,7 @@ What it does:
 
 SwiftRecs never changes Remux catalogs, addons, collections or settings.
 
-Status: early release (0.2.5). Read [Known limitations](#known-limitations-and-status) before relying on it.
+Status: early release (0.2.6). Read [Known limitations](#known-limitations-and-status) before relying on it.
 
 ## Screenshots
 
@@ -366,7 +366,7 @@ docker run -d --name swiftrecs \
 ```
 
 Images are published to `ghcr.io/daivikpatel9/swiftrecs` with the tag `latest` and a version tag (for
-example `0.2.5`). The image has a built-in health check on `/api/health`.
+example `0.2.6`). The image has a built-in health check on `/api/health`.
 
 ### First-run setup
 

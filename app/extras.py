@@ -1030,6 +1030,7 @@ async def outside_scores(d, budget=950):
 
 
 OMDB_SEM = asyncio.Semaphore(6)
+_omdb_paused_until = 0.0
 
 
 def _omdb_used(add=0):
@@ -1044,17 +1045,24 @@ def _omdb_used(add=0):
 
 
 async def _omdb(imdb, budget):
+    global _omdb_paused_until
     hit = db.cache_get("omdb:" + imdb, 7 * 86400)
     if hit is None:
-        if _omdb_used() >= budget:
-            return None   # out of lookups for today; cached titles keep working
+        if _omdb_used() >= budget or time.time() < _omdb_paused_until:
+            return None   # out of lookups for today, or the key was just refused; cached titles keep working
         import httpx
         try:
             async with OMDB_SEM, httpx.AsyncClient(timeout=10) as c:
                 r = await c.get("https://www.omdbapi.com/", params={"i": imdb, "apikey": settings.get("omdb_api_key")})
-            hit = r.json() if r.status_code == 200 else {}
+            hit = r.json()
         except (httpx.HTTPError, ValueError):
             return None   # try again next time rather than caching a failure
+        problem = (hit.get("Error") or "").lower()
+        if r.status_code != 200 or "api key" in problem or "limit" in problem:
+            # A rejected key or an exhausted daily allowance is not an answer about this title: remember nothing,
+            # and stop asking for ten minutes so a bad key is not hammered once per poster.
+            _omdb_paused_until = time.time() + 600
+            return None
         _omdb_used(1)
         db.cache_put("omdb:" + imdb, hit)
     if hit.get("Response") != "True":
@@ -1122,6 +1130,8 @@ async def admin_omdb(body: dict = Body(...), me=Depends(admin)):
         raise HTTPException(502, "Could not reach OMDb to check the key. Try again in a moment.")
     if data.get("Response") != "True":
         raise HTTPException(400, "OMDb did not accept that key" + (f": {data['Error']}" if data.get("Error") else ". Check it and try again."))
+    global _omdb_paused_until
+    _omdb_paused_until = 0.0
     settings.put({"omdb_api_key": key})
     db.run("DELETE FROM tmdb_cache WHERE key LIKE 'omdb:%'")   # forget earlier misses so scores appear straight away
     rt = next((x.get("Value") for x in data.get("Ratings") or [] if x.get("Source") == "Rotten Tomatoes"), None)
