@@ -140,7 +140,7 @@ const TODAY = (() => { const d = new Date(); return `${d.getFullYear()}-${String
 const unreleased = (it) => !!it.date && it.date > TODAY;
 function card(it, opts = {}) {
   const el = h('article', { class: 'card' });
-  if (unreleased(it)) opts = { ...opts, badge: 'Coming ' + new Date(it.date).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }), badgeCls: 'b-soon', quick: false };
+  if (unreleased(it)) opts = { ...opts, badge: 'Coming ' + new Date(it.date + 'T00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short' }), badgeCls: 'b-soon', quick: false };
   const putBack = (parent, next) => () => { (next && next.parentNode === parent) ? parent.insertBefore(el, next) : parent.append(el); };
   const quick = opts.quick === false ? null : h('div', { class: 'quick' },
     h('button', { class: opts.wanted ? 'on' : '', title: 'Watchlist', 'aria-label': 'Add to or remove from your watchlist', onclick: async (e) => {
@@ -208,7 +208,7 @@ const TABBAR = [['#/home', 'Home', 'M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 
   ['#/catalogs', 'Catalogs', 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z'],
   ['#/history', 'History', 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2'],
   ['#/profile', 'Me', 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0']];
-const NAV = [['#/home', 'Home'], ['#/discover', 'Discover'], ['#/catalogs', 'Catalogs'], ['#/watchlist', 'Watchlist'], ['#/history', 'History'], ['#/taste', 'My taste']];
+const NAV = [['#/home', 'Home'], ['#/discover', 'Discover'], ['#/releases', 'Releases'], ['#/catalogs', 'Catalogs'], ['#/watchlist', 'Watchlist'], ['#/history', 'History'], ['#/taste', 'My taste']];
 let HEAD = null;
 let SEARCHSEQ = 0;
 function buildHeader() {
@@ -234,7 +234,7 @@ function shell(...content) {
   const links = [...NAV, ...(ME?.is_admin ? [['#/admin', 'Admin']] : [])];
   const cur = location.hash || '#/home';
   HEAD.nav.replaceChildren(...links.map(([href, label]) => h('a', { href, class: cur.startsWith(href) ? 'on' : '' }, label)));
-  HEAD.tabbar.replaceChildren(...TABBAR.map(([href, label, d]) => h('a', { href, class: cur.startsWith(href) || (href === '#/profile' && ['#/admin', '#/taste', '#/preferences', '#/watchlist', '#/import'].some((x) => cur.startsWith(x))) ? 'on' : '' }, icon(d), h('span', {}, label))));
+  HEAD.tabbar.replaceChildren(...TABBAR.map(([href, label, d]) => h('a', { href, class: cur.startsWith(href) || (href === '#/home' && cur.startsWith('#/releases')) || (href === '#/profile' && ['#/admin', '#/taste', '#/preferences', '#/watchlist', '#/import'].some((x) => cur.startsWith(x))) ? 'on' : '' }, icon(d), h('span', {}, label))));
   HEAD.back.hidden = cur === '#/home' || cur.startsWith('#/home/') || cur === '#/';   // nothing to go back to from the start page
   if (!cur.startsWith('#/search') && document.activeElement !== HEAD.search) HEAD.search.value = '';
   const main = h('main', {}, content);
@@ -377,10 +377,11 @@ async function viewOnboarding(step = 1) {
 }
 
 // ------------------------------------------------------------------ home (tabs)
-const TABS = [['foryou', 'For you'], ['new', 'New releases'], ['following', 'Your stuff'], ['trailers', 'Trailers'], ['stats', 'Stats']];
+// "Release tracker" is its own page (#/releases); the tab is here so phones, whose bottom bar is full, can reach it.
+const TABS = [['foryou', 'For you'], ['new', 'New releases'], ['releases', 'Release tracker'], ['following', 'Your stuff'], ['trailers', 'Trailers'], ['stats', 'Stats']];
 async function viewHome(tab = 'foryou', refresh = false) {
   const body = h('div', {}, spinner());
-  shell(h('div', { class: 'tabs' }, TABS.map(([k, label]) => h('a', { href: '#/home/' + k, class: k === tab ? 'on' : '' }, label))), body);
+  shell(h('div', { class: 'tabs' }, TABS.map(([k, label]) => h('a', { href: k === 'releases' ? '#/releases' : '#/home/' + k, class: k === tab ? 'on' : '' }, label))), body);
   try {
     if (tab === 'foryou') {
       const { rows } = await api('/api/recs' + (refresh ? '?refresh=1' : ''));
@@ -879,6 +880,88 @@ async function viewDiscover(mode = 'mood') {
   shell(h('div', { class: 'pad' }, h('h1', { class: 'pagetitle' }, 'Discover'), tabs, form, results));
 }
 
+// ------------------------------------------------------------------ release tracker
+// Every new and upcoming film (or series premiere) in the person's languages, small ones included, by week.
+// Tracking a title puts it on the watchlist, so it stays here whatever the filters and shows up when it lands.
+const REL = { window: 'released', type: 'movie', size: 'all', sort: 'date', tracked: 0, langs: null };
+const REL_WEEK = 24;   // posters shown per week before "Show all"
+const shortDate = (iso) => new Date(iso + 'T00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+function relCard(it) {
+  const el = card(it, { note: [it.date ? shortDate(it.date) : 'Date not announced', it.why || langName(it.lang)].join(' · ') });
+  const art = el.querySelector('.art');
+  const bm = art.querySelector('.quick button');   // the poster's own watchlist button (released titles only)
+  const mark = h('span', { class: 'relmark' }, 'Tracked');
+  const btn = h('button', { type: 'button', class: 'trackbtn', 'aria-pressed': 'false' });
+  const paint = (on) => { it.tracked = on; btn.classList.toggle('on', on); btn.setAttribute('aria-pressed', String(on));
+    btn.textContent = on ? 'Tracked' : 'Track'; btn.title = on ? 'Stop tracking (removes it from your watchlist)' : 'Track this title (adds it to your watchlist)';
+    on ? art.append(mark) : mark.remove(); if (bm) bm.classList.toggle('on', on); };
+  const set = async (on) => {
+    try { await rate(it, on ? 'want' : 'unwant'); } catch (ex) { return toast(ex.message, 5000); }
+    paint(on);
+    toast(on ? `Tracking "${it.title}". It is on your watchlist.` : `Stopped tracking "${it.title}"`, 6000, ['Undo', async () => { await rate(it, on ? 'unwant' : 'want'); paint(!on); }]);
+  };
+  btn.addEventListener('click', (e) => { e.stopPropagation(); set(!it.tracked); });
+  // Keep the button and the poster's bookmark in step when the bookmark is used instead.
+  if (bm && 'MutationObserver' in window) new MutationObserver(() => { const on = bm.classList.contains('on'); if (on !== it.tracked) paint(on); })
+    .observe(bm, { attributes: true, attributeFilter: ['class'] });
+  paint(!!it.tracked);
+  el.append(btn);
+  return el;
+}
+async function viewReleases(win) {
+  if (win === 'released' || win === 'upcoming') REL.window = win;
+  if (!REL.langs) REL.langs = Object.fromEntries(Object.keys(ME.langs || {}).map((l) => [l, 1]));
+  const results = h('div', {}, spinner());
+  const tabs = h('div', { class: 'segmented' }, [['released', 'Just released'], ['upcoming', 'Coming up']].map(([k, l]) =>
+    h('a', { href: '#/releases/' + k, class: k === REL.window ? 'on' : '' }, l)));
+  let seq = 0;
+  const render = (r) => {
+    const langs = r.langs.map(langName).join(', ');
+    const what = { movie: 'films', tv: 'series premieres', both: 'films and series premieres' }[r.type] || 'films';
+    const intro = h('p', { class: 'dim relintro' }, REL.tracked
+      ? `${r.count} tracked title${r.count === 1 ? '' : 's'} ${r.window === 'upcoming' ? 'still to come' : 'released in the last 45 days'}.`
+      : `${r.count} ${what} in ${langs}, ${r.window === 'upcoming' ? 'out in the next 90 days' : 'released in the last 45 days'}${r.size === 'all' ? ', small ones included' : ''}.`
+        + (r.tracked_count ? ` ${r.tracked_count} tracked.` : ''));
+    const note = r.partial.length ? h('p', { class: 'moodnote' }, r.partial.map((p) =>
+      `${langName(p.lang)} has ${p.total.toLocaleString()} ${p.type === 'tv' ? 'series' : 'films'} in this window, more than can be listed. Shown: the latest, plus the most visited. `).join(''),
+      'Choose "Notable only" for a shorter list.') : null;
+    const weeks = r.groups.map((g) => {
+      const grid = h('div', { class: 'grid' }, g.items.slice(0, REL_WEEK).map(relCard));
+      const more = g.items.length > REL_WEEK ? h('div', { class: 'centerline' }, h('button', { type: 'button', onclick: (e) => {
+        grid.append(...g.items.slice(REL_WEEK).map(relCard)); e.currentTarget.parentNode.remove(); } }, `Show all ${g.items.length}`)) : null;
+      return h('section', { class: 'relweek' }, h('h2', { class: 'section' }, g.label, h('small', {}, `${g.items.length} title${g.items.length === 1 ? '' : 's'}`)), grid, more);
+    });
+    put(results, intro, note, weeks.length ? weeks : empty(REL.tracked ? 'Nothing tracked here yet' : 'Nothing found',
+      REL.tracked ? 'Use Track on any title to follow it until it comes out.' : 'Try another language or type.'));
+  };
+  const load = async () => {
+    const mine = ++seq;
+    put(results, spinner());
+    const q = new URLSearchParams({ window: REL.window, type: REL.type, size: REL.size, sort: REL.sort, tracked: String(REL.tracked),
+      langs: Object.keys(REL.langs).filter((l) => REL.langs[l]).join(',') });
+    try {
+      const r = await api('/api/releases?' + q);
+      if (mine === seq) render(r);
+    } catch (ex) { if (mine === seq) put(results, empty('Could not load releases', ex.message)); }
+  };
+  const single = (key, opts) => h('div', { class: 'chips small' }, opts.map(([label, v]) => {
+    const b = h('button', { type: 'button', class: 'chip' + (REL[key] === v ? ' s2' : ''), onclick: () => {
+      REL[key] = v; [...b.parentNode.children].forEach((c) => c.classList.toggle('s2', c === b)); load(); } }, label);
+    return b;
+  }));
+  const langChips = chipSet(Object.entries(CFG.languages), REL.langs, (v) => (v ? 0 : 1));
+  langChips.classList.add('small'); langChips.addEventListener('click', load);
+  const field = (label, el) => h('div', { class: 'field' }, h('span', {}, label), el);
+  const form = h('div', { class: 'moodgrid relfilters' },
+    field('Type', single('type', [['Movies', 'movie'], ['Series premieres', 'tv'], ['Both', 'both']])),
+    field('Size', single('size', [['All releases', 'all'], ['Notable only', 'notable']])),
+    field('Sort', single('sort', [['By date', 'date'], ['Best for me', 'score']])),
+    field('Show', single('tracked', [['Everything', 0], ['Tracked', 1]])),
+    field('Language', langChips));
+  shell(h('div', { class: 'pad' }, h('h1', { class: 'pagetitle' }, 'Releases'), tabs, form, results));
+  load();
+}
+
 // ------------------------------------------------------------------ catalogs
 async function viewCatalogs(kind, id) {
   const main = shell(spinner());
@@ -1331,6 +1414,18 @@ async function viewAdmin() {
           h('div', { class: 'switches' }, h('label', { class: 'switch' }, box, h('i', {}), h('span', {}, h('b', {}, "Show everyone's devices in \"Play on...\""),
             h('small', {}, mins ? `On. Switches itself off in about ${mins} minute${mins === 1 ? '' : 's'}.` : 'Off. Each person sees only their own devices. For testing remote play; turns itself off after an hour.')))));
       })(),
+      (() => {
+        const m = a.film_model || {}, info = m.info;
+        const sw = h('input', { type: 'checkbox', checked: !!(m.on && info), disabled: !info, onchange: async () => {
+          try { await api('/api/admin/film-model', { on: sw.checked }); toast(sw.checked ? "Film model on. Everyone's picks will rebuild." : "Film model off. Everyone's picks will rebuild.", 5000); }
+          catch (ex) { sw.checked = !sw.checked; toast(ex.message, 5000); } } });
+        return h('section', { class: 'statcard' }, h('header', {}, h('h3', {}, 'Trained film model')),
+          h('div', { class: 'switches' }, h('label', { class: 'switch' }, sw, h('i', {}), h('span', {}, h('b', {}, 'Use the trained film model for movie picks'),
+            h('small', {}, info ? `Learned from 32 million film ratings, covering ${info.films.toLocaleString()} films. Series and most films after 2023 are not affected.`
+              : 'No model file was found in this install, so picks use TMDB lists only.')))),
+          info ? h('p', { class: 'hint' }, `What it costs: about ${info.mb} MB of disk (already inside the image), about 1 MB of memory, and under a second added each time a person's picks are rebuilt. Nothing is trained on this server and nothing is sent anywhere. With it off, picks work as they did before 0.3.2.`) : null,
+          info ? h('p', { class: 'hint' }, 'Trained on the MovieLens 32M dataset from GroupLens Research (Harper and Konstan, 2015), for non-commercial use.') : null);
+      })(),
       box('SwiftRecs version', null,
         h('p', { class: 'versionline' }, h('b', {}, a.version), newer(a.latest, a.version)
           ? h('span', { class: 'role admin' }, `${a.latest} available`) : h('span', { class: 'role' }, a.latest ? 'Up to date' : 'Could not check for updates')),
@@ -1354,6 +1449,7 @@ function route(force) {
   if (page === 'discover') return viewDiscover(a || 'mood');
   if (page === 'catalogs') return viewCatalogs(a, b);
   if (page === 'watchlist') return viewWatchlist();
+  if (page === 'releases') return viewReleases(a);
   if (page === 'import') return viewImport();
   if (page === 'franchise' && a && b) return viewFranchise(a, b);
   if (page === 'person' && a) return viewPerson(a);

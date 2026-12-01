@@ -15,7 +15,9 @@ import math
 import time
 from collections import Counter, defaultdict
 
-from . import db, tmdb
+import sqlite3
+
+from . import config, db, settings, tmdb
 
 LANG_NAMES = {"en": "English", "hi": "Hindi", "ta": "Tamil", "te": "Telugu", "ml": "Malayalam", "kn": "Kannada",
               "bn": "Bengali", "mr": "Marathi", "pa": "Punjabi", "ko": "Korean", "ja": "Japanese", "es": "Spanish",
@@ -104,9 +106,63 @@ def quality(item):
     return (v * r + 300 * 6.4) / (v + 300)
 
 
-async def collab_extra(pos, neg):
-    """Hook for the MovieLens-trained model; returns {} until the model file exists."""
-    return {}
+# ---------------------------------------------------------------- trained film model (optional)
+# An item-to-item table trained offline on MovieLens ratings (EASE; see tools/train_ease.py): "liking film A raises
+# film B by w". It is read-only and tiny at run time: one indexed lookup per rebuild, no training on the server.
+# It knows films only (no series) and little after 2023, so TMDB's lists stay in use for everything it lacks.
+MODEL_FILES = ("ease-hybrid.sqlite", "ease-ml32m.sqlite")
+USE_MODEL = True          # tests switch this off to compare picks with and without the model
+_model = {"path": None, "items": frozenset()}
+
+
+def model_path():
+    for folder in (config.DATA_DIR / "model", config.ROOT / "model"):
+        for name in MODEL_FILES:
+            if (folder / name).is_file():
+                return folder / name
+    return None
+
+
+def model_info():
+    """What the admin page shows: which model is loaded, or None."""
+    path = model_path()
+    if not path:
+        return None
+    try:
+        con = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
+        meta = dict(con.execute("SELECT key, value FROM meta").fetchall())
+        con.close()
+    except sqlite3.Error:
+        return None
+    return {"file": path.name, "films": int(meta.get("items") or 0), "trained": meta.get("trained", ""),
+            "mb": round(path.stat().st_size / 1e6),
+            "source": meta.get("source", ""), "citation": meta.get("citation", "")}
+
+
+def model_scores(pos, neg):
+    """-> ({tmdb film id: score}, {film id: best seed key}, films the model knows) from the person's liked and
+    disliked films. Empty when there is no model file or none of their films are in it."""
+    path = model_path() if USE_MODEL and settings.flag("film_model", True) else None
+    if not path:
+        return {}, {}, frozenset()
+    try:
+        con = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
+        if _model["path"] != path:
+            _model.update(path=path, items=frozenset(r[0] for r in con.execute("SELECT DISTINCT src FROM sim")))
+        seeds = {k[1]: s["eff"] for k, s in pos + neg if k[0] == "movie" and k[1] in _model["items"]}
+        scores, best, lead = defaultdict(float), {}, {}
+        ids = list(seeds)
+        for i in range(0, len(ids), 400):
+            part = ids[i:i + 400]
+            for src, dst, w in con.execute(f"SELECT src, dst, w FROM sim WHERE src IN ({','.join('?' * len(part))})", part):
+                gain = seeds[src] * w          # a disliked film (negative eff) pushes its neighbours down
+                scores[dst] += gain
+                if gain > best.get(dst, 0):
+                    best[dst], lead[dst] = gain, ("movie", src)
+        con.close()
+    except sqlite3.Error:
+        return {}, {}, frozenset()
+    return dict(scores), lead, _model["items"]
 
 
 async def build(user_id, force=False):
@@ -201,8 +257,25 @@ async def build(user_id, force=False):
             if gain > best.get(ck, 0) and k in info:
                 best[ck], reason[ck] = gain, info[k]["title"]
     theme_by_seed = {k: recs for (k, _), recs in zip(pos[:20], theme_lists)}
-    for ck, extra in (await collab_extra(pos, neg)).items():
-        collab[ck] += extra
+    # Trained film model. In testing it found far more of people's hidden likes than TMDB's lists, and mixing the
+    # two only helped for films it has no ratings for. So: for films the model knows, its score leads and TMDB's
+    # list adds a little; films it does not know (new releases, most regional titles) and all series keep TMDB's.
+    m_scores, m_lead, m_items = model_scores(pos, neg)
+    model_used = 0
+    if m_scores and max(m_scores.values()) > 0:
+        missing = [fid for fid, v in sorted(m_scores.items(), key=lambda x: -x[1])[:220]
+                   if v > 0 and ("movie", fid) not in cand]
+        for d in await asyncio.gather(*[tmdb.details("movie", fid) for fid in missing]):
+            if d.get("id"):
+                cand.setdefault(("movie", d["id"]), tmdb.compact(d, "movie"))
+        t_max = max((v for k, v in collab.items() if k[0] == "movie"), default=0) or 1.0
+        m_max = max(m_scores.values())
+        for ck in [k for k in set(cand) | set(collab) if k[0] == "movie" and k[1] in m_items]:
+            m = m_scores.get(ck[1], 0.0) / m_max
+            collab[ck] = t_max * (m + 0.25 * collab.get(ck, 0.0) / t_max)
+            if m > 0.25 and m_lead.get(ck[1]) in info:
+                reason[ck] = info[m_lead[ck[1]]]["title"]
+            model_used += m > 0
 
     # Anime is a taste of its own, not a language: people who like it mostly do not watch other Japanese titles,
     # so it must not be judged by how much Japanese they watch. It is on when they chose it or liked a couple.
@@ -564,7 +637,7 @@ async def build(user_id, force=False):
         "sources": dict(Counter(src for s in sig.values() for src in s["sources"])),
     }
     top_c = sorted(((k, collab[k] / cmax[k[0]]) for k in cand), key=lambda x: -x[1])[:900]
-    model = {"genre_aff": {str(g): round(v, 3) for g, v in genre_aff.items()}, "lang_share": lang_share, "dub": dub_on, "anime": anime_on,
+    model = {"genre_aff": {str(g): round(v, 3) for g, v in genre_aff.items()}, "lang_share": lang_share, "dub": dub_on, "anime": anime_on, "trained": model_used,
              "collab": {f"{k[0]}:{k[1]}": round(c, 3) for k, c in top_c if c > 0.02}}
     result = {"rows": rows, "profile": profile, "built_at": time.time(), "model": model}
     db.run("INSERT OR REPLACE INTO rec_cache(user_id, sigver, body, ts) VALUES(?,?,?,?)",
@@ -592,6 +665,16 @@ async def onboarding_titles(langs, group_keys, liked, exclude):
                                          sort_by="vote_count.desc"))
     lists = await asyncio.gather(*jobs)
     near = await asyncio.gather(*[tmdb.recommendations(mt, tid) for mt, tid in liked[-6:]])
+    # With the trained film model, ask next about the films it thinks this person is most likely to know and like,
+    # judged from everything they have liked so far. Each answer then sharpens the picks far more than a random
+    # popular title would.
+    m_scores, _, _ = model_scores([(k, {"eff": 1.0}) for k in liked], [])
+    guess = [fid for fid, v in sorted(m_scores.items(), key=lambda x: -x[1]) if v > 0 and ("movie", fid) not in set(exclude)][:36]
+    gdets = await asyncio.gather(*[tmdb.details("movie", fid) for fid in guess])
+    guessed = [tmdb.compact(d, "movie") for d in gdets if d.get("id")]
+    if len(guessed) >= 6:
+        # The model's guesses lead (three slots a round); TMDB's weaker lists are kept only for liked series.
+        near = [guessed[i::3] for i in range(3)] + [lst for (mt, _), lst in zip(liked[-6:], near) if mt == "tv"]
     seen, out = set(exclude), []
     # Interleave so every language and the "more like your picks" titles all appear early.
     buckets = [list(l) for l in near] + [list(l) for l in lists]

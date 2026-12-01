@@ -93,6 +93,211 @@ async def new_releases(me=Depends(current)):
     return {"rows": [r for r in rows if r["items"]]}
 
 
+# ---------------------------------------------------------------- release tracker
+# Every new and upcoming release in the person's languages, small ones included: no vote or rating floor.
+# Dates are TMDB's primary release date (the first release anywhere) for films and the first air date for series.
+# Region release dates with a release type (theatrical / digital) were checked and left out: small Indian films
+# rarely carry a digital date, and "any release in the window" pulls in old films with a new streaming date.
+REL_TTL = 8 * 3600
+REL_BUDGET = 40          # TMDB requests per call at most (all are cached for REL_TTL)
+REL_PAST, REL_AHEAD = 45, 90
+TV_SKIP = "10763,10767"  # news and talk shows: daily programmes, not premieres
+
+
+def _week_label(monday, today):
+    this = today - timedelta(days=today.weekday())
+    diff = (monday - this).days // 7
+    if diff in (-1, 0, 1):
+        return ("Last week", "This week", "Next week")[diff + 1]
+    sunday = monday + timedelta(days=6)
+    end = f"{sunday.day} {sunday:%b}" + (f" {sunday.year}" if sunday.year != today.year else "")
+    return f"{monday.day}–{end}" if monday.month == sunday.month else f"{monday.day} {monday:%b} – {end}"
+
+
+def _tracked_keys(uid):
+    return [(r["media_type"], r["tmdb_id"]) for r in db.q(
+        "SELECT media_type, tmdb_id FROM signals WHERE user_id=? AND source IN ('want','watchlist') GROUP BY media_type, tmdb_id "
+        "ORDER BY MAX(ts) DESC", (uid,))]
+
+
+async def _release_links(uid):
+    """Why a release may matter: a new part of a film series the person liked, or the director / lead of titles they liked.
+    Built from what the recommender already fetched (its seed titles' details, collections and people), once per taste change."""
+    row = db.one("SELECT sigver FROM users WHERE id=?", (uid,))
+    key = f"rellinks:{uid}:{row['sigver'] if row else 0}"
+    hit = db.cache_get(key, 12 * 3600)
+    if hit is not None:
+        return hit
+    sig = engine.load_signals(uid)
+    pos = sorted([(k, s) for k, s in sig.items() if s["eff"] > 0.15], key=lambda x: -x[1]["eff"])[:40]   # the recommender's own seeds
+    dets = await asyncio.gather(*[tmdb.details(k[0], k[1]) for k, _ in pos])
+    colls, dir_w, dir_n, act_w, act_n, names = {}, Counter(), Counter(), Counter(), Counter(), {}
+    for (k, s), d in zip(pos, dets):
+        c = d.get("belongs_to_collection")
+        if c and c.get("id"):
+            colls.setdefault(c["id"], (c.get("name") or "").replace(" Collection", ""))
+        cr = d.get("credits") or {}
+        for p in (cr.get("cast") or [])[:3]:
+            act_w[p["id"]] += s["eff"]; act_n[p["id"]] += 1; names[p["id"]] = p["name"]
+        for p in [p for p in cr.get("crew") or [] if p.get("job") == "Director"] + list(d.get("created_by") or []):
+            dir_w[p["id"]] += s["eff"]; dir_n[p["id"]] += 1; names[p["id"]] = p["name"]
+    directors = [pid for pid, _ in dir_w.most_common(8) if dir_n[pid] >= 2][:3]
+    actors = [pid for pid, _ in act_w.most_common(10) if act_n[pid] >= 2 and pid not in directors][:3]
+    # Collections: read whatever is cached already, fetch at most six more.
+    cids = list(colls)
+    cached = {cid: db.cache_get(f"/collection/{cid}?", 7 * tmdb.DAY) for cid in cids}
+    missing = [cid for cid in cids if cached[cid] is None][:6]
+    for cid, body in zip(missing, await asyncio.gather(*[tmdb.get(f"/collection/{cid}", {}, ttl=7 * tmdb.DAY) for cid in missing])):
+        cached[cid] = body
+    people = await asyncio.gather(*[tmdb.get(f"/person/{pid}/combined_credits", {}, ttl=7 * tmdb.DAY) for pid in directors + actors])
+    links = {}
+    for cid in cids:
+        for part in (cached.get(cid) or {}).get("parts") or []:
+            links[f"movie:{part.get('id')}"] = f"New in {colls[cid]}"
+    for pid, raw in zip(directors + actors, people):
+        if pid in directors:
+            credits, why = [x for x in raw.get("crew") or [] if x.get("job") in ("Director", "Creator")], f"From {names[pid]}"
+        else:
+            credits, why = [x for x in raw.get("cast") or [] if (x.get("order") if x.get("order") is not None else 99) <= 2], f"With {names[pid]}"
+        for x in credits:
+            if x.get("media_type") in ("movie", "tv"):
+                links.setdefault(f"{x['media_type']}:{x['id']}", why)
+    db.cache_put(key, links)
+    return links
+
+
+async def _release_pool(types, langs, lo, hi, size, newest_first, budget):
+    """Fetch releases between two dates. For a language with few releases every page is read (sorted by date), so the
+    smallest titles are in; where there are more than the budget allows, the rest is filled by popularity, and the
+    language is reported as partial."""
+    combos = [(mt, l) for mt in types for l in langs]
+    if not combos:
+        return [], []
+
+    def base(mt, l):
+        dk = "primary_release_date" if mt == "movie" else "first_air_date"
+        p = {"with_original_language": l, f"{dk}.gte": lo.isoformat(), f"{dk}.lte": hi.isoformat()}
+        if mt == "tv":
+            p["without_genres"] = TV_SKIP
+        return p, dk
+
+    async def page(mt, l, sort, n):
+        p, dk = base(mt, l)
+        return await tmdb.get(f"/discover/{mt}", {**p, "sort_by": sort.replace("DATE", dk), "page": n, "include_adult": "false"}, ttl=REL_TTL)
+
+    used, raw, partial = 0, {c: [] for c in combos}, []
+    if size == "notable":
+        firsts = await asyncio.gather(*[page(mt, l, "popularity.desc", 1) for mt, l in combos])
+        used += len(combos)
+        seconds_for = [c for c, b in zip(combos, firsts) if (b.get("total_pages") or 0) > 1][:max(0, budget - used)]
+        seconds = await asyncio.gather(*[page(mt, l, "popularity.desc", 2) for mt, l in seconds_for])
+        for c, b in zip(combos, firsts):
+            raw[c] += b.get("results") or []
+        for c, b in zip(seconds_for, seconds):
+            raw[c] += [x for x in b.get("results") or [] if (x.get("vote_count") or 0) >= 10]
+        return raw, partial
+    order = "DATE.desc" if newest_first else "DATE.asc"
+    firsts = await asyncio.gather(*[page(mt, l, order, 1) for mt, l in combos])
+    used += len(combos)
+    need = {c: min(int(b.get("total_pages") or 0), 500) - 1 for c, b in zip(combos, firsts)}
+    for c, b in zip(combos, firsts):
+        raw[c] += b.get("results") or []
+    # Share what is left: languages that fit get all their pages, the rest split what remains.
+    left, plan = budget - used, {}
+    pending = sorted([c for c in combos if need[c] > 0], key=lambda c: need[c])
+    while pending:
+        share = left // len(pending)
+        c = pending.pop(0)
+        take = min(need[c], share)
+        plan[c] = take
+        left -= take
+    jobs, keys = [], []
+    for c, take in plan.items():
+        if take >= need[c]:
+            pages = [(order, n) for n in range(2, need[c] + 2)]
+        else:   # too many to read them all: the most visited ones in the window, on top of the latest page
+            partial.append({"type": c[0], "lang": c[1], "total": int(firsts[combos.index(c)].get("total_results") or 0)})
+            pages = [("popularity.desc", n) for n in range(1, take + 1)]
+        for sort, n in pages:
+            jobs.append(page(c[0], c[1], sort, n))
+            keys.append(c)
+    for c, b in zip(keys, await asyncio.gather(*jobs)):
+        raw[c] += b.get("results") or []
+    return raw, partial
+
+
+@router.get("/api/releases")
+async def releases(window: str = "released", type: str = "movie", size: str = "all", langs: str = "", sort: str = "date",
+                   tracked: int = 0, me=Depends(current)):
+    """New and upcoming releases, grouped by week. window: released | upcoming. type: movie | tv | both.
+    size: all (no popularity or vote floor; needs a poster and a date) | notable. langs: comma list, default the
+    person's own languages. sort: date | score (best for me, within each week). tracked=1: only titles on the watchlist."""
+    t0 = time.time()
+    uid = me["user_id"]
+    today = date.today()
+    upcoming = window == "upcoming"
+    lo, hi = (today + timedelta(days=1), today + timedelta(days=REL_AHEAD)) if upcoming else (today - timedelta(days=REL_PAST), today)
+    types = {"movie": ["movie"], "tv": ["tv"]}.get(type, ["movie", "tv"])
+    lang_list = [l for l in dict.fromkeys(x.strip() for x in langs.split(",")) if l in engine.LANG_NAMES][:5] or user_langs(me)[:5]
+    size = "notable" if size == "notable" else "all"
+
+    # Tracked titles: always shown when their date falls in the window, whatever the other filters say.
+    tkeys = [k for k in _tracked_keys(uid) if k[0] in types][:60]
+    tdets = await asyncio.gather(*[tmdb.details(mt, tid) for mt, tid in tkeys])   # month-long cache, shared with the watchlist
+    # Dates of recent or unreleased titles move, so those few are read again with a short cache.
+    fresh = [k for k, d in zip(tkeys, tdets) if d.get("id") and (d.get("release_date") or d.get("first_air_date") or "9999") >= (lo - timedelta(days=60)).isoformat()][:8]
+    fdets = dict(zip(fresh, await asyncio.gather(*[tmdb.get(f"/{mt}/{tid}", {}, ttl=12 * 3600) for mt, tid in fresh])))
+    tracked_items = []
+    for k, d in zip(tkeys, tdets):
+        d = fdets.get(k) or d
+        if d.get("id") and not d.get("adult"):
+            tracked_items.append(tmdb.compact(d, k[0]))
+    tracked_set = set(tkeys)
+
+    if tracked:
+        pool, partial = [], []
+    else:
+        raw, partial = await _release_pool(types, lang_list, lo, hi, size, not upcoming, REL_BUDGET - len(fresh))
+        pool = [tmdb.compact(x, c[0]) for c, lst in raw.items() for x in lst if x.get("id") and not x.get("adult")]
+    pool += tracked_items
+
+    def in_window(it):
+        d = it.get("date") or ""
+        if tracked and upcoming:
+            return not d or d >= lo.isoformat()      # every tracked title still to come, dates not yet known included
+        return bool(d) and lo.isoformat() <= d <= hi.isoformat()
+    items = [it for it in pool if it.get("poster") and in_window(it)]
+    items = await ranked(me, items, hide=False, limit=len(items) + 1, by_score=False)
+    links = await _release_links(uid)
+    seen = engine.hidden_keys(uid)
+    today_s = today.isoformat()
+    groups = {}
+    for it in items:
+        k = (it["type"], it["id"])
+        it.update({"released": bool(it["date"]) and it["date"] <= today_s, "tracked": k in tracked_set, "seen": k in seen,
+                   "why": links.get(f"{it['type']}:{it['id']}", "")})
+        if it["date"]:
+            d = date.fromisoformat(it["date"])
+            monday = d - timedelta(days=d.weekday())
+            gk, label = monday.isoformat(), _week_label(monday, today)
+        else:
+            gk, label = "tba", "Date not announced"
+        groups.setdefault(gk, {"key": gk, "label": label, "items": []})["items"].append(it)
+    for g in groups.values():
+        if sort == "score":
+            g["items"].sort(key=lambda x: -x["score"])
+        elif upcoming:   # soonest first; on the same day the better known title first
+            g["items"].sort(key=lambda x: (x["date"], -x["pop"]))
+        else:            # newest first
+            g["items"].sort(key=lambda x: (x["date"], x["pop"]), reverse=True)
+    out = sorted(groups.values(), key=lambda g: g["key"], reverse=not upcoming)
+    out.sort(key=lambda g: g["key"] == "tba")   # undated last
+    return {"window": "upcoming" if upcoming else "released", "from": lo.isoformat(), "to": hi.isoformat(), "type": type,
+            "size": size, "sort": "score" if sort == "score" else "date", "langs": lang_list, "count": len(items),
+            "tracked_count": sum(1 for it in items if it["tracked"]), "partial": partial, "groups": out,
+            "ms": int((time.time() - t0) * 1000)}
+
+
 # ---------------------------------------------------------------- things you follow
 @router.get("/api/tracking")
 async def tracking(me=Depends(current)):
@@ -504,6 +709,7 @@ async def admin_overview(request: Request, me=Depends(admin)):
             "version": config.VERSION, "latest": await latest_release(), "buttons": settings.buttons(),
             "has_omdb_key": bool(settings.get("omdb_api_key")), "has_mdblist_key": bool(settings.get("mdblist_api_key")),
             "all_devices_until": all_devices_until(),
+            "film_model": {"on": settings.flag("film_model", True), "info": engine.model_info()},
             "viewings": db.one("SELECT COUNT(*) c FROM plays")["c"],
             "last_sync": db.one("SELECT MAX(synced_at) m FROM users")["m"] or 0,
             "webhook": {"url": f"{base}/webhook/remux?secret={config.WEBHOOK_SECRET}", "events": events["c"], "last": events["last"]},
@@ -535,6 +741,14 @@ async def admin_sync(me=Depends(admin)):
 async def admin_rebuild(me=Depends(admin)):
     db.run("DELETE FROM rec_cache")
     return {"ok": True}
+
+
+@router.post("/api/admin/film-model")
+async def admin_film_model(body: dict = Body(...), me=Depends(admin)):
+    """Switch the bundled trained film model on or off for everyone. Picks are rebuilt either way."""
+    settings.put({"film_model": "1" if body.get("on") else "0"})
+    db.run("DELETE FROM rec_cache")
+    return {"ok": True, "on": settings.flag("film_model", True)}
 
 
 @router.post("/api/admin/reset-user")

@@ -521,3 +521,10 @@ a.user:hover { border-color: #3d3d3d; } a.user span { color: var(--text); font-s
 .moodcount { margin-left: 10px; font-size: 13px; font-weight: 500; color: var(--dim); }
 .chip:disabled { opacity: .35; cursor: not-allowed; }
 .moodsec { margin-bottom: 14px; }
+/* release tracker */
+.relfilters { margin: 0 0 8px; } .relintro { margin: 18px 0 0; font-size: 14px; }
+.relweek h2.section small { margin-left: 10px; color: var(--faint); font-weight: 500; }
+.relmark { position: absolute; right: 6px; bottom: 8px; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--accent); color: #fff; pointer-events: none; }
+.card .trackbtn { display: block; width: 100%; margin-top: 7px; padding: 5px 10px; font-size: 12.5px; font-weight: 550; color: var(--dim); }
+.card .trackbtn.on { border-color: var(--accent); color: #ff6b72; }
+@media (pointer: coarse) { .card .trackbtn { padding: 8px 10px; } }

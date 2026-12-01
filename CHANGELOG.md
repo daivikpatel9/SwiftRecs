@@ -3,12 +3,21 @@
 ## 0.3.2 - unreleased
 
 ### Added
+- **A trained film model**, included in the image. It is learned from the 32 million ratings in the MovieLens dataset
+  plus TMDB tags, and knows which films people tend to like together for about 12,600 films, including several
+  hundred Indian-language ones. For films it knows, it now leads the "people who liked this also liked" part of
+  every score; series and most films after 2023 work as before. It adds about 24 MB to the image, about 1 MB of
+  memory and under a second per rebuild, and can be switched off under Admin, Trained film model.
 - Discover by mood has lighter options: Chill and easy, Witty and fun, Feel-good, Sitcoms, Case of the week,
   Cops and detectives, Friends and found family, Rom-com and Small town. Moods are now split into "How it should
   feel" and "What it is about", so a tone and a subject are easy to combine.
 - **Anime** is now a taste of its own. Choose it in your taste groups (first-run setup or Preferences), or just like a
   couple of anime titles, and you get "Anime series for you" and "Anime films for you" rows on Home. Anime is no
   longer marked down for being in Japanese when you have not chosen Japanese as a language.
+- **Release tracker** (Releases in the menu, or the Release tracker tab on Home): every film or new series released
+  in the last 45 days or coming in the next 90, in your languages, grouped by week. Small releases are included, with
+  no minimum votes or rating; "Notable only" gives a shorter list. Track an upcoming title and it goes on your
+  watchlist, stays on the tracker whatever the filters, and moves to "Just released" when it comes out.
 
 ## 0.3.1 - 2026-12-01
 

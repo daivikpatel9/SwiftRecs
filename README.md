@@ -241,6 +241,13 @@ Titles with a combined weight above 0.15 become positive seeds (up to 40), below
 - **TMDB recommendations** ("people who liked this also liked") for every positive seed, two pages for the
   top 15 seeds. A candidate earns credit from each seed it appears under, more for higher-ranked appearances.
   Recommendations for negative seeds subtract credit.
+- **A trained film model** (included in the image). An item-to-item model (EASE with side information) trained
+  offline on the 32 million ratings of the MovieLens dataset plus TMDB genres, keywords, language, director and
+  cast. It records "people who liked film A also liked film B" for about 12,600 films. For films it knows, its
+  score leads and TMDB's list adds a little; films it does not know (most releases after 2023, many regional
+  titles) and all series use TMDB's lists alone. The server never trains anything: it reads a 24 MB table.
+  In an offline test on held-out MovieLens users it found 44% of hidden liked films in its top 50, against 6% for
+  TMDB's lists. Retrain with `python tools/train_ease.py --hybrid`.
 - **Same-language thematic neighbours** for the top 20 seeds: TMDB titles in the seed's original language
   that share its keywords and first genre, rated at least 6.2. TMDB's audience data is thin for regional
   cinema, so this keeps "Because you liked" useful for those titles.
@@ -533,6 +540,14 @@ SwiftRecs stands on other people's work:
 
 - **[Remux](https://github.com/lostb1t/remux)** by lostb1t: the media server this is a companion for. SwiftRecs
   talks to its public, Jellyfin-compatible API and contains none of its code.
+- **[MovieLens](https://grouplens.org/datasets/movielens/)** by GroupLens Research, University of Minnesota: the
+  bundled film model (`model/ease-hybrid.sqlite`) is trained on the MovieLens 32M ratings. The dataset itself is
+  not included or redistributed. F. Maxwell Harper and Joseph A. Konstan. 2015. *The MovieLens Datasets: History
+  and Context.* ACM Transactions on Interactive Intelligent Systems 5, 4, Article 19.
+  https://doi.org/10.1145/2827872. MovieLens data is for non-commercial use; SwiftRecs is free and non-commercial,
+  and anyone reusing the model file is bound by the same terms.
+- **EASE** (Harald Steck, 2019, *Embarrassingly Shallow Autoencoders for Sparse Data*) and its side-information
+  variant (Jeunen, Van Balen and Goethals, 2020): the method behind the film model.
 - **[MDBList](https://mdblist.com/)** ratings API: optional Rotten Tomatoes critics and audience scores.
 - **[OMDb](https://www.omdbapi.com/)**: optional IMDb and Metacritic scores.
 - **[TMDB](https://www.themoviedb.org/)**: all titles, posters, photos, credits, keywords, collections,
