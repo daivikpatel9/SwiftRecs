@@ -379,7 +379,7 @@ async def build(user_id, force=False):
             it = info.get(k)
             if not it or s["w"] < 0.55 or not it["poster"]:
                 continue
-            if "watch" in s["sources"] and now - s["ts"] < 120 * 86400:
+            if s["sources"] & {"watch", "rewatch"} and now - s["ts"] < 120 * 86400:
                 continue  # watched in the last four months: too soon
             gs = fold(it["genres"])
             fit = sum(genre_aff.get(g, 0) for g in gs) / len(gs) if gs else 0

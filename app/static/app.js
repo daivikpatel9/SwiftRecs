@@ -35,7 +35,7 @@ const spinner = () => h('div', { class: 'spinner' });
 const empty = (title, text) => h('div', { class: 'empty' }, h('b', {}, title), text ? h('div', {}, text) : null);
 const logo = () => { const m = CFG.name.match(/^(.*?)([A-Z][a-z]+)$/) || [0, CFG.name, '']; return h('span', { class: 'logo' }, m[1], h('em', {}, m[2])); };
 const go = (hash) => { location.hash = hash; };
-const day = (ts) => new Date(typeof ts === 'number' ? ts * 1000 : ts).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+const day = (ts) => (typeof ts === 'number' && ts < 100000) ? 'date not recorded' : new Date(typeof ts === 'number' ? ts * 1000 : ts).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 const langName = (c) => CFG.languages[c] || (c || '').toUpperCase();
 const icon = (d) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24');
   s.innerHTML = `<path d="${d}" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`; return s; };
@@ -390,6 +390,33 @@ async function viewTitle(type, id) {
   bLike.onclick = vote('like', 'Noted - a mild nudge in this direction');
   bDown.onclick = vote('no', 'Got it - fewer like this');
   paint();
+  // How many times, and when. Remux plays are logged automatically; extra viewings can be added by hand.
+  const watchBox = h('div', { class: 'watchlog' });
+  const paintWatch = () => {
+    const whole = x.plays.filter((pl) => !pl.season), eps = x.plays.filter((pl) => pl.season);
+    const dateIn = h('input', { type: 'date', value: TODAY, max: TODAY });
+    const add = h('button', { onclick: async () => {
+      await api('/api/plays', { type: t.type, id: t.id, date: dateIn.value });
+      x = await api(`/api/title/${t.type}/${t.id}/extra`); seen = true; paint(); paintWatch(); toast('Viewing logged'); } }, t.type === 'tv' ? 'Log a full watch' : 'Log a watch');
+    const line = (pl) => h('li', {}, h('b', {}, pl.season ? `S${pl.season} E${pl.episode}` : 'Watched'), h('span', {}, pl.source === 'manual' ? 'added by you' : 'played in Remux'),
+      h('time', {}, day(pl.ts)), pl.source === 'manual' ? h('button', { class: 'ghost', title: 'Remove this entry', onclick: async () => {
+        await api('/api/plays/remove', { id: pl.id }); x.plays = x.plays.filter((q) => q.id !== pl.id); paintWatch(); } }, icon(IC.x)) : null);
+    const head = t.type === 'tv'
+      ? (eps.length || whole.length ? `${eps.length} episode play${eps.length === 1 ? '' : 's'} logged` + (whole.length ? `, ${whole.length} full watch${whole.length === 1 ? '' : 'es'}` : '') : 'No viewings logged yet')
+      : (whole.length ? `Watched ${whole.length} time${whole.length === 1 ? '' : 's'}` : 'No viewings logged yet');
+    const known = whole.filter((pl) => pl.ts > 100000);
+    const countIn = h('input', { type: 'number', min: 0, max: 500, value: whole.length, 'aria-label': 'Times watched' });
+    const lastIn = h('input', { type: 'date', max: TODAY, value: known.length ? new Date(known[0].ts * 1000).toISOString().slice(0, 10) : TODAY, 'aria-label': 'Last watched' });
+    const setBtn = h('button', { onclick: async () => {
+      try { const r = await api('/api/plays/set', { type: t.type, id: t.id, count: +countIn.value, last: lastIn.value });
+        x = await api(`/api/title/${t.type}/${t.id}/extra`); seen = r.count > 0 || seen; paint(); paintWatch();
+        toast(r.count < +countIn.value || r.from_remux > +countIn.value ? `Remux already logged ${r.from_remux} viewings, so the total is ${r.count}` : 'Saved. Your picks will take this into account.');
+      } catch (ex) { toast(ex.message, 5000); } } }, 'Save');
+    watchBox.replaceChildren(h('div', { class: 'inline' }, h('b', { class: 'count' }, head), h('span', { style: 'margin-left:auto' }), dateIn, add),
+      h('div', { class: 'inline setcount' }, h('label', {}, 'Times watched', countIn), h('label', {}, 'Last watched', lastIn), setBtn),
+      x.plays.length ? h('ul', { class: 'activity' }, [...whole, ...eps].slice(0, 40).map(line)) : null);
+  };
+  paintWatch();
   const panel = h('div', { class: 'devicepanel' });
   // Series: "which episode are you up to?" - sets where Play starts and counts as watching it.
   let upto = null;
@@ -436,11 +463,10 @@ async function viewTitle(type, id) {
     x.trailer ? h('section', { class: 'pad' }, h('div', { class: 'rowhead flat' }, h('h2', {}, 'Trailer')),
       h('div', { class: 'video inline' }, h('iframe', { src: `https://www.youtube-nocookie.com/embed/${x.trailer}?rel=0`, title: `${t.title} trailer`,
         loading: 'lazy', allow: 'encrypted-media; fullscreen; picture-in-picture', allowfullscreen: true }))) : null,
-    h('section', { class: 'pad' }, h('div', { class: 'rowhead flat' }, h('h2', {}, 'Your activity')),
-      x.activity.length || x.plays.length ? h('ul', { class: 'activity' },
-        x.activity.map((a) => h('li', {}, h('b', {}, label[a.source] || a.source), a.detail ? h('span', {}, a.detail) : null, h('time', {}, day(a.ts)))),
-        x.plays.map((p) => h('li', {}, h('b', {}, p.completed ? 'Finished' : 'Played'), h('span', {}, p.device || ''), h('time', {}, day(p.ts)))))
-        : h('p', { class: 'dim' }, 'Nothing yet. You have not watched or rated this.')),
+    h('section', { class: 'pad' }, h('div', { class: 'rowhead flat' }, h('h2', {}, 'Your activity')), watchBox,
+      x.activity.length ? h('ul', { class: 'activity' },
+        x.activity.map((a) => h('li', {}, h('b', {}, label[a.source] || a.source), a.detail ? h('span', {}, a.detail) : null, h('time', {}, day(a.ts)))))
+        : null),
     x.cast.length ? h('section', { class: 'row' }, h('div', { class: 'rowhead' }, h('h2', {}, 'Cast')),
       h('div', { class: 'strip' }, x.cast.map((p) => h('a', { class: 'person', href: `#/person/${p.id}` },
         p.photo ? h('img', { src: IMG + 'w185' + p.photo, alt: '', loading: 'lazy' }) : h('div', { class: 'nophoto' }, p.name[0]),
@@ -663,13 +689,22 @@ async function viewFranchise(kind, id, view = 'release', tv = false) {
 // ------------------------------------------------------------------ history
 async function viewHistory() {
   const main = shell(spinner());
-  const data = await api('/api/history');
+  const [data, re] = await Promise.all([api('/api/history'), api('/api/rewatches')]);
   let filter = '';
   const list = h('div', { class: 'list' });
   const chips = h('div', { class: 'chips small' });
   const paint = () => {
     chips.replaceChildren(h('button', { class: 'chip' + (filter ? '' : ' s2'), onclick: () => { filter = ''; paint(); } }, `All (${data.items.length})`),
       ...data.counts.map((c) => h('button', { class: 'chip' + (filter === c.source ? ' s2' : ''), onclick: () => { filter = c.source; paint(); } }, `${c.label} (${c.n})`)));
+    chips.append(h('button', { class: 'chip' + (filter === '#rewatched' ? ' s2' : ''), onclick: () => { filter = '#rewatched'; paint(); } }, `Rewatched (${re.items.length})`));
+    if (filter === '#rewatched') {
+      list.replaceChildren(...(re.items.length ? re.items.map((i) => h('a', { class: 'listrow', href: `#/title/${i.type}/${i.id}` },
+        i.poster ? h('img', { src: IMG + 'w92' + i.poster, alt: '', loading: 'lazy' }) : h('span', { class: 'noimg' }),
+        h('span', { class: 'grow' }, h('b', {}, i.title), h('small', {}, i.note || i.dates.map(day).join('  ·  '))),
+        h('span', { class: 'tag' }, i.count ? `Watched ${i.count} times` : 'Series'), h('time', {}, day(i.last))))
+        : [empty('Nothing rewatched yet', 'When you watch something a second time in Remux, or log an extra viewing on its page, it appears here with every date.')]));
+      return;
+    }
     const rows = data.items.filter((i) => !filter || i.source === filter);
     list.replaceChildren(...rows.map((i) => h('a', { class: 'listrow', href: `#/title/${i.type}/${i.id}` },
       i.poster ? h('img', { src: IMG + 'w92' + i.poster, alt: '', loading: 'lazy' }) : h('span', { class: 'noimg' }),

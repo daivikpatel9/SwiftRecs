@@ -34,6 +34,12 @@ CREATE INDEX IF NOT EXISTS events_user ON events(user_id, ts);
 CREATE TABLE IF NOT EXISTS tmdb_cache(key TEXT PRIMARY KEY, body TEXT, ts REAL);
 CREATE TABLE IF NOT EXISTS rec_cache(user_id TEXT PRIMARY KEY, sigver INT, body TEXT, ts REAL);
 CREATE TABLE IF NOT EXISTS user_lists(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT, name TEXT, url TEXT, created REAL);
+-- One row per time something was watched: the play history Remux itself does not keep.
+CREATE TABLE IF NOT EXISTS plays(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT, media_type TEXT, tmdb_id INT,
+  season INT DEFAULT 0, episode INT DEFAULT 0, ts INT, source TEXT,
+  UNIQUE(user_id, media_type, tmdb_id, season, episode, ts));
+CREATE INDEX IF NOT EXISTS plays_user ON plays(user_id, media_type, tmdb_id);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS idmap(ext TEXT PRIMARY KEY, media_type TEXT, tmdb_id INT);
 """)

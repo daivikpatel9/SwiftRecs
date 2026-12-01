@@ -292,3 +292,8 @@ a.person { display: block; } a.person:hover .name { color: #ff6b72; } a.person i
 
 .upto { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid #2a2a2a; border-radius: var(--r); background: linear-gradient(180deg, #1c1c1c, #151515); max-width: 560px; }
 .upto select { width: auto; } .upto b { font-weight: 600; }
+
+.watchlog { max-width: 640px; margin-top: 10px; display: grid; gap: 8px; } .watchlog .count { font-size: 16px; }
+.watchlog input[type=date] { width: auto; padding: 7px 10px; background: #161616; border: 1px solid var(--line); border-radius: var(--r); color: inherit; color-scheme: dark; }
+.activity li { align-items: center; } .activity li button { padding: 4px; margin-left: 6px; }
+.setcount label { display: flex; align-items: center; gap: 8px; } .setcount input[type=number] { width: 76px; padding: 7px 10px; }

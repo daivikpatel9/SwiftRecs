@@ -226,8 +226,8 @@ async def title_extra(media_type: str, tmdb_id: int, me=Depends(current)):
     mine = [{"source": r["source"], "weight": r["weight"], "detail": r["detail"], "ts": r["ts"]} for r in db.q(
         "SELECT source, weight, detail, ts FROM signals WHERE user_id=? AND media_type=? AND tmdb_id=? ORDER BY ts DESC",
         (me["user_id"], media_type, tmdb_id))]
-    plays = [{"kind": r["kind"], "device": r["device"], "ts": r["ts"], "completed": bool(r["completed"])} for r in db.q(
-        "SELECT kind, device, ts, completed FROM events WHERE user_id=? AND media_type=? AND tmdb_id=? ORDER BY ts DESC LIMIT 20",
+    plays = [{"id": r["id"], "ts": r["ts"], "source": r["source"], "season": r["season"], "episode": r["episode"]} for r in db.q(
+        "SELECT id, ts, source, season, episode FROM plays WHERE user_id=? AND media_type=? AND tmdb_id=? ORDER BY ts DESC LIMIT 300",
         (me["user_id"], media_type, tmdb_id))]
     return {"trailer": pick_trailer(vids), "cast": cast, "activity": mine, "plays": plays,
             "similar": await ranked(me, similar, hide=False, limit=14, by_score=False),
@@ -874,3 +874,91 @@ async def set_progress(body: dict = Body(...), me=Depends(current)):
     db.bump(me["user_id"])
     nxt = await next_for(me["user_id"], tid)
     return {"ok": True, "next": {"season": nxt[0], "episode": nxt[1]} if nxt else None}
+
+
+# ---------------------------------------------------------------- watch counts and rewatches
+@router.post("/api/plays")
+async def log_play(body: dict = Body(...), me=Depends(current)):
+    """Log a viewing by hand ("I watched this again on ..."). Also counts the title as watched."""
+    mt, tid = body.get("type"), body.get("id")
+    if mt not in ("movie", "tv") or not isinstance(tid, int):
+        raise HTTPException(400, "Bad title")
+    try:
+        ts = int(time.mktime(time.strptime(str(body.get("date")), "%Y-%m-%d"))) + 43200 if body.get("date") else int(time.time())
+    except ValueError:
+        raise HTTPException(400, "Bad date")
+    if ts > time.time() + 86400:
+        raise HTTPException(400, "That date is in the future")
+    db.run("INSERT OR IGNORE INTO plays(user_id, media_type, tmdb_id, season, episode, ts, source) VALUES(?,?,?,?,?,?,?)",
+           (me["user_id"], mt, tid, 0, 0, ts, "manual"))
+    db.set_signal(me["user_id"], mt, tid, "seen", 0.3)
+    n = db.one("SELECT COUNT(*) c FROM plays WHERE user_id=? AND media_type=? AND tmdb_id=? AND season=0", (me["user_id"], mt, tid))["c"]
+    if n >= 2:
+        db.set_signal(me["user_id"], mt, tid, "rewatch", min(0.8, 0.4 + 0.1 * n), f"watched {n} times", ts=ts)
+    db.bump(me["user_id"])
+    return {"ok": True, "count": n}
+
+
+@router.post("/api/plays/remove")
+async def remove_play(body: dict = Body(...), me=Depends(current)):
+    row = db.one("SELECT media_type, tmdb_id FROM plays WHERE id=? AND user_id=?", (int(body.get("id") or 0), me["user_id"]))
+    if row:
+        db.run("DELETE FROM plays WHERE id=? AND user_id=?", (int(body["id"]), me["user_id"]))
+        n = db.one("SELECT COUNT(*) c FROM plays WHERE user_id=? AND media_type=? AND tmdb_id=? AND season=0",
+                   (me["user_id"], row["media_type"], row["tmdb_id"]))["c"]
+        if n < 2:
+            db.del_signal(me["user_id"], row["media_type"], row["tmdb_id"], "rewatch")
+        db.bump(me["user_id"])
+    return {"ok": True}
+
+
+@router.get("/api/rewatches")
+async def rewatches(me=Depends(current)):
+    """Everything watched more than once, with every date. For series: episodes played more than once."""
+    out = []
+    for r in db.q("SELECT media_type, tmdb_id, COUNT(*) n, MAX(ts) last, GROUP_CONCAT(ts) dates FROM plays WHERE user_id=? AND season=0 "
+                  "GROUP BY media_type, tmdb_id HAVING n >= 2", (me["user_id"],)):
+        out.append((r["media_type"], r["tmdb_id"], r["n"], r["last"], sorted(map(int, r["dates"].split(",")), reverse=True), ""))
+    for r in db.q("SELECT tmdb_id, COUNT(*) eps, SUM(n) plays, MAX(last) last FROM (SELECT tmdb_id, COUNT(*) n, MAX(ts) last FROM plays "
+                  "WHERE user_id=? AND media_type='tv' AND season>0 GROUP BY tmdb_id, season, episode HAVING n >= 2) GROUP BY tmdb_id",
+                  (me["user_id"],)):
+        out.append(("tv", r["tmdb_id"], None, r["last"], [], f"{r['eps']} episode{'s' if r['eps'] != 1 else ''} rewatched"))
+    out.sort(key=lambda x: -x[3])
+    dets = await asyncio.gather(*[tmdb.details(mt, tid) for mt, tid, *_ in out])
+    return {"items": [{**tmdb.compact(d, mt), "count": n, "last": last, "dates": dates, "note": note}
+                      for (mt, tid, n, last, dates, note), d in zip(out, dets) if d.get("id")]}
+
+
+@router.post("/api/plays/set")
+async def set_play_count(body: dict = Body(...), me=Depends(current)):
+    """Set the total number of times something was watched and when it was last watched.
+
+    Plays logged from Remux are kept; hand-entered ones are replaced so the total matches. Earlier viewings whose
+    dates are not known are stored without a date.
+    """
+    mt, tid = body.get("type"), body.get("id")
+    try:
+        count = max(0, min(500, int(body.get("count"))))
+        last = int(time.mktime(time.strptime(str(body.get("last")), "%Y-%m-%d"))) + 43200 if body.get("last") else int(time.time())
+    except (TypeError, ValueError):
+        raise HTTPException(400, "Enter a number and a date")
+    if mt not in ("movie", "tv") or not isinstance(tid, int) or last > time.time() + 86400:
+        raise HTTPException(400, "Bad title or date")
+    uid = me["user_id"]
+    db.run("DELETE FROM plays WHERE user_id=? AND media_type=? AND tmdb_id=? AND season=0 AND source='manual'", (uid, mt, tid))
+    auto = db.one("SELECT COUNT(*) c, MAX(ts) last FROM plays WHERE user_id=? AND media_type=? AND tmdb_id=? AND season=0", (uid, mt, tid))
+    need = max(0, count - auto["c"])
+    rows = []
+    if need and last > (auto["last"] or 0):
+        rows.append((uid, mt, tid, 0, 0, last, "manual"))
+    rows += [(uid, mt, tid, 0, 0, i + 1, "manual") for i in range(need - len(rows))]   # tiny timestamps = "date not recorded"
+    db.many("INSERT OR IGNORE INTO plays(user_id, media_type, tmdb_id, season, episode, ts, source) VALUES(?,?,?,?,?,?,?)", rows)
+    total = auto["c"] + need
+    if total >= 1:
+        db.set_signal(uid, mt, tid, "seen", 0.3)
+    if total >= 2:
+        db.set_signal(uid, mt, tid, "rewatch", min(0.8, 0.4 + 0.1 * total), f"watched {total} times", ts=max(last, auto["last"] or 0))
+    else:
+        db.del_signal(uid, mt, tid, "rewatch")
+    db.bump(uid)
+    return {"ok": True, "count": total, "from_remux": auto["c"]}

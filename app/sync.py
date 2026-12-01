@@ -11,7 +11,7 @@ from datetime import datetime
 
 from . import config, db, remux, settings, tmdb
 
-SYNCED_SOURCES = ("watch", "abandon", "progress", "favorite", "rating", "watchlist")
+SYNCED_SOURCES = ("watch", "abandon", "progress", "favorite", "rating", "watchlist", "rewatch")
 _locks = {}
 
 
@@ -50,6 +50,9 @@ async def sync_user(user):
             remux.items(uid, IncludeItemTypes="Movie,Series", IsWatchlist="true"),
         )
         rows = {}  # (media_type, tmdb_id, source) -> (weight, ts, detail)
+        # Each finished viewing becomes one row in the play log. Remux only keeps the latest play date, so a rewatch
+        # shows up as that date moving forward; logging every date we see builds the history from here on.
+        play_rows, ep_plays = [], {}
 
         for it in played:
             mt, tid = await _tmdb_key(it, "movie")
@@ -57,6 +60,8 @@ async def sync_user(user):
                 continue
             ud = it.get("UserData") or {}
             rows[(mt, tid, "watch")] = (0.9 if (ud.get("PlayCount") or 0) > 1 else 0.7, _ts(ud.get("LastPlayedDate")), "")
+            if ud.get("LastPlayedDate") and not (ud.get("PlaybackPositionTicks") or 0):   # finished, not part-way through again
+                play_rows.append((uid, mt, tid, 0, 0, int(_ts(ud["LastPlayedDate"])), "remux"))
             if ud.get("Rating") is not None:
                 rows[(mt, tid, "rating")] = (max(-1, min(1, (ud["Rating"] - 5.5) / 4.5)), _ts(ud.get("LastPlayedDate")), "")
 
@@ -82,6 +87,9 @@ async def sync_user(user):
             if sid:
                 n, last = by_series.get(sid, (0, 0))
                 by_series[sid] = (n + 1, max(last, _ts((ep.get("UserData") or {}).get("LastPlayedDate"))))
+                if (ep.get("UserData") or {}).get("LastPlayedDate"):
+                    ep_plays.setdefault(sid, []).append((ep.get("ParentIndexNumber") or 0, ep.get("IndexNumber") or 0,
+                                                         int(_ts(ep["UserData"]["LastPlayedDate"]))))
         ids = list(by_series)
         for i in range(0, len(ids), 50):
             _, body = await remux.call("GET", "/Items", settings.get("remux_api_key"),
@@ -92,6 +100,7 @@ async def sync_user(user):
                     n, last = by_series[s["Id"]]
                     # One episode is a taste test; a season's worth is a real endorsement.
                     rows[(mt, tid, "watch")] = (min(0.9, 0.2 + 0.07 * n), last, f"{n} episodes")
+                    play_rows += [(uid, mt, tid, se, e, t, "remux") for se, e, t in ep_plays.get(s["Id"], [])]
 
         for it in favorites:
             mt, tid = await _tmdb_key(it, "movie" if it.get("Type") == "Movie" else "tv")
@@ -101,6 +110,11 @@ async def sync_user(user):
             mt, tid = await _tmdb_key(it, "movie" if it.get("Type") == "Movie" else "tv")
             if tid:
                 rows[(mt, tid, "watchlist")] = (0.4, time.time(), "")
+
+        db.many("INSERT OR IGNORE INTO plays(user_id, media_type, tmdb_id, season, episode, ts, source) VALUES(?,?,?,?,?,?,?)", play_rows)
+        for r in db.q("SELECT tmdb_id, COUNT(*) n, MAX(ts) last FROM plays WHERE user_id=? AND media_type='movie' "
+                      "GROUP BY tmdb_id HAVING n >= 2", (uid,)):
+            rows[("movie", r["tmdb_id"], "rewatch")] = (min(0.8, 0.4 + 0.1 * r["n"]), r["last"], f"watched {r['n']} times")   # came back to it: a strong like
 
         old = {(r["media_type"], r["tmdb_id"], r["source"]): round(r["weight"], 3) for r in db.q(
             "SELECT media_type, tmdb_id, source, weight FROM signals WHERE user_id=? AND source IN (%s)"
