@@ -49,13 +49,18 @@ const unreleased = (it) => !!it.date && it.date > TODAY;
 function card(it, opts = {}) {
   const el = h('article', { class: 'card' });
   if (unreleased(it)) opts = { ...opts, badge: 'Coming ' + new Date(it.date).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }), badgeCls: 'b-soon', quick: false };
+  const putBack = (parent, next) => () => { (next && next.parentNode === parent) ? parent.insertBefore(el, next) : parent.append(el); };
   const quick = opts.quick === false ? null : h('div', { class: 'quick' },
     h('button', { title: 'I have already watched this', 'aria-label': 'Mark as watched', onclick: async (e) => {
       e.stopPropagation(); await rate(it, 'seen');
-      if (opts.onSeen) return opts.onSeen(el);
-      el.remove(); toast(`"${it.title}" marked as watched`); } }, icon(IC.check)),
+      if (opts.onSeen) { opts.onSeen(el);
+        return toast(`"${it.title}" marked as watched`, 7000, ['Undo', async () => { await rate(it, 'unseen'); if (opts.onUnseen) opts.onUnseen(el); }]); }
+      const back = putBack(el.parentNode, el.nextSibling); el.remove();
+      toast(`"${it.title}" marked as watched`, 7000, ['Undo', async () => { await rate(it, 'unseen'); back(); }]); } }, icon(IC.check)),
     h('button', { title: 'Not for me', 'aria-label': 'Not for me', onclick: async (e) => {
-      e.stopPropagation(); await rate(it, 'no'); el.remove(); toast('Got it - fewer like this'); } }, icon(IC.x)));
+      e.stopPropagation(); await rate(it, 'no');
+      const back = putBack(el.parentNode, el.nextSibling); el.remove();
+      toast(`Fewer like "${it.title}"`, 7000, ['Undo', async () => { await rate(it, 'clear'); back(); }]); } }, icon(IC.x)));
   el.append(h('div', { class: 'art', onclick: opts.onclick || (() => go(`#/title/${it.type}/${it.id}`)) },
       it.poster ? h('img', { src: IMG + 'w342' + it.poster, alt: '', loading: 'lazy' }) : h('div', { class: 'noart' }, it.title),
       opts.badge ? h('span', { class: 'badge ' + (opts.badgeCls || '') }, opts.badge) : null, quick,
@@ -67,9 +72,10 @@ function card(it, opts = {}) {
 const RATED = { love: 'Loved', like: 'Liked', ok: 'Fine', no: 'No' };
 function rateCard(it, onChange) {
   let state = null;
-  const set = async (value) => {
+  const set = async (value, quiet) => {
     votes.remove();
     const was = state; state = value === 'clear' ? null : value;
+    if (!quiet && was !== state) toast(state ? `"${it.title}": ${RATED[state]}` : `"${it.title}": rating removed`, 5000, ['Undo', () => set(was || 'clear', true)]);
     if (onChange) onChange(was, state);
     el.className = 'card ' + (state ? 'rated-' + state : '');
     art.querySelector('.badge')?.remove();
@@ -357,20 +363,28 @@ async function viewTitle(type, id) {
     bSeen.textContent = seen ? 'Watched' : 'Mark as watched'; bSeen.className = seen ? 'on' : '';
     bLove.className = mine === 'love' ? 'on good' : ''; bLike.className = mine === 'like' ? 'on good' : ''; bDown.className = mine === 'no' ? 'on bad' : '';
   };
-  bSeen.onclick = async () => { if ('watch' in t.mine) return toast('This comes from your Remux history'); seen = !seen; await rate(it, seen ? 'seen' : 'unseen');
+  const restore = async (snap) => {
+    if (snap.mine !== mine) { mine = snap.mine; await rate(it, mine || 'clear'); }
+    if (snap.seen !== seen) { seen = snap.seen; await rate(it, seen ? 'seen' : 'unseen'); }
+    paint(); toast('Undone');
+  };
+  bSeen.onclick = async () => {
+    if ('watch' in t.mine) return toast('This comes from your Remux history');
+    const snap = { mine, seen };
+    seen = !seen; await rate(it, seen ? 'seen' : 'unseen');
     if (!seen && 'onboard' in t.mine) {   // un-watching a title rated during setup: keep the rating, drop the "seen" it implied
       await rate(it, 'clear'); delete t.mine.onboard;
       if (mine) await rate(it, mine);
     }
-    paint(); };
+    paint(); toast(seen ? 'Marked as watched' : 'Marked as not watched', 7000, ['Undo', () => restore(snap)]);
+  };
   const vote = (value, msg) => async () => {
+    const snap = { mine, seen };
     mine = mine === value ? null : value;
     await rate(it, mine || 'clear');
-    if (mine && mine !== 'no' && !seen) {   // you can only love or like something you have watched
-      seen = true; await rate(it, 'seen'); paint();
-      return toast(`${msg}. Also marked as watched.`, 7000, ['Undo watched', async () => { seen = false; await rate(it, 'unseen'); paint(); }]);
-    }
-    paint(); toast(mine ? msg : 'Rating removed');
+    let extra = '';
+    if (mine && mine !== 'no' && !seen) { seen = true; await rate(it, 'seen'); extra = ' Also marked as watched.'; }   // you can only love or like what you have watched
+    paint(); toast((mine ? msg + '.' : 'Rating removed.') + extra, 7000, ['Undo', () => restore(snap)]);
   };
   bLove.onclick = vote('love', 'Your picks will lean this way');
   bLike.onclick = vote('like', 'Noted - a mild nudge in this direction');
@@ -625,6 +639,7 @@ async function viewFranchise(kind, id, view = 'release', tv = false) {
   const item = (it) => {
     const badge = () => (it.seen ? { badge: 'Watched', badgeCls: 'b-seen' } : it.n === f.next ? { badge: 'Next up', badgeCls: 'b-next' } : {});
     const el = card(it, { ...badge(), quick: it.released && !it.seen ? undefined : false, note: `${it.n}. ${it.year || ''}${it.type === 'tv' ? ' · Series' : ''}`,
+      onUnseen: () => viewFranchise(kind, id, view, tv),
       onSeen: (node) => { it.seen = true; seen++; paint(); node.classList.add('seen'); node.querySelector('.quick')?.remove();
         node.querySelector('.badge')?.remove(); node.querySelector('.art').append(h('span', { class: 'badge b-seen' }, 'Watched')); } });
     if (it.seen) el.classList.add('seen');
