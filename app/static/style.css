@@ -267,3 +267,6 @@ header.top::after { background: linear-gradient(90deg, transparent, rgba(240,180
 .titlehero::before { background: radial-gradient(ellipse 40% 55% at 96% 0%, rgba(216,30,40,.14), transparent 70%); mix-blend-mode: normal; }
 body { background: radial-gradient(ellipse 90% 420px at 50% 0, rgba(216,30,40,.07), transparent 75%) no-repeat, var(--bg); }
 .posterbox img { box-shadow: 0 0 0 1px rgba(255,255,255,.08), 0 18px 44px rgba(0,0,0,.8); }
+
+/* the light under the top bar is red too; gold stays on the logo, the "top pick" label, ratings and "Loved" */
+header.top::after { height: 1px; background: linear-gradient(90deg, transparent, rgba(216,30,40,.7) 30%, rgba(255,90,98,.95) 50%, rgba(216,30,40,.7) 70%, transparent); box-shadow: 0 0 14px 1px rgba(216,30,40,.45); }
