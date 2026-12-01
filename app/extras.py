@@ -892,7 +892,7 @@ async def log_play(body: dict = Body(...), me=Depends(current)):
     db.run("INSERT OR IGNORE INTO plays(user_id, media_type, tmdb_id, season, episode, ts, source) VALUES(?,?,?,?,?,?,?)",
            (me["user_id"], mt, tid, 0, 0, ts, "manual"))
     db.set_signal(me["user_id"], mt, tid, "seen", 0.3)
-    n = db.one("SELECT COUNT(*) c FROM plays WHERE user_id=? AND media_type=? AND tmdb_id=? AND season=0", (me["user_id"], mt, tid))["c"]
+    n = db.one("SELECT COUNT(*) c FROM plays WHERE user_id=? AND media_type=? AND tmdb_id=? AND season=0 AND episode=0", (me["user_id"], mt, tid))["c"]
     if n >= 2:
         db.set_signal(me["user_id"], mt, tid, "rewatch", min(0.8, 0.4 + 0.1 * n), f"watched {n} times", ts=ts)
     db.bump(me["user_id"])
@@ -904,7 +904,7 @@ async def remove_play(body: dict = Body(...), me=Depends(current)):
     row = db.one("SELECT media_type, tmdb_id FROM plays WHERE id=? AND user_id=?", (int(body.get("id") or 0), me["user_id"]))
     if row:
         db.run("DELETE FROM plays WHERE id=? AND user_id=?", (int(body["id"]), me["user_id"]))
-        n = db.one("SELECT COUNT(*) c FROM plays WHERE user_id=? AND media_type=? AND tmdb_id=? AND season=0",
+        n = db.one("SELECT COUNT(*) c FROM plays WHERE user_id=? AND media_type=? AND tmdb_id=? AND season=0 AND episode=0",
                    (me["user_id"], row["media_type"], row["tmdb_id"]))["c"]
         if n < 2:
             db.del_signal(me["user_id"], row["media_type"], row["tmdb_id"], "rewatch")
@@ -916,11 +916,11 @@ async def remove_play(body: dict = Body(...), me=Depends(current)):
 async def rewatches(me=Depends(current)):
     """Everything watched more than once, with every date. For series: episodes played more than once."""
     out = []
-    for r in db.q("SELECT media_type, tmdb_id, COUNT(*) n, MAX(ts) last, GROUP_CONCAT(ts) dates FROM plays WHERE user_id=? AND season=0 "
+    for r in db.q("SELECT media_type, tmdb_id, COUNT(*) n, MAX(ts) last, GROUP_CONCAT(ts) dates FROM plays WHERE user_id=? AND season=0 AND episode=0 "
                   "GROUP BY media_type, tmdb_id HAVING n >= 2", (me["user_id"],)):
         out.append((r["media_type"], r["tmdb_id"], r["n"], r["last"], sorted(map(int, r["dates"].split(",")), reverse=True), ""))
     for r in db.q("SELECT tmdb_id, COUNT(*) eps, SUM(n) plays, MAX(last) last FROM (SELECT tmdb_id, COUNT(*) n, MAX(ts) last FROM plays "
-                  "WHERE user_id=? AND media_type='tv' AND season>0 GROUP BY tmdb_id, season, episode HAVING n >= 2) GROUP BY tmdb_id",
+                  "WHERE user_id=? AND media_type='tv' AND NOT (season=0 AND episode=0) GROUP BY tmdb_id, season, episode HAVING n >= 2) GROUP BY tmdb_id",
                   (me["user_id"],)):
         out.append(("tv", r["tmdb_id"], None, r["last"], [], f"{r['eps']} episode{'s' if r['eps'] != 1 else ''} rewatched"))
     out.sort(key=lambda x: -x[3])
@@ -945,8 +945,8 @@ async def set_play_count(body: dict = Body(...), me=Depends(current)):
     if mt not in ("movie", "tv") or not isinstance(tid, int) or last > time.time() + 86400:
         raise HTTPException(400, "Bad title or date")
     uid = me["user_id"]
-    db.run("DELETE FROM plays WHERE user_id=? AND media_type=? AND tmdb_id=? AND season=0 AND source='manual'", (uid, mt, tid))
-    auto = db.one("SELECT COUNT(*) c, MAX(ts) last FROM plays WHERE user_id=? AND media_type=? AND tmdb_id=? AND season=0", (uid, mt, tid))
+    db.run("DELETE FROM plays WHERE user_id=? AND media_type=? AND tmdb_id=? AND season=0 AND episode=0 AND source='manual'", (uid, mt, tid))
+    auto = db.one("SELECT COUNT(*) c, MAX(ts) last FROM plays WHERE user_id=? AND media_type=? AND tmdb_id=? AND season=0 AND episode=0", (uid, mt, tid))
     need = max(0, count - auto["c"])
     rows = []
     if need and last > (auto["last"] or 0):

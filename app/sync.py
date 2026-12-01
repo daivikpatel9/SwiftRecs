@@ -88,7 +88,7 @@ async def sync_user(user):
                 n, last = by_series.get(sid, (0, 0))
                 by_series[sid] = (n + 1, max(last, _ts((ep.get("UserData") or {}).get("LastPlayedDate"))))
                 if (ep.get("UserData") or {}).get("LastPlayedDate"):
-                    ep_plays.setdefault(sid, []).append((ep.get("ParentIndexNumber") or 0, ep.get("IndexNumber") or 0,
+                    ep_plays.setdefault(sid, []).append((ep.get("ParentIndexNumber") or 0, ep.get("IndexNumber") or -1,   # never (0, 0): that marks a whole-title play
                                                          int(_ts(ep["UserData"]["LastPlayedDate"]))))
         ids = list(by_series)
         for i in range(0, len(ids), 50):
@@ -112,7 +112,7 @@ async def sync_user(user):
                 rows[(mt, tid, "watchlist")] = (0.4, time.time(), "")
 
         db.many("INSERT OR IGNORE INTO plays(user_id, media_type, tmdb_id, season, episode, ts, source) VALUES(?,?,?,?,?,?,?)", play_rows)
-        for r in db.q("SELECT tmdb_id, COUNT(*) n, MAX(ts) last FROM plays WHERE user_id=? AND media_type='movie' "
+        for r in db.q("SELECT tmdb_id, COUNT(*) n, MAX(ts) last FROM plays WHERE user_id=? AND media_type='movie' AND season=0 AND episode=0 "
                       "GROUP BY tmdb_id HAVING n >= 2", (uid,)):
             rows[("movie", r["tmdb_id"], "rewatch")] = (min(0.8, 0.4 + 0.1 * r["n"]), r["last"], f"watched {r['n']} times")   # came back to it: a strong like
 

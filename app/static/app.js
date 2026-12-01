@@ -393,12 +393,13 @@ async function viewTitle(type, id) {
   // How many times, and when. Remux plays are logged automatically; extra viewings can be added by hand.
   const watchBox = h('div', { class: 'watchlog' });
   const paintWatch = () => {
-    const whole = x.plays.filter((pl) => !pl.season), eps = x.plays.filter((pl) => pl.season);
+    const isWhole = (pl) => pl.season === 0 && pl.episode === 0;
+    const whole = x.plays.filter(isWhole), eps = x.plays.filter((pl) => !isWhole(pl));
     const dateIn = h('input', { type: 'date', value: TODAY, max: TODAY });
     const add = h('button', { onclick: async () => {
       await api('/api/plays', { type: t.type, id: t.id, date: dateIn.value });
       x = await api(`/api/title/${t.type}/${t.id}/extra`); seen = true; paint(); paintWatch(); toast('Viewing logged'); } }, t.type === 'tv' ? 'Log a full watch' : 'Log a watch');
-    const line = (pl) => h('li', {}, h('b', {}, pl.season ? `S${pl.season} E${pl.episode}` : 'Watched'), h('span', {}, pl.source === 'manual' ? 'added by you' : 'played in Remux'),
+    const line = (pl) => h('li', {}, h('b', {}, isWhole(pl) ? 'Watched' : (pl.season ? `S${pl.season} E${pl.episode}` : `Special ${pl.episode > 0 ? pl.episode : ''}`)), h('span', {}, pl.source === 'manual' ? 'added by you' : 'played in Remux'),
       h('time', {}, day(pl.ts)), pl.source === 'manual' ? h('button', { class: 'ghost', title: 'Remove this entry', onclick: async () => {
         await api('/api/plays/remove', { id: pl.id }); x.plays = x.plays.filter((q) => q.id !== pl.id); paintWatch(); } }, icon(IC.x)) : null);
     const head = t.type === 'tv'
