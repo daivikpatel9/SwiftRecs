@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 - unreleased
+## 0.3.0 - 2026-11-30
 
 ### Added
 - **Watchlist.** A bookmark on every poster and an "Add to watchlist" button on title pages, a Watchlist page, and a
