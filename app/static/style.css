@@ -270,3 +270,22 @@ body { background: radial-gradient(ellipse 90% 420px at 50% 0, rgba(216,30,40,.0
 
 /* the light under the top bar is red too; gold stays on the logo, the "top pick" label, ratings and "Loved" */
 header.top::after { height: 1px; background: linear-gradient(90deg, transparent, rgba(216,30,40,.7) 30%, rgba(255,90,98,.95) 50%, rgba(216,30,40,.7) 70%, transparent); box-shadow: 0 0 14px 1px rgba(216,30,40,.45); }
+
+/* franchise checklist */
+.progressline { display: grid; grid-template-columns: auto minmax(120px, 360px) auto; gap: 14px; align-items: center; margin-top: 6px; }
+.progressline .track { height: 8px; }
+.card.seen img { opacity: .5; }
+.b-seen { background: var(--gold-shine); color: #2b1a00; } .b-next { background: var(--accent); color: #fff; }
+.franchises { margin-top: 22px; } .franchises .chip small { margin-left: 8px; color: var(--dim); }
+.link { color: #ff6b72; } .link:hover { text-decoration: underline; }
+.section small { font-size: 13px; font-weight: 400; }
+
+/* people */
+a.person { display: block; } a.person:hover .name { color: #ff6b72; } a.person img, a.person .nophoto { transition: box-shadow .15s; } a.person:hover img { box-shadow: 0 0 0 2px var(--accent); }
+.personhead { display: grid; grid-template-columns: clamp(120px, 16vw, 210px) 1fr; gap: clamp(18px, 3vw, 36px); margin-top: 28px; align-items: start; }
+.personhead img, .personhead .nophoto { width: 100%; aspect-ratio: 2 / 3; object-fit: cover; border-radius: var(--r); }
+.bio { white-space: pre-line; } .bio.clamp { display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
+.personpage .inline select { width: auto; }
+.toast { display: flex; align-items: center; gap: 12px; } .toast button { background: #111; color: #fff; border-color: #111; padding: 4px 10px; font-size: 13px; }
+
+.video.inline { width: min(960px, 100%); margin-top: 12px; box-shadow: 0 0 0 1px #2a2a2a; }

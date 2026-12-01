@@ -144,6 +144,8 @@ async def tracking(me=Depends(current)):
                 if x["date"]:
                     upcoming.append({**x, "note": name})
         released = [x for x in unseen if x["date"] and x["date"] <= today]
+        fr["total"] = len([x for x in parts if x["date"] and x["date"] <= today])
+        fr["left"] = len(released)
         if released:
             latest.append({**released[-1], "note": name})
             rest += [{**x, "note": name} for x in released[:-1]]
@@ -175,7 +177,16 @@ async def tracking(me=Depends(current)):
         {"id": "upcoming", "title": "Coming up", "subtitle": "Next episodes and sequels on the way", "items": upcoming, "quick": False},
         {"id": "watchlist", "title": "On your watchlist", "subtitle": "From your Remux watchlist", "items": watchlist, "quick": True},
     ]
-    return {"rows": [r for r in rows if r["items"]], "franchises": len(ids), "series": len(shows)}
+    mine = [{"kind": "collection", "id": cid, "name": franchises[cid]["name"].replace(" Collection", ""),
+             "seen": franchises[cid].get("total", 0) - franchises[cid].get("left", 0), "total": franchises[cid].get("total", 0)}
+            for cid in ids if franchises[cid].get("total", 0) > 1]
+    uni = {}
+    for d in fdets:
+        for link in franchise_links(d):
+            if link["kind"] == "universe":
+                uni[link["id"]] = link
+    return {"rows": [r for r in rows if r["items"]], "franchises": len(ids), "series": len(shows),
+            "franchise_list": list(uni.values()) + mine}
 
 
 # ---------------------------------------------------------------- trailers
@@ -210,7 +221,7 @@ async def title_extra(media_type: str, tmdb_id: int, me=Depends(current)):
     d, vids, similar = await asyncio.gather(
         tmdb.details(media_type, tmdb_id), tmdb.get(f"/{media_type}/{tmdb_id}/videos", {}, ttl=3 * tmdb.DAY),
         tmdb.recommendations(media_type, tmdb_id))
-    cast = [{"name": p["name"], "role": p.get("character") or "", "photo": p.get("profile_path")}
+    cast = [{"id": p["id"], "name": p["name"], "role": p.get("character") or "", "photo": p.get("profile_path")}
             for p in ((d.get("credits") or {}).get("cast") or [])[:14]]
     mine = [{"source": r["source"], "weight": r["weight"], "detail": r["detail"], "ts": r["ts"]} for r in db.q(
         "SELECT source, weight, detail, ts FROM signals WHERE user_id=? AND media_type=? AND tmdb_id=? ORDER BY ts DESC",
@@ -220,7 +231,9 @@ async def title_extra(media_type: str, tmdb_id: int, me=Depends(current)):
         (me["user_id"], media_type, tmdb_id))]
     return {"trailer": pick_trailer(vids), "cast": cast, "activity": mine, "plays": plays,
             "similar": await ranked(me, similar, hide=False, limit=14, by_score=False),
-            "collection": (d.get("belongs_to_collection") or {}).get("name"),
+            "collection": (d.get("belongs_to_collection") or {}).get("name"), "franchises": franchise_links(d),
+            "makers": [{"id": p["id"], "name": p["name"]} for p in (d.get("credits") or {}).get("crew") or [] if p.get("job") == "Director"][:3]
+            or [{"id": p["id"], "name": p["name"]} for p in d.get("created_by") or []][:3],
             "status": d.get("status"), "networks": [n["name"] for n in d.get("networks") or []][:2]}
 
 
@@ -624,3 +637,182 @@ async def continue_watching(me=Depends(current)):
         if d.get("id"):
             out.append({**tmdb.compact(d, kind), "note": note, "progress": round(pct, 3)})
     return {"items": out[:24]}
+
+
+# ---------------------------------------------------------------- franchises and universes, in watch order
+# Shared universes are not single TMDB collections, so they are defined by TMDB keyword or by several collections.
+UNIVERSES = {
+    "mcu": {"name": "Marvel Cinematic Universe", "kw": [180547], "phases": [
+        ("Phase One", "2013-01-01"), ("Phase Two", "2016-01-01"), ("Phase Three", "2020-01-01"),
+        ("Phase Four", "2023-01-01"), ("Phase Five", "2025-07-01"), ("Phase Six", "9999")]},
+    "dceu": {"name": "DC Extended Universe", "kw": [229266]},
+    "dcu": {"name": "DC Universe", "kw": [312528]},
+    # TMDB has no single Star Wars grouping beyond the nine saga films, so the rest are named and looked up by title.
+    "star-wars": {"name": "Star Wars", "collections": [10],
+                  "extra_movies": ["Rogue One: A Star Wars Story", "Solo: A Star Wars Story", "Star Wars: The Clone Wars"],
+                  "extra_tv": ["The Mandalorian", "Andor", "Obi-Wan Kenobi", "Ahsoka", "The Book of Boba Fett", "Star Wars: The Clone Wars",
+                               "Star Wars Rebels", "Star Wars: The Bad Batch", "The Acolyte", "Star Wars: Skeleton Crew",
+                               "Star Wars: Tales of the Jedi"]},
+    "wizarding-world": {"name": "Wizarding World", "collections": [1241, 435259]},
+    "middle-earth": {"name": "Middle-earth", "collections": [119, 121938]},
+    "x-men": {"name": "X-Men", "kw": [388964]},
+    "monsterverse": {"name": "MonsterVerse", "kw": [380322]},
+    "cop-universe": {"name": "Cop Universe", "kw": [287118]},
+    "lcu": {"name": "Lokesh Cinematic Universe", "kw": [352123]},
+}
+SEEN_SOURCES = {"watch", "seen", "rewatch", "favorite", "onboard", "rating", "progress"}
+
+
+def franchise_links(d):
+    """Franchise pages a title belongs to: its own film series and any shared universe."""
+    out = []
+    kw = d.get("keywords") or {}
+    kw_ids = {k["id"] for k in (kw.get("keywords") or kw.get("results") or [])}
+    coll = d.get("belongs_to_collection") or {}
+    for key, u in UNIVERSES.items():
+        if kw_ids & set(u.get("kw", [])) or coll.get("id") in u.get("collections", []):
+            out.append({"kind": "universe", "id": key, "name": u["name"]})
+    if coll.get("id"):
+        out.append({"kind": "collection", "id": coll["id"], "name": coll["name"].replace(" Collection", "")})
+    return out
+
+
+@router.get("/api/universes")
+async def universes(me=Depends(current)):
+    return {"items": [{"id": k, "name": u["name"]} for k, u in UNIVERSES.items()]}
+
+
+@router.get("/api/franchise/{kind}/{fid}")
+async def franchise(kind: str, fid: str, tv: int = 0, me=Depends(current)):
+    """Every title in a franchise in release order, with what this person has watched."""
+    today = date.today().isoformat()
+    phases = None
+    if kind == "collection" and fid.isdigit():
+        c = await tmdb.get(f"/collection/{fid}", {}, ttl=7 * tmdb.DAY)
+        if not c.get("id"):
+            raise HTTPException(404, "Franchise not found")
+        name, has_tv = c["name"].replace(" Collection", ""), False
+        items = [tmdb.compact(x, "movie") for x in c.get("parts") or []]
+    elif kind == "universe" and fid in UNIVERSES:
+        u = UNIVERSES[fid]
+        name, phases, has_tv = u["name"], u.get("phases"), bool(u.get("kw") or u.get("extra_tv"))
+        jobs = []
+        if u.get("kw"):
+            kws = "|".join(map(str, u["kw"]))
+            jobs.append(tmdb.discover("movie", pages=6, with_keywords=kws, sort_by="primary_release_date.asc", without_genres="99",
+                                      **{"vote_count.gte": 60, "with_runtime.gte": 60}))   # feature films only, no shorts
+            jobs.append(tmdb.discover("movie", pages=1, with_keywords=kws, sort_by="primary_release_date.asc", without_genres="99",
+                                      **{"primary_release_date.gte": today}))   # announced films have no votes yet
+            if tv:
+                jobs.append(tmdb.discover("tv", pages=3, with_keywords=kws, sort_by="first_air_date.asc",
+                                          without_genres="99|10764|10767|10763", **{"vote_count.gte": 60}))
+        lists = await asyncio.gather(*jobs)
+        colls = await asyncio.gather(*[tmdb.get(f"/collection/{cid}", {}, ttl=7 * tmdb.DAY) for cid in u.get("collections", [])])
+        items = [x for l in lists for x in l] + [tmdb.compact(x, "movie") for c in colls for x in c.get("parts") or []]
+
+        async def by_title(mt, title):
+            res = (await tmdb.get(f"/search/{mt}", {"query": title}, ttl=30 * tmdb.DAY)).get("results") or []
+            exact = [x for x in res if (x.get("title") or x.get("name") or "").lower() == title.lower()]
+            return tmdb.compact(max(exact, key=lambda x: x.get("vote_count") or 0), mt) if exact else None
+        named = [("movie", t) for t in u.get("extra_movies", [])] + ([("tv", t) for t in u.get("extra_tv", [])] if tv else [])
+        items += [x for x in await asyncio.gather(*[by_title(mt, t) for mt, t in named]) if x]
+    else:
+        raise HTTPException(404, "Franchise not found")
+
+    seen_keys, uniq = set(), []
+    for it in sorted([i for i in items if i["poster"] and i["date"]], key=lambda i: i["date"]):
+        if (it["type"], it["id"]) not in seen_keys:
+            seen_keys.add((it["type"], it["id"]))
+            uniq.append(it)
+    sig = engine.load_signals(me["user_id"])
+    nxt = None
+    for n, it in enumerate(uniq, 1):
+        st = sig.get((it["type"], it["id"]))
+        it["n"] = n
+        it["seen"] = bool(st and st["sources"] & SEEN_SOURCES)
+        it["mine"] = None if not st else ("love" if st["w"] >= 0.8 else "like" if st["w"] >= 0.5 else "no" if st["w"] < 0 else None)
+        it["released"] = it["date"] <= today
+        if nxt is None and it["released"] and not it["seen"]:
+            nxt = it["n"]
+    released = [i for i in uniq if i["released"]]
+
+    def by_release():
+        if phases:
+            groups, rest = [], list(uniq)
+            for label, end in phases:
+                part = [i for i in rest if i["date"] < end]
+                rest = [i for i in rest if i["date"] >= end]
+                if part:
+                    groups.append({"label": f"{label} ({part[0]['date'][:4]}-{part[-1]['date'][:4]})", "items": part})
+            return groups
+        if len(uniq) > 12:
+            # Split long franchises into eras: by decade, merging thin decades so no group is a lone title.
+            buckets = {}
+            for i in uniq:
+                buckets.setdefault(i["date"][:3], []).append(i)
+            groups, cur = [], []
+            for _, part in sorted(buckets.items()):
+                cur += part
+                if len(cur) >= 4:
+                    groups.append(cur)
+                    cur = []
+            if cur:
+                if groups and len(cur) < 3:
+                    groups[-1] += cur
+                else:
+                    groups.append(cur)
+            return [{"label": f"{g[0]['date'][:4]}-{g[-1]['date'][:4]}" if g[0]["date"][:4] != g[-1]["date"][:4] else g[0]["date"][:4],
+                     "items": g} for g in groups]
+        return [{"label": "", "items": uniq}]
+
+    async def by_series():
+        if kind != "universe" or len(uniq) < 7:
+            return []
+        films = [i for i in uniq if i["type"] == "movie"]
+        dets = await asyncio.gather(*[tmdb.details("movie", i["id"]) for i in films])
+        groups, solo = {}, []
+        for i, d in zip(films, dets):
+            c = d.get("belongs_to_collection")
+            (groups.setdefault(c["name"].replace(" Collection", ""), []) if c else solo).append(i)
+        for label in [k for k, v in groups.items() if len(v) == 1]:
+            solo += groups.pop(label)
+        out = [{"label": k, "items": v} for k, v in sorted(groups.items(), key=lambda kv: kv[1][0]["date"])]
+        if solo:
+            out.append({"label": "Standalone films", "items": sorted(solo, key=lambda i: i["date"])})
+        shows = [i for i in uniq if i["type"] == "tv"]
+        if shows:
+            out.append({"label": "Series", "items": shows})
+        return out
+
+    return {"name": name, "kind": kind, "id": fid, "has_tv": has_tv, "tv": bool(tv),
+            "total": len(released), "seen": len([i for i in released if i["seen"]]), "next": nxt,
+            "upcoming": len(uniq) - len(released), "release": by_release(), "series": await by_series()}
+
+
+# ---------------------------------------------------------------- people
+@router.get("/api/person/{pid}")
+async def person(pid: int, me=Depends(current)):
+    """An actor or director: short biography and everything they have made."""
+    d = await tmdb.get(f"/person/{pid}", {"append_to_response": "combined_credits"}, ttl=7 * tmdb.DAY)
+    if not d.get("id"):
+        raise HTTPException(404, "Person not found")
+    cc = d.get("combined_credits") or {}
+    directing = d.get("known_for_department") == "Directing"
+    raw = [x for x in cc.get("crew") or [] if x.get("job") == "Director"] if directing else (cc.get("cast") or [])
+    model = await engine.model_for(me["user_id"])
+    hidden = engine.hidden_keys(me["user_id"])
+    seen, items = set(), []
+    for x in raw:
+        mt = x.get("media_type")
+        role = x.get("job") if directing else (x.get("character") or "")
+        if mt not in ("movie", "tv") or (mt, x["id"]) in seen or not x.get("poster_path"):
+            continue
+        # Skip talk shows, news and "as themselves" appearances: they are not part of a filmography.
+        if set(x.get("genre_ids") or []) & {10767, 10763, 10764} or "self" in role.lower():
+            continue
+        seen.add((mt, x["id"]))
+        it = tmdb.compact(x, mt)
+        items.append({**it, "role": role, "seen": (mt, x["id"]) in hidden, "score": round(engine.personal_score(model, it), 3)})
+    return {"id": d["id"], "name": d.get("name"), "bio": d.get("biography") or "", "photo": d.get("profile_path"),
+            "born": d.get("birthday"), "died": d.get("deathday"), "place": d.get("place_of_birth"),
+            "known_for": "Director" if directing else (d.get("known_for_department") or "Acting"), "items": items}

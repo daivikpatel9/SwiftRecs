@@ -26,8 +26,9 @@ async function api(path, body) {
   if (!r.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Something went wrong');
   return data;
 }
-function toast(msg, ms = 3200) {
-  $toast.textContent = msg; $toast.hidden = false;
+function toast(msg, ms = 3200, action) {
+  $toast.replaceChildren(msg, action ? h('button', { onclick: () => { $toast.hidden = true; action[1](); } }, action[0]) : '');
+  $toast.hidden = false;
   clearTimeout(toast.t); toast.t = setTimeout(() => ($toast.hidden = true), ms);
 }
 const spinner = () => h('div', { class: 'spinner' });
@@ -50,7 +51,9 @@ function card(it, opts = {}) {
   if (unreleased(it)) opts = { ...opts, badge: 'Coming ' + new Date(it.date).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }), badgeCls: 'b-soon', quick: false };
   const quick = opts.quick === false ? null : h('div', { class: 'quick' },
     h('button', { title: 'I have already watched this', 'aria-label': 'Mark as watched', onclick: async (e) => {
-      e.stopPropagation(); await rate(it, 'seen'); el.remove(); toast(`"${it.title}" marked as watched`); } }, icon(IC.check)),
+      e.stopPropagation(); await rate(it, 'seen');
+      if (opts.onSeen) return opts.onSeen(el);
+      el.remove(); toast(`"${it.title}" marked as watched`); } }, icon(IC.check)),
     h('button', { title: 'Not for me', 'aria-label': 'Not for me', onclick: async (e) => {
       e.stopPropagation(); await rate(it, 'no'); el.remove(); toast('Got it - fewer like this'); } }, icon(IC.x)));
   el.append(h('div', { class: 'art', onclick: opts.onclick || (() => go(`#/title/${it.type}/${it.id}`)) },
@@ -285,7 +288,10 @@ async function viewHome(tab = 'foryou', refresh = false) {
       const t = await api('/api/tracking');
       const rows = t.rows.map((r) => rowEl(r, (it) => ({ quick: r.quick,
         note: [it.note, ['upcoming', 'new-eps'].includes(r.id) && it.date ? day(it.date) : (r.id === 'revisit' ? '' : it.year)].filter(Boolean).join(' · ') })));
-      body.replaceChildren(...(rows.length ? rows : [empty('Nothing here yet',
+      const mine = t.franchise_list.length ? h('section', { class: 'pad franchises' }, h('h3', {}, 'Your franchises'),
+        h('div', { class: 'chips small' }, t.franchise_list.map((f) => h('a', { class: 'chip', href: `#/franchise/${f.kind}/${f.id}` },
+          f.name, f.total ? h('small', {}, `${f.seen} of ${f.total}`) : null)))) : null;
+      body.replaceChildren(mine || '', ...(rows.length ? rows : [empty('Nothing here yet',
         'Once you have watched or rated a few films and series, this page fills with new episodes, the latest films from franchises you follow, and older favourites worth revisiting.')]));
     } else if (tab === 'trailers') {
       const { items } = await api('/api/trailers');
@@ -345,16 +351,26 @@ async function viewTitle(type, id) {
   const src = Object.keys(t.mine);
   const cur0 = t.mine.thumb ?? t.mine.onboard;
   let mine = cur0 == null ? null : cur0 >= 0.8 ? 'love' : cur0 >= 0.5 ? 'like' : cur0 < 0 ? 'no' : null;
-  let seen = src.some((s) => ['seen', 'watch', 'rewatch'].includes(s));
+  let seen = src.some((s) => ['seen', 'watch', 'rewatch', 'onboard'].includes(s));   // rated during taste setup = you have seen it
   const bSeen = h('button', {}), bLove = h('button', {}, 'Loved it'), bLike = h('button', {}, 'Liked it'), bDown = h('button', {}, 'Not for me');
   const paint = () => {
     bSeen.textContent = seen ? 'Watched' : 'Mark as watched'; bSeen.className = seen ? 'on' : '';
     bLove.className = mine === 'love' ? 'on good' : ''; bLike.className = mine === 'like' ? 'on good' : ''; bDown.className = mine === 'no' ? 'on bad' : '';
   };
-  bSeen.onclick = async () => { if ('watch' in t.mine) return toast('This comes from your Remux history'); seen = !seen; await rate(it, seen ? 'seen' : 'unseen'); paint(); };
+  bSeen.onclick = async () => { if ('watch' in t.mine) return toast('This comes from your Remux history'); seen = !seen; await rate(it, seen ? 'seen' : 'unseen');
+    if (!seen && 'onboard' in t.mine) {   // un-watching a title rated during setup: keep the rating, drop the "seen" it implied
+      await rate(it, 'clear'); delete t.mine.onboard;
+      if (mine) await rate(it, mine);
+    }
+    paint(); };
   const vote = (value, msg) => async () => {
     mine = mine === value ? null : value;
-    await rate(it, mine || 'clear'); paint(); toast(mine ? msg : 'Rating removed');
+    await rate(it, mine || 'clear');
+    if (mine && mine !== 'no' && !seen) {   // you can only love or like something you have watched
+      seen = true; await rate(it, 'seen'); paint();
+      return toast(`${msg}. Also marked as watched.`, 7000, ['Undo watched', async () => { seen = false; await rate(it, 'unseen'); paint(); }]);
+    }
+    paint(); toast(mine ? msg : 'Rating removed');
   };
   bLove.onclick = vote('love', 'Your picks will lean this way');
   bLike.onclick = vote('like', 'Noted - a mild nudge in this direction');
@@ -375,19 +391,24 @@ async function viewTitle(type, id) {
         h('div', { class: 'actions' },
           h('button', { class: 'primary', onclick: () => showDevices(t, panel) }, 'Play on...'),
           h('button', { onclick: (e) => openInRemux(t, e.currentTarget) }, 'Open in Remux'),
-          x.trailer ? h('button', { onclick: () => playTrailer(x.trailer, t.title) }, 'Trailer') : null, bSeen, bLove, bLike, bDown),
+          bSeen, bLove, bLike, bDown),
         panel, h('p', { class: 'overview' }, t.overview || 'No description available.'),
-        h('dl', { class: 'credits' }, t.directors.length ? [h('dt', {}, t.type === 'tv' ? 'Created by' : 'Director'), h('dd', {}, t.directors.join(', '))] : null,
-          x.collection ? [h('dt', {}, 'Part of'), h('dd', {}, x.collection)] : null))),
-    x.cast.length ? h('section', { class: 'row' }, h('div', { class: 'rowhead' }, h('h2', {}, 'Cast')),
-      h('div', { class: 'strip' }, x.cast.map((p) => h('div', { class: 'person' },
-        p.photo ? h('img', { src: IMG + 'w185' + p.photo, alt: '', loading: 'lazy' }) : h('div', { class: 'nophoto' }, p.name[0]),
-        h('div', { class: 'name' }, p.name), h('div', { class: 'sub' }, p.role))))) : null,
+        h('dl', { class: 'credits' }, x.makers.length ? [h('dt', {}, t.type === 'tv' ? 'Created by' : 'Director'),
+          h('dd', {}, x.makers.map((m, i) => [i ? ', ' : '', h('a', { class: 'link', href: `#/person/${m.id}` }, m.name)]))] : null,
+          x.franchises.length ? [h('dt', {}, 'Part of'), h('dd', {}, x.franchises.map((f, i) => [i ? ', ' : '', h('a', { class: 'link', href: `#/franchise/${f.kind}/${f.id}` }, f.name)]),
+            h('span', { class: 'dim' }, '  - see every title in order'))] : null))),
+    x.trailer ? h('section', { class: 'pad' }, h('div', { class: 'rowhead flat' }, h('h2', {}, 'Trailer')),
+      h('div', { class: 'video inline' }, h('iframe', { src: `https://www.youtube-nocookie.com/embed/${x.trailer}?rel=0`, title: `${t.title} trailer`,
+        loading: 'lazy', allow: 'encrypted-media; fullscreen; picture-in-picture', allowfullscreen: true }))) : null,
     h('section', { class: 'pad' }, h('div', { class: 'rowhead flat' }, h('h2', {}, 'Your activity')),
       x.activity.length || x.plays.length ? h('ul', { class: 'activity' },
         x.activity.map((a) => h('li', {}, h('b', {}, label[a.source] || a.source), a.detail ? h('span', {}, a.detail) : null, h('time', {}, day(a.ts)))),
         x.plays.map((p) => h('li', {}, h('b', {}, p.completed ? 'Finished' : 'Played'), h('span', {}, p.device || ''), h('time', {}, day(p.ts)))))
         : h('p', { class: 'dim' }, 'Nothing yet. You have not watched or rated this.')),
+    x.cast.length ? h('section', { class: 'row' }, h('div', { class: 'rowhead' }, h('h2', {}, 'Cast')),
+      h('div', { class: 'strip' }, x.cast.map((p) => h('a', { class: 'person', href: `#/person/${p.id}` },
+        p.photo ? h('img', { src: IMG + 'w185' + p.photo, alt: '', loading: 'lazy' }) : h('div', { class: 'nophoto' }, p.name[0]),
+        h('div', { class: 'name' }, p.name), h('div', { class: 'sub' }, p.role))))) : null,
     x.similar.length ? rowEl({ title: 'More like this', items: x.similar }) : null);
 }
 async function openInRemux(t, btn) {
@@ -502,7 +523,8 @@ async function viewDiscover(mode = 'mood') {
 async function viewCatalogs(kind, id) {
   const main = shell(spinner());
   let c;
-  try { c = await api('/api/catalogs'); } catch (ex) { return main.replaceChildren(empty('Could not load catalogs', ex.message)); }
+  let uni = { items: [] };
+  try { [c, uni] = await Promise.all([api('/api/catalogs'), api('/api/universes')]); } catch (ex) { return main.replaceChildren(empty('Could not load catalogs', ex.message)); }
   if (!kind && c.remux.length) { kind = 'remux'; id = c.remux[0].id; }
   if (!kind && c.lists.length) { kind = 'list'; id = String(c.lists[0].id); }
   const grid = h('div', { class: 'grid' });
@@ -532,11 +554,73 @@ async function viewCatalogs(kind, id) {
   main.replaceChildren(h('div', { class: 'catalogs pad' },
     h('aside', { class: 'side' }, h('h3', {}, 'Remux libraries'),
       c.remux.length ? c.remux.map((v) => link('remux', v.id, v.name)) : h('p', { class: 'hint' }, 'No libraries visible to your account.'),
+      h('h3', {}, 'Universes'), uni.items.map((u) => h('a', { href: `#/franchise/universe/${u.id}` }, u.name)),
       h('h3', {}, 'My lists'), c.lists.map((l) => h('div', { class: 'listlink' }, link('list', l.id, l.name),
         h('button', { class: 'ghost', title: 'Remove list', onclick: async () => { await api('/api/catalogs/lists/remove', { id: l.id }); location.hash = '#/catalogs'; route(true); } }, icon(IC.x)))),
       h('p', { class: 'hint' }, 'Add any public MDBList list. Only you see your lists.'), add),
     h('div', { class: 'catmain' }, cur ? [head, grid, h('div', { class: 'centerline' }, more)] : empty('Pick a catalog', 'Choose a library on the left or add a list.'))));
   if (cur) { grid.append(spinner()); load(); }
+}
+
+// ------------------------------------------------------------------ person (actor / director)
+async function viewPerson(id) {
+  const main = shell(spinner());
+  let p;
+  try { p = await api('/api/person/' + id); } catch (ex) { return main.replaceChildren(empty('Person not found', ex.message)); }
+  const state = { sort: 'newest', type: '' };
+  const grid = h('div', {});
+  const SORTS = { newest: (a, b) => (b.date || '0').localeCompare(a.date || '0'), oldest: (a, b) => (a.date || '9').localeCompare(b.date || '9'),
+    popular: (a, b) => b.votes - a.votes, rating: (a, b) => (b.votes >= 50 ? b.vote : 0) - (a.votes >= 50 ? a.vote : 0), foryou: (a, b) => b.score - a.score };
+  const paint = () => {
+    const list = p.items.filter((i) => !state.type || i.type === state.type).sort(SORTS[state.sort]);
+    grid.replaceChildren(list.length ? gridEl(list, (it) => ({ note: [it.year || 'TBA', it.role].filter(Boolean).join(' · '),
+      ...(it.seen ? { badge: 'Watched', badgeCls: 'b-seen', quick: false } : {}) })) : empty('Nothing to show'));
+  };
+  const sort = h('select', { onchange: () => { state.sort = sort.value; paint(); } },
+    [['newest', 'Newest first'], ['oldest', 'Oldest first'], ['popular', 'Most popular'], ['rating', 'Highest rated'], ['foryou', 'Best for me']].map(([v, l]) => h('option', { value: v }, l)));
+  const types = h('div', { class: 'segmented', style: 'margin:0' }, [['', 'All'], ['movie', 'Movies'], ['tv', 'Series']].map(([v, l]) => {
+    const a = h('a', { href: 'javascript:void 0', class: v === '' ? 'on' : '', onclick: () => { state.type = v; [...a.parentNode.children].forEach((c) => c.classList.toggle('on', c === a)); paint(); } }, l); return a; }));
+  const bio = h('p', { class: 'overview bio clamp' }, p.bio || 'No biography available.');
+  const facts = [p.known_for, p.born ? `Born ${day(p.born)}` : null, p.died ? `Died ${day(p.died)}` : null, p.place].filter(Boolean);
+  paint();
+  main.replaceChildren(h('div', { class: 'pad personpage' },
+    h('div', { class: 'personhead' }, p.photo ? h('img', { src: IMG + 'h632' + p.photo, alt: '' }) : h('div', { class: 'nophoto' }, p.name[0]),
+      h('div', { class: 'info' }, h('h1', {}, p.name), h('div', { class: 'facts' }, facts.map((f) => h('span', {}, f))), bio,
+        p.bio.length > 420 ? h('button', { class: 'ghost', style: 'justify-self:start;padding-left:0', onclick: (e) => { bio.classList.toggle('clamp'); e.target.textContent = bio.classList.contains('clamp') ? 'Read more' : 'Show less'; } }, 'Read more') : null)),
+    h('div', { class: 'inline', style: 'margin-top:26px' }, h('h2', { style: 'margin-right:auto' }, `${p.known_for === 'Director' ? 'Directed' : 'Appears in'} (${p.items.length})`), types, sort), grid));
+}
+
+// ------------------------------------------------------------------ franchise in watch order
+async function viewFranchise(kind, id, view = 'release', tv = false) {
+  const main = shell(spinner());
+  let f;
+  try { f = await api(`/api/franchise/${kind}/${id}?tv=${tv ? 1 : 0}`); } catch (ex) { return main.replaceChildren(empty('Franchise not found', ex.message)); }
+  const groups = view === 'series' && f.series.length ? f.series : f.release;
+  let seen = f.seen;
+  const count = h('b', {}), fill = h('i', {});
+  const paint = () => { count.textContent = `${seen} of ${f.total} watched`; fill.style.width = (f.total ? Math.round(seen / f.total * 100) : 0) + '%'; };
+  paint();
+  const item = (it) => {
+    const badge = () => (it.seen ? { badge: 'Watched', badgeCls: 'b-seen' } : it.n === f.next ? { badge: 'Next up', badgeCls: 'b-next' } : {});
+    const el = card(it, { ...badge(), quick: it.released && !it.seen ? undefined : false, note: `${it.n}. ${it.year || ''}${it.type === 'tv' ? ' · Series' : ''}`,
+      onSeen: (node) => { it.seen = true; seen++; paint(); node.classList.add('seen'); node.querySelector('.quick')?.remove();
+        node.querySelector('.badge')?.remove(); node.querySelector('.art').append(h('span', { class: 'badge b-seen' }, 'Watched')); } });
+    if (it.seen) el.classList.add('seen');
+    el.querySelector('.quick')?.lastChild.remove();   // no "not for me" here: this page is a checklist
+    return el;
+  };
+  const tab = (key, label) => h('a', { href: 'javascript:void 0', class: view === key ? 'on' : '', onclick: () => viewFranchise(kind, id, key, tv) }, label);
+  const tvBox = h('input', { type: 'checkbox', checked: tv, onchange: () => viewFranchise(kind, id, view, tvBox.checked) });
+  main.replaceChildren(h('div', { class: 'pad' },
+    h('h1', { class: 'pagetitle' }, f.name),
+    h('div', { class: 'progressline' }, count, h('span', { class: 'track' }, fill),
+      h('span', { class: 'dim' }, f.upcoming ? `${f.upcoming} more on the way` : '')),
+    h('div', { class: 'inline', style: 'margin-top:14px' },
+      f.series.length ? h('div', { class: 'segmented', style: 'margin:0' }, tab('release', 'Release order'), tab('series', 'By film series')) : null,
+      f.has_tv ? h('label', { class: 'check' }, tvBox, 'Include TV series') : null),
+    h('p', { class: 'hint', style: 'margin-top:10px' }, 'Numbered in release order, which is the order most people watch them in. Tick a poster to mark it as watched.'),
+    groups.map((g) => [g.label ? h('h2', { class: 'section' }, g.label,
+      h('small', { class: 'dim' }, `  ${g.items.filter((i) => i.seen).length} of ${g.items.filter((i) => i.released).length}`)) : null, h('div', { class: 'grid' }, g.items.map(item))])));
 }
 
 // ------------------------------------------------------------------ history
@@ -621,6 +705,8 @@ function route(force) {
   if (page === 'home') return viewHome(a || 'foryou');
   if (page === 'discover') return viewDiscover(a || 'mood');
   if (page === 'catalogs') return viewCatalogs(a, b);
+  if (page === 'franchise' && a && b) return viewFranchise(a, b);
+  if (page === 'person' && a) return viewPerson(a);
   if (page === 'history') return viewHistory();
   if (page === 'taste') return viewTaste();
   if (page === 'admin') return viewAdmin();
