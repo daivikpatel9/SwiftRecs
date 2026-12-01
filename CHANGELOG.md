@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.1 - unreleased
+## 0.3.1 - 2026-12-01
 
 ### Fixed
 - "Play on..." listed other people's devices to Remux administrators, so an admin could start a title on someone
