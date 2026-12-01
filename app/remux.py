@@ -3,7 +3,8 @@
 Read-only apart from: logging in, opening a searched title (Remux then stores
 that title's metadata, exactly as when a person opens a search result), and
 sending a play command to a device. It never touches catalogs, addons,
-collections or settings.
+collections or settings. Stream labels are read with /remux/streams/{id}, which
+only reads what Remux has stored and never refreshes anything.
 """
 import asyncio
 import secrets
@@ -118,6 +119,17 @@ async def resolve(token, media_type, tmdb_id, imdb_id, title, year):
     if status != 200 or not item:
         return None
     return item["Id"]
+
+
+async def stored_streams(item_id, token=None):
+    """The stream labels Remux has already stored for an item, read from its database.
+
+    Read-only: unlike /Items/{id} or PlaybackInfo, this never refreshes streams or calls addons.
+    Returns [] when Remux has none yet (404 or empty)."""
+    status, body = await call("GET", f"/remux/streams/{item_id}", token or settings.get("remux_api_key"), timeout=20)
+    if status != 200 or not isinstance(body, dict):
+        return []
+    return [s for s in body.get("Streams") or [] if isinstance(s, dict)]
 
 
 async def first_episode(token, user_id, series_id):

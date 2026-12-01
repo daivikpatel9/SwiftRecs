@@ -34,7 +34,7 @@ versions. The automatic FastAPI docs pages are switched off.
 | Method | Path | Access | Purpose |
 | --- | --- | --- | --- |
 | POST | `/api/profile/languages` | User | Body: `langs`, a map of language code to weight (`0.5` sometimes, `1` a lot). |
-| POST | `/api/profile/dub` | User | Body: `enabled` (bool), `langs` (codes the person watches dubs in). |
+| POST | `/api/profile/dub` | User | Body: `langs` (codes of the languages the person is happy to watch titles dubbed into; empty = none). Stored as `{enabled, langs}`. |
 | GET | `/api/onboarding/groups` | User | The mood groups, each with three example posters in the person's languages. |
 | POST | `/api/profile/groups` | User | Body: `groups`, a list of mood group keys. |
 | GET | `/api/onboarding/titles` | User | Up to 60 titles to rate, adapted to what the person has already liked; also the number already rated. |
@@ -61,7 +61,7 @@ versions. The automatic FastAPI docs pages are switched off.
 | Method | Path | Access | Purpose |
 | --- | --- | --- | --- |
 | GET | `/api/title/{type}/{id}` | User | Title details plus the person's own ratings for it. |
-| GET | `/api/title/{type}/{id}/extra` | User | Trailer, cast, the person's activity and play log, similar titles, franchise links, season list and saved episode progress (series), status and networks. |
+| GET | `/api/title/{type}/{id}/extra` | User | Trailer, cast, the person's activity and play log, similar titles, franchise links, season list and saved episode progress (series), status and networks, confirmed audio languages (`audio`) and `audio_note`. |
 | GET | `/api/person/{id}` | User | A person's biography and filmography, with seen flags and personal scores. |
 | GET | `/api/universes` | User | The built-in shared universes. |
 | GET | `/api/franchise/{kind}/{id}` | User | Every title of a franchise in release order with seen flags and the next one to watch. `kind` is `collection` (TMDB collection id) or `universe` (a key from `/api/universes`). `?tv=1` includes series for universes. |

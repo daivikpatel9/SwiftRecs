@@ -8,7 +8,7 @@ from . import config
 
 _lock = threading.RLock()
 # Bump this whenever the tables below change. On start-up an older database is backed up first, then upgraded.
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 _path = config.DATA_DIR / "swiftrecs.db"
 _existing = _path.exists() and _path.stat().st_size > 0
 _conn = sqlite3.connect(_path, check_same_thread=False, isolation_level=None)
@@ -59,6 +59,10 @@ CREATE TABLE IF NOT EXISTS plays(
 CREATE INDEX IF NOT EXISTS plays_user ON plays(user_id, media_type, tmdb_id);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS idmap(ext TEXT PRIMARY KEY, media_type TEXT, tmdb_id INT);
+-- Audio languages a title is known to have (see app/audio.py). lang '' is a marker: "streams were read, conf = how many".
+CREATE TABLE IF NOT EXISTS title_audio(
+  media_type TEXT, tmdb_id INTEGER, lang TEXT, source TEXT, conf REAL, ts INTEGER,
+  PRIMARY KEY(media_type, tmdb_id, lang, source));
 """)
 
 

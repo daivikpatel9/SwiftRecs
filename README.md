@@ -36,6 +36,7 @@ Posters and photos shown are supplied by TMDB.
 
 - [Features](#features)
 - [How recommendations work](#how-recommendations-work)
+- [Dubbed titles](#dubbed-titles)
 - [How SwiftRecs talks to Remux](#how-swiftrecs-talks-to-remux)
 - [Install](#install)
 - [Updating, data and backup](#updating-data-and-backup)
@@ -69,8 +70,9 @@ A three-step setup runs the first time someone signs in (skipped if Remux alread
 1. **Languages.** Tap a language once for "sometimes" or twice for "a lot". Sixteen languages are offered:
    English, Hindi, Tamil, Telugu, Malayalam, Kannada, Bengali, Marathi, Punjabi, Korean, Japanese, Spanish,
    French, German, Italian and Chinese.
-   **Dubbed content.** Say whether you watch dubs (and in which languages). With dubs on, titles from any
-   original language are penalised much less.
+   **Dubbed titles.** For each language you chose there is a switch, "Hindi — also show titles dubbed into
+   Hindi". Switch it on to also get titles made in other languages that are available with Hindi audio (see
+   [Dubbed titles](#dubbed-titles)). Off by default.
 2. **Mood groups.** Pick any of fourteen groups such as "Edge-of-seat thrillers", "Feel-good comedy" or
    "True stories & history", each shown with three example posters in your languages.
 3. **Rate titles you have seen.** Well-known titles in your languages and moods, with **Loved it**, **Liked
@@ -97,7 +99,7 @@ history** lists everything you watched in Remux (or marked as watched) that you 
 - With no taste information at all, a single "Popular right now" row.
 
 **New releases**: new films and series from the last ten weeks in your languages, ordered by your taste, and
-films coming out in the next ten weeks sorted by date. With dubs on, releases in all languages are included.
+films coming out in the next ten weeks sorted by date. With any dub language chosen, releases in all languages are included.
 
 **Your stuff**: new episodes (last six weeks) of series you watch, the newest unseen film in each franchise
 you have started, earlier films you missed from those franchises, "Been a while" picks to revisit, upcoming
@@ -268,7 +270,8 @@ score = 1.0 x audience credit   (from step 3, scaled per films/series)
       + 0.4 x genre fit
       + 0.25 x quality          (shrunk rating around 6.4)
       + language term           (up to +0.3 for your main language;
-                                 -0.25 for a language you do not watch, only -0.05 with dubs on)
+                                 -0.25 for a language you do not watch; with dub languages chosen,
+                                 the expected value over "a dub exists" - see Dubbed titles)
 ```
 
 ### 6. Franchise watch order
@@ -299,6 +302,35 @@ The same scoring formula orders New releases and Discover results (when sorted "
 
 A collaborative model trained on MovieLens data is planned. The code has a hook for it (`collab_extra`), but
 the model is **not included** in this release and the hook currently adds nothing.
+
+## Dubbed titles
+
+"Dubbed into Hindi" means: you are happy to watch a title made in another language (a Telugu film, a Korean
+series, an anime) with Hindi audio. You choose this per language under Preferences (and in first-run setup).
+People who choose no dub languages get exactly the same picks as before.
+
+**Where the knowledge comes from**, strongest first:
+
+1. **Your server's streams.** When someone opens or plays a title through SwiftRecs, and for titles people have
+   watched on the server, SwiftRecs later reads the stream labels Remux has already stored for it
+   (`GET /remux/streams/{id}`, read-only: it never refreshes streams or calls addons) and picks out the audio
+   languages they name ("Hindi + Tamil", flags, "Dual Audio"...), ignoring subtitles and words that are part of
+   the title. It is read again after 14 days when the title page is opened.
+2. **Anime dub lists.** English and Hindi anime dubs from [MyDubList](https://mydublist.com), refreshed weekly
+   (set `DUB_LISTS=false` to switch this off). They are matched to titles through TVDB and IMDb ids, so a title
+   counts once its page has been opened, and some long-running series are not matched at all.
+3. **A guess** otherwise, from the original language, kind and popularity: recent Telugu, Tamil and Kannada
+   films are usually dubbed into Hindi, popular anime into English, and so on. The table is `PRIOR_RULES` in
+   `app/audio.py`; it is deliberately cautious.
+
+**What you see.** A likely dub counts towards the language you would watch it in, and a "Dubbed in Hindi for
+you" row appears on Home when there are enough. "Hindi audio available" appears on cards and title pages only
+when it has been confirmed (1 or 2 above), never from a guess, and the title page lists every confirmed audio
+language with where it was seen.
+
+**Limits.** Knowledge is learned only for titles someone has opened or watched; everything else is a guess, and
+a guess can be wrong. SwiftRecs does not choose the audio track: Remux does. Set your preferred audio language
+in your Remux user settings (playback / audio language preference) so the dub you want plays.
 
 ## How SwiftRecs talks to Remux
 
@@ -335,6 +367,10 @@ http://SWIFTRECS-HOST:3233/webhook/remux?secret=SECRET
 The full address, including the secret, is shown on the Admin page. The secret is generated on first start
 and kept in the `webhook_secret` file in the data folder. Each event triggers an immediate re-read of that
 user's history and is logged; a film played to the end twice or more counts as a rewatch.
+
+**Stream labels.** To learn which audio languages a title has (see [Dubbed titles](#dubbed-titles)), SwiftRecs
+reads the stream labels Remux has already stored with `GET /remux/streams/{id}`. That call only reads; SwiftRecs
+never asks Remux to look up streams for this.
 
 **What it changes.** Apart from signing users in and out, opening a searched title once (above) and sending
 play commands, SwiftRecs only reads. It never changes Remux catalogs, addons, collections or settings.
@@ -449,7 +485,8 @@ running may miss recent changes that are still in the `-wal` file.
 - Sign-in sessions, each holding the person's Remux access token. Passwords are never stored.
 - Taste signals (watched, favourites, ratings, feedback) and the viewing log, keyed by TMDB id.
 - Webhook events, including a copy of each event payload (up to 4,000 characters).
-- Personal MDBList list addresses, a cache of TMDB responses, cached recommendations and an IMDb-to-TMDB id map.
+- Personal MDBList list addresses, a cache of TMDB responses, cached recommendations, an IMDb-to-TMDB id map
+  (which also remembers which Remux item each title is) and the audio languages known for titles.
 
 **What leaves the server:**
 
@@ -548,6 +585,12 @@ SwiftRecs stands on other people's work:
   and anyone reusing the model file is bound by the same terms.
 - **EASE** (Harald Steck, 2019, *Embarrassingly Shallow Autoencoders for Sparse Data*) and its side-information
   variant (Jeunen, Van Balen and Goethals, 2020): the method behind the film model.
+- **[MyDubList](https://mydublist.com)** ([GitHub](https://github.com/Joelis57/MyDubList)): dub data © MyDubList -
+  https://mydublist.com - ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). SwiftRecs reads the English
+  and Hindi lists and changes them only by matching them to TMDB titles. Wrong dub? Report it at
+  https://github.com/Joelis57/MyDubList/issues/new/choose
+- **[Kometa Anime-IDs](https://github.com/Kometa-Team/Anime-IDs)** (MIT Licence): the MyAnimeList-to-TVDB/IMDb id map
+  used to match those lists.
 - **[MDBList](https://mdblist.com/)** ratings API: optional Rotten Tomatoes critics and audience scores.
 - **[OMDb](https://www.omdbapi.com/)**: optional IMDb and Metacritic scores.
 - **[TMDB](https://www.themoviedb.org/)**: all titles, posters, photos, credits, keywords, collections,

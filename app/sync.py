@@ -53,11 +53,14 @@ async def sync_user(user):
         # Each finished viewing becomes one row in the play log. Remux only keeps the latest play date, so a rewatch
         # shows up as that date moving forward; logging every date we see builds the history from here on.
         play_rows, ep_plays = [], {}
+        # Which Remux item each title is, so its stored stream labels can be read later (audio languages, see audio.py).
+        remux_ids = []
 
         for it in played:
             mt, tid = await _tmdb_key(it, "movie")
             if not tid:
                 continue
+            remux_ids.append(("remux:" + str(it["Id"]), mt, tid))
             ud = it.get("UserData") or {}
             rows[(mt, tid, "watch")] = (0.9 if (ud.get("PlayCount") or 0) > 1 else 0.7, _ts(ud.get("LastPlayedDate")), "")
             if ud.get("LastPlayedDate") and not (ud.get("PlaybackPositionTicks") or 0):   # finished, not part-way through again
@@ -81,13 +84,14 @@ async def sync_user(user):
             elif time.time() - last > 14 * 86400:  # started, dropped early, never came back
                 rows[(mt, tid, "abandon")] = (-0.4, last, f"{pct:.0%}")
 
-        by_series = {}
+        by_series, ep_ids = {}, {}
         for ep in episodes:
             sid = ep.get("SeriesId")
             if sid:
                 n, last = by_series.get(sid, (0, 0))
                 by_series[sid] = (n + 1, max(last, _ts((ep.get("UserData") or {}).get("LastPlayedDate"))))
                 if (ep.get("UserData") or {}).get("LastPlayedDate"):
+                    ep_ids.setdefault(sid, ep.get("Id"))
                     ep_plays.setdefault(sid, []).append((ep.get("ParentIndexNumber") or 0, ep.get("IndexNumber") or -1,   # never (0, 0): that marks a whole-title play
                                                          int(_ts(ep["UserData"]["LastPlayedDate"]))))
         ids = list(by_series)
@@ -97,6 +101,9 @@ async def sync_user(user):
             for s in (body or {}).get("Items") or []:
                 mt, tid = await _tmdb_key(s, "tv")
                 if tid:
+                    remux_ids.append(("remux:" + str(s["Id"]), mt, tid))
+                    if ep_ids.get(s["Id"]):
+                        remux_ids.append(("remux-ep:" + str(ep_ids[s["Id"]]), mt, tid))
                     n, last = by_series[s["Id"]]
                     # One episode is a taste test; a season's worth is a real endorsement.
                     rows[(mt, tid, "watch")] = (min(0.9, 0.2 + 0.07 * n), last, f"{n} episodes")
@@ -116,6 +123,7 @@ async def sync_user(user):
             if tid:
                 rows[(mt, tid, "watchlist")] = (0.4, time.time(), "")
 
+        db.many("INSERT OR IGNORE INTO idmap(ext, media_type, tmdb_id) VALUES(?,?,?)", [r for r in remux_ids if r[0].split(":", 1)[1] != "None"])
         db.many("INSERT OR IGNORE INTO plays(user_id, media_type, tmdb_id, season, episode, ts, source) VALUES(?,?,?,?,?,?,?)", play_rows)
         for r in db.q("SELECT media_type, tmdb_id, COUNT(*) n, MAX(ts) last FROM plays WHERE user_id=? AND season=0 AND episode=0 "
                       "GROUP BY media_type, tmdb_id HAVING n >= 2", (uid,)):   # films and whole-series watches alike

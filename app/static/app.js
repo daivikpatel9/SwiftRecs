@@ -164,7 +164,7 @@ function card(it, opts = {}) {
       opts.badge ? h('span', { class: 'badge ' + (opts.badgeCls || '') }, opts.badge) : null, quick, rateEl(it),
       opts.progress ? h('span', { class: 'prog' }, h('i', { style: `width:${Math.max(4, Math.round(opts.progress * 100))}%` })) : null),
     h('div', { class: 'name', title: it.title }, it.title),
-    h('div', { class: 'sub' }, opts.note || [it.year, it.type === 'tv' ? 'Series' : 'Movie'].filter(Boolean).join(' · ')));
+    h('div', { class: 'sub', title: it.audio_note || null }, opts.note || [it.year, it.audio_note || (it.type === 'tv' ? 'Series' : 'Movie')].filter(Boolean).join(' · ')));
   return el;
 }
 const RATED = { love: 'Loved', like: 'Liked', ok: 'Fine', no: 'No' };
@@ -293,6 +293,28 @@ function chipSet(options, state, cycle) {
     paint(); return chip;
   }));
 }
+// "Dubbed into": one switch per language the person watches in. Examples name where dubs into it usually come from.
+const DUB_EXAMPLES = { hi: ['te', 'ta', 'ko', 'ja'], en: ['ko', 'ja', 'es', 'hi'], ta: ['te', 'ml', 'hi', 'en'], te: ['ta', 'kn', 'hi', 'en'],
+  ml: ['ta', 'te', 'hi', 'en'], kn: ['te', 'ta', 'hi', 'en'] };
+function dubExample(l) {
+  const src = (DUB_EXAMPLES[l] || ['en', 'ko', 'ja', 'hi']).filter((x) => x !== l).slice(0, 4).map(langName);
+  return `${src.slice(0, -1).join(', ')} or ${src[src.length - 1]} titles with ${langName(l)} audio`;
+}
+function dubSwitches(all, langs, dub, onChange) {
+  const box = h('div', { class: 'switches' });
+  box.repaint = () => {
+    const chosen = all.map(([code]) => code).filter((l) => langs[l] > 0);
+    put(box, chosen.length ? chosen.map((l) => {
+      const input = h('input', { type: 'checkbox', checked: !!dub[l], onchange: () => { dub[l] = input.checked ? 1 : 0; if (onChange) onChange(); } });
+      return h('label', { class: 'switch' }, input, h('i', {}), h('span', {}, h('b', {}, `${langName(l)} — also show titles dubbed into ${langName(l)}`), h('small', {}, dubExample(l))));
+    }) : h('p', { class: 'hint' }, 'Choose the languages you watch in first.'));
+  };
+  box.repaint();
+  return box;
+}
+// The dub languages to save: switched on, and still one of the languages they watch in.
+const dubChosen = (langs, dub) => Object.keys(dub).filter((l) => dub[l] && langs[l] > 0).sort();
+
 async function viewOnboarding(step = 1) {
   const wrap = h('div', { class: 'wizard' });
   const bar = h('div', { class: 'bar' });
@@ -303,25 +325,22 @@ async function viewOnboarding(step = 1) {
 
   if (step === 1) {
     const langs = { ...(ME.langs || {}) };
-    const dubOn = { yes: ME.dub?.enabled ? 1 : 0 };
     const dubLangs = Object.fromEntries((ME.dub?.langs || []).map((l) => [l, 1]));
-    const dubBox = h('div', {});
-    const paintDub = () => dubBox.replaceChildren(...(dubOn.yes ? [h('p', { class: 'dim' }, 'Which languages do you watch dubs in?'),
-      chipSet(all, dubLangs, (v) => (v ? 0 : 1))] : []));
-    const toggle = h('div', { class: 'chips' }, ['Yes', 'No'].map((label) => h('button', { type: 'button', class: 'chip', onclick: (e) => {
-      dubOn.yes = label === 'Yes' ? 1 : 0; [...e.target.parentNode.children].forEach((c) => c.classList.toggle('s2', c === e.target)); paintDub(); } }, label)));
-    toggle.children[dubOn.yes ? 0 : 1].classList.add('s2'); paintDub();
+    const switches = dubSwitches(all, langs, dubLangs);
+    const chips = chipSet(all, langs, (v) => (v >= 1 ? 0 : v ? 1 : 0.5));
+    chips.addEventListener('click', () => setTimeout(switches.repaint, 0));
     wrap.append(h('h1', {}, `Hi ${ME.name}. What languages do you watch in?`), steps,
       h('p', { class: 'dim' }, 'Tap once for "sometimes", twice for "a lot". This sets the mix of your rows.'),
-      chipSet(all, langs, (v) => (v >= 1 ? 0 : v ? 1 : 0.5)),
-      h('h2', { style: 'margin-top:34px' }, 'Do you watch dubbed content from other languages?'),
-      h('p', { class: 'dim' }, 'For example a Korean or Telugu film dubbed in Hindi. If yes, titles from any original language can be recommended.'),
-      toggle, dubBox);
+      chips,
+      h('h2', { style: 'margin-top:34px' }, 'Do you also watch titles dubbed into these languages?'),
+      h('p', { class: 'dim' }, 'Switch a language on to also get titles made in other languages that are available dubbed into it. Leave it off to see only titles made in that language.'),
+      switches);
     bar.append(h('span', { class: 'dim' }, 'Step 1 of 3'), h('button', { class: 'primary', onclick: async () => {
       const picked = Object.fromEntries(Object.entries(langs).filter(([, v]) => v > 0));
       if (!Object.keys(picked).length) return toast('Pick at least one language');
-      const dub = { enabled: !!dubOn.yes, langs: Object.keys(dubLangs).filter((l) => dubLangs[l]) };
-      await api('/api/profile/languages', { langs: picked }); await api('/api/profile/dub', dub);
+      const chosen = dubChosen(picked, dubLangs);
+      const dub = { enabled: chosen.length > 0, langs: chosen };
+      await api('/api/profile/languages', { langs: picked }); await api('/api/profile/dub', { langs: chosen });
       ME.langs = picked; ME.dub = dub; viewOnboarding(2);
     } }, 'Next'));
   }
@@ -573,7 +592,7 @@ async function viewTitle(type, id) {
   catch (ex) { return main.replaceChildren(empty('Title not found', ex.message)); }
   const it = { type: t.type, id: t.id, title: t.title };
   const facts = [t.year, t.type === 'tv' ? (t.seasons ? `${t.seasons} season${t.seasons > 1 ? 's' : ''}` : 'Series') : (t.runtime ? `${Math.floor(t.runtime / 60)}h ${t.runtime % 60}m` : 'Movie'),
-    langName(t.lang), x.status && t.type === 'tv' ? x.status : null, x.networks?.join(', ')].filter(Boolean);
+    langName(t.lang), x.audio_note || null, x.status && t.type === 'tv' ? x.status : null, x.networks?.join(', ')].filter(Boolean);
   const src = Object.keys(t.mine);
   const cur0 = t.mine.thumb ?? t.mine.onboard;
   let mine = cur0 == null ? null : cur0 >= 0.8 ? 'love' : cur0 >= 0.5 ? 'like' : cur0 < 0 ? 'no' : null;
@@ -712,6 +731,8 @@ async function viewTitle(type, id) {
         unreleased(t) ? h('p', { class: 'soon' }, `Not released yet. Expected ${day(t.date)}.`) : null,
         h('div', { class: 'facts' }, facts.map((f) => h('span', {}, String(f)))), scores,
         h('div', { class: 'chips small' }, t.genre_names.map((g) => h('span', { class: 'chip' }, g))),
+        (x.audio || []).length ? h('div', { class: 'understood audio' }, h('span', {}, 'Audio known:'),
+          x.audio.map((a) => h('span', { class: 'chip' }, a.name + (a.original ? ' (original)' : ''), h('small', {}, a.sources.join(', '))))) : null,
         universes,
         h('div', { class: 'actions' },
           h('button', { class: 'primary', onclick: () => showDevices(t, panel) }, 'Play on...'),
@@ -883,7 +904,7 @@ async function viewDiscover(mode = 'mood') {
 // ------------------------------------------------------------------ release tracker
 // Every new and upcoming film (or series premiere) in the person's languages, small ones included, by week.
 // Tracking a title puts it on the watchlist, so it stays here whatever the filters and shows up when it lands.
-const REL = { window: 'released', type: 'movie', size: 'all', sort: 'date', tracked: 0, langs: null };
+const REL = { window: 'released', type: 'movie', size: 'all', sort: 'score', tracked: 0, langs: null };
 const REL_WEEK = 24;   // posters shown per week before "Show all"
 const shortDate = (iso) => new Date(iso + 'T00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 function relCard(it) {
@@ -955,7 +976,7 @@ async function viewReleases(win) {
   const form = h('div', { class: 'moodgrid relfilters' },
     field('Type', single('type', [['Movies', 'movie'], ['Series premieres', 'tv'], ['Both', 'both']])),
     field('Size', single('size', [['All releases', 'all'], ['Notable only', 'notable']])),
-    field('Sort', single('sort', [['By date', 'date'], ['Best for me', 'score']])),
+    field('Sort', single('sort', [['Best for me', 'score'], ['By date', 'date']])),
     field('Show', single('tracked', [['Everything', 0], ['Tracked', 1]])),
     field('Language', langChips));
   shell(h('div', { class: 'pad' }, h('h1', { class: 'pagetitle' }, 'Releases'), tabs, form, results));
@@ -1117,7 +1138,7 @@ async function viewTaste() {
   main.replaceChildren(h('div', { class: 'pad' },
     h('h1', { class: 'pagetitle' }, `${ME.name}'s taste`),
     h('p', { class: 'dim' }, `${p.profile.liked || 0} liked and ${p.profile.disliked || 0} disliked titles shape your picks.` +
-      (ME.dub?.enabled ? ' You watch dubbed content, so titles from any language can appear.' : '')),
+      (ME.dub?.langs?.length ? ` You also watch titles dubbed into ${ME.dub.langs.map(langName).join(' and ')}.` : '')),
     h('div', { class: 'actions' }, h('button', { class: 'primary', onclick: () => viewOnboarding(3) }, 'Rate more titles'),
       h('button', { onclick: () => go('#/taste/history') }, 'Rate from my history'),
 
@@ -1231,26 +1252,27 @@ async function viewPreferences() {
   const p = await api('/api/profile');
   const all = Object.entries(CFG.languages);
   const langs = { ...(ME.langs || {}) };
-  const dub = { on: !!ME.dub?.enabled, langs: Object.fromEntries((ME.dub?.langs || []).map((l) => [l, 1])) };
+  const dub = Object.fromEntries((ME.dub?.langs || []).map((l) => [l, 1]));
   const moods = Object.fromEntries((ME.groups || []).map((g) => [g, 1]));
-  const before = JSON.stringify([langs, dub, moods]);
+  const on = (o) => Object.keys(o).filter((k) => o[k] > 0).sort().map((k) => [k, o[k]]);   // a chip tapped back off is no change
+  const state = () => JSON.stringify([on(langs), dubChosen(langs, dub), on(moods)]);
+  const before = state();
   const status = h('span', { class: 'dim' }, 'No changes');
   const save = h('button', { class: 'primary', disabled: true }, 'Save changes');
-  const dirty = () => { const changed = JSON.stringify([langs, dub, moods]) !== before; save.disabled = !changed; status.textContent = changed ? 'Unsaved changes' : 'No changes'; };
+  const dirty = () => { const changed = state() !== before; save.disabled = !changed; status.textContent = changed ? 'Unsaved changes' : 'No changes'; };
   const watch = (el) => { el.addEventListener('click', () => setTimeout(dirty, 0)); return el; };
-  const dubBox = h('div', {});
-  const paintDub = () => dubBox.replaceChildren(...(dub.on ? [h('p', { class: 'dim', style: 'margin-top:14px' }, 'Which languages do you watch dubs in?'), watch(chipSet(all, dub.langs, (v) => (v ? 0 : 1)))] : []));
-  const yesNo = h('div', { class: 'segmented', style: 'margin:12px 0 0' }, [['Yes', true], ['No', false]].map(([label, val]) => { const a = h('a', { href: 'javascript:void 0', class: dub.on === val ? 'on' : '',
-    onclick: () => { dub.on = val; [...a.parentNode.children].forEach((c) => c.classList.toggle('on', c === a)); paintDub(); dirty(); } }, label); return a; }));
-  paintDub();
+  const switches = dubSwitches(all, langs, dub, dirty);
+  const langChips = watch(chipSet(all, langs, (v) => (v >= 1 ? 0 : v ? 1 : 0.5)));
+  langChips.addEventListener('click', () => setTimeout(switches.repaint, 0));
   save.onclick = async () => {
     const picked = Object.fromEntries(Object.entries(langs).filter(([, v]) => v > 0));
     if (!Object.keys(picked).length) return toast('Pick at least one language');
     save.disabled = true; status.textContent = 'Saving...';
     try {
-      const d = { enabled: dub.on, langs: Object.keys(dub.langs).filter((l) => dub.langs[l]) };
+      const chosen = dubChosen(picked, dub);
+      const d = { enabled: chosen.length > 0, langs: chosen };
       const g = Object.keys(moods).filter((k) => moods[k]);
-      await api('/api/profile/languages', { langs: picked }); await api('/api/profile/dub', d); await api('/api/profile/groups', { groups: g });
+      await api('/api/profile/languages', { langs: picked }); await api('/api/profile/dub', { langs: chosen }); await api('/api/profile/groups', { groups: g });
       ME.langs = picked; ME.dub = d; ME.groups = g;
       toast('Saved. Your picks will rebuild with the new preferences.'); viewPreferences();
     } catch (ex) { toast(ex.message, 5000); dirty(); }
@@ -1258,9 +1280,8 @@ async function viewPreferences() {
   const section = (title, text, ...kids) => h('section', { class: 'statcard' }, h('header', {}, h('h3', {}, title)), text ? h('p', { class: 'hint' }, text) : null, kids);
   main.replaceChildren(h('div', { class: 'pad prefpage' },
     h('div', { class: 'statshead' }, h('h1', {}, 'Preferences')),
-    section('Languages you watch in', 'Tap once for "sometimes", twice for "a lot", a third time to remove. This sets the language mix of your rows.',
-      watch(chipSet(all, langs, (v) => (v >= 1 ? 0 : v ? 1 : 0.5)))),
-    section('Dubbed content', 'Do you watch films and series dubbed from other languages? If yes, titles from any original language can be recommended.', yesNo, dubBox),
+    section('Languages you watch in', 'Tap once for "sometimes", twice for "a lot", a third time to remove. This sets the language mix of your rows.', langChips),
+    section('Dubbed titles', 'For each language you watch in, choose whether to also get titles made in other languages that are available dubbed into it. Which audio track plays is chosen by Remux: set your preferred audio language in your Remux user settings.', switches),
     section('Moods and genres', 'What you are usually in the mood for. Pick as many as you like.',
       watch(chipSet(p.all_groups.map((g) => [g.key, g.label]), moods, (v) => (v ? 0 : 1)))),
     section('Imported from your server', 'Favourites, watched titles and your watchlist are read from your account. Choose how favourites are used, and rate what was imported.',

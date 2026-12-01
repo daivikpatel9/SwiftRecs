@@ -3,6 +3,13 @@
 ## 0.3.2 - unreleased
 
 ### Added
+- **Dubbed titles, per language.** "Which languages do you watch in?" now has a switch for each one: "Hindi —
+  also show titles dubbed into Hindi". Switched on, titles made in other languages that have (or very likely have)
+  Hindi audio count towards Hindi in your picks, and a "Dubbed in Hindi for you" row appears on Home. This replaces
+  the old Yes/No question; earlier answers are kept. SwiftRecs learns which audio languages a title has from the
+  stream labels your server has already stored (read-only, for titles someone opened or watched) and from the
+  MyDubList anime dub lists, and guesses cautiously otherwise. "Hindi audio available" is shown on cards and
+  title pages only when confirmed. People who choose no dub languages get the same picks as before.
 - **A trained film model**, included in the image. It is learned from the 32 million ratings in the MovieLens dataset
   plus TMDB tags, and knows which films people tend to like together for about 12,600 films, including several
   hundred Indian-language ones. For films it knows, it now leads the "people who liked this also liked" part of

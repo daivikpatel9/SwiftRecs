@@ -17,7 +17,7 @@ from collections import Counter, defaultdict
 
 import sqlite3
 
-from . import config, db, settings, tmdb
+from . import audio, config, db, settings, tmdb
 
 LANG_NAMES = {"en": "English", "hi": "Hindi", "ta": "Tamil", "te": "Telugu", "ml": "Malayalam", "kn": "Kannada",
               "bn": "Bengali", "mr": "Marathi", "pa": "Punjabi", "ko": "Korean", "ja": "Japanese", "es": "Spanish",
@@ -54,6 +54,48 @@ ANIME_KW = 210024   # TMDB's "anime" keyword
 def is_anime(it):
     """Japanese animation. TMDB has no anime genre, so this is the working definition everywhere."""
     return it.get("lang") == "ja" and 16 in (it.get("genres") or [])
+
+
+# Where titles dubbed into a language usually come from: (original language, media type, extra discover filters).
+# Used only for people who watch dubs, to give the ranking something to choose from. Kept short: each is one request.
+DUB_SOURCES = {
+    "hi": [("te", "movie", {}), ("ta", "movie", {}), ("kn", "movie", {}), ("ml", "movie", {}), ("ko", "tv", {}),
+           ("ja", "tv", {"with_keywords": str(210024)}), ("en", "movie", {})],
+    "en": [("ko", "tv", {}), ("ja", "tv", {"with_keywords": str(210024)}), ("es", "tv", {}), ("hi", "movie", {}),
+           ("ko", "movie", {}), ("te", "movie", {})],
+    "ta": [("te", "movie", {}), ("ml", "movie", {}), ("kn", "movie", {}), ("en", "movie", {})],
+    "te": [("ta", "movie", {}), ("ml", "movie", {}), ("kn", "movie", {}), ("en", "movie", {})],
+    "ml": [("ta", "movie", {}), ("te", "movie", {}), ("en", "movie", {})],
+    "kn": [("te", "movie", {}), ("ta", "movie", {}), ("en", "movie", {})],
+}
+DUB_DISCOVER_MAX = 12
+INDIAN_SOUTH = ("te", "ta", "kn", "ml")
+
+
+def lang_term(it, shares, dub_langs=(), avail=None):
+    """How a title's language suits the person -> (score term, language they would watch it in).
+
+    Without dub languages this is exactly the old rule: up to +0.3 for their own languages, -0.25 for any other.
+    With them, each dub language L offers the chance that the title has L audio: share of L x P(L audio) x 0.9 is
+    its language fit, and the term is the expected value (that fit if the dub exists, the foreign-language penalty
+    if not), so an unlikely dub barely moves a title while a likely one counts almost like an original."""
+    if not shares:
+        return 0, it.get("lang")
+    top = max(shares.values()) or 1.0
+    ls = shares.get(it.get("lang"), 0) / top
+    term, watch = (0.3 * ls if ls > 0 else -0.25), it.get("lang")
+    for l in dub_langs:
+        if l == it.get("lang") or not shares.get(l):
+            continue
+        p = (avail or {}).get(l, (None,))[0]
+        if p is None:
+            p = audio.prior(it, l)
+        t = p * 0.3 * (shares[l] / top) * 0.9 + (1 - p) * -0.25
+        if t > term:
+            term = t
+            if p >= 0.5:
+                watch = l
+    return term, watch
 
 # Franchises whose films mostly stand on their own, so a later, better entry is a fair first pick.
 EPISODIC = ("mission: impossible", "james bond", "dhoom", "golmaal", "housefull", "fast and the furious", "jurassic",
@@ -175,8 +217,8 @@ async def build(user_id, force=False):
 
     sig = load_signals(user_id)
     prior_langs = json.loads(user["langs"] or "{}")
-    # People who watch dubs are open to titles from any original language.
-    dub_on = bool(json.loads(user["dub"] or "{}").get("enabled"))
+    # Languages this person is happy to watch titles dubbed into (see audio.py for what is known about dubs).
+    dub_chosen = audio.dub_langs(user["dub"], user["langs"])
     groups = [GROUP_BY_KEY[k] for k in json.loads(user["groups"] or "[]") if k in GROUP_BY_KEY]
     pos = sorted([(k, s) for k, s in sig.items() if s["eff"] > 0.15], key=lambda x: -x[1]["eff"])[:40]
     neg = sorted([(k, s) for k, s in sig.items() if s["eff"] < -0.15], key=lambda x: x[1]["eff"])[:20]
@@ -215,7 +257,8 @@ async def build(user_id, force=False):
             langs[l] += share * v / tot_o
     tot = sum(langs.values())
     lang_share = {l: v / tot for l, v in langs.items()} if tot else {}
-    top_lang = max(lang_share.values(), default=0) or 1.0
+    # A dub language only matters if they actually watch in it.
+    dub_langs = [l for l in dub_chosen if lang_share.get(l)]
 
     # --- candidates ---------------------------------------------------------
     cand, collab, reason = {}, defaultdict(float), {}
@@ -313,6 +356,24 @@ async def build(user_id, force=False):
         for it in lst:
             cand.setdefault((it["type"], it["id"]), it)
             gem_keys.add((it["type"], it["id"]))
+    # People who watch dubs: well-known titles from the languages most often dubbed into theirs, so the ranking has
+    # something to weigh. At most DUB_DISCOVER_MAX requests, cached like every other discovery.
+    dub_jobs = []
+    for l in dub_langs:
+        for src, mt, extra in DUB_SOURCES.get(l, [("en", "movie", {}), ("en", "tv", {})]):
+            if src == l or (src in disc_langs and not extra) or len(dub_jobs) >= DUB_DISCOVER_MAX:
+                continue
+            if any(j[:3] == (src, mt, str(extra)) for j in dub_jobs):
+                continue
+            gparam = "|".join(str(TV_UNFOLD.get(g, g) if mt == "tv" else g) for g in top_genres)
+            params = {"with_original_language": src, **({"with_genres": gparam} if gparam and not extra else {}), **extra,
+                      "vote_average.gte": 6.5, "vote_count.gte": 100}
+            if mt == "movie" and src in INDIAN_SOUTH:
+                params["primary_release_date.gte"] = "2015-01-01"
+            dub_jobs.append((src, mt, str(extra), tmdb.discover(mt, pages=1, sort_by="vote_count.desc", **params)))
+    for lst in await asyncio.gather(*[j[3] for j in dub_jobs]):
+        for it in lst:
+            cand.setdefault((it["type"], it["id"]), it)
 
     # --- more ways in, all learned from the person's own likes ---------------------
     # Themes (recurring TMDB keywords), people (directors and actors who keep turning up), genre blends, what the
@@ -392,20 +453,25 @@ async def build(user_id, force=False):
 
     # --- scoring ------------------------------------------------------------
     cmax = {mt: max((collab[k] for k in cand if k[0] == mt), default=0) or 1.0 for mt in ("movie", "tv")}
-    scores = {}
+    # Audio languages: what is known or guessed for every candidate, in the person's dub languages and (for the
+    # "Hindi audio available" note) the languages they watch. One query for all of them.
+    note_langs = list(dict.fromkeys(dub_langs + [l for l, _ in sorted(prior_langs.items(), key=lambda x: -x[1])]))
+    avail = audio.availability(cand, note_langs)
+
+    def av(k):
+        if k not in avail:
+            avail.update(audio.availability({k: cand[k]}, note_langs))
+        return avail[k]
+    watch_lang, scores = {}, {}
     for k, it in cand.items():
         gs = fold(it["genres"])
         content = sum(genre_aff.get(g, 0) for g in gs) / len(gs) if gs else 0
         c = max(-1.0, collab[k] / cmax[k[0]])
-        if lang_share:
-            ls = lang_share.get(it["lang"], 0) / top_lang
-            lang_term = 0.3 * ls if ls > 0 else (-0.05 if dub_on else -0.25)
-        else:
-            lang_term = 0
+        lt, watch_lang[k] = lang_term(it, lang_share, dub_langs, avail.get(k))
         if anime_on and is_anime(it):
-            lang_term = max(lang_term, 0.12)
+            lt = max(lt, 0.12)
         q = max(-1.0, min(1.0, (quality(it) - 6.4) / 1.6))
-        scores[k] = 1.0 * c + 0.4 * content + 0.25 * q + lang_term
+        scores[k] = 1.0 * c + 0.4 * content + 0.25 * q + lt
 
     # --- franchise order -------------------------------------------------------
     # Recommend the film this person should watch next in a series, not whichever part happens to score highest:
@@ -487,7 +553,13 @@ async def build(user_id, force=False):
         else:
             gs = [GENRES[g] for g in fold(it["genres"]) if genre_aff.get(g, 0) > 0.3][:2]
             it["why"] = ("Matches your taste for " + " & ".join(gs).lower()) if gs else "Highly rated in your languages"
+        a_note = audio.note(it, av(k), note_langs, LANG_NAMES)
+        if a_note:
+            it["audio_note"] = a_note
         return it
+
+    def wl(k):   # the language this person would watch it in: a likely dub counts towards that language
+        return watch_lang.get(k) or cand[k]["lang"]
 
     def rerank(keys, n):
         """Greedy pick that keeps the language mix close to the person's own and avoids genre runs."""
@@ -498,10 +570,10 @@ async def build(user_id, force=False):
                 it = cand[k]
                 pen = 0.0
                 if lang_share:
-                    target = lang_share.get(it["lang"], 0.12 if dub_on else 0.03)
+                    target = lang_share.get(wl(k), 0.03)
                     if anime_on and is_anime(it):
                         target = max(target, 0.15)
-                    over = (lang_n[it["lang"]] + 1) / (len(picked) + 1) - target - 0.12
+                    over = (lang_n[wl(k)] + 1) / (len(picked) + 1) - target - 0.12
                     pen += 1.5 * max(0.0, over) if len(picked) >= 3 else 0
                 g = (fold(it["genres"]) or [0])[0]
                 pen += 0.07 * recent[-4:].count(g)
@@ -509,7 +581,7 @@ async def build(user_id, force=False):
             k = max(pool, key=adj)
             pool.remove(k)
             picked.append(k)
-            lang_n[cand[k]["lang"]] += 1
+            lang_n[wl(k)] += 1
             recent.append((fold(cand[k]["genres"]) or [0])[0])
         return picked
 
@@ -540,6 +612,19 @@ async def build(user_id, force=False):
                           key=order or (lambda k: -scores[k]))[:n]
             if len(keys) >= 6:
                 add(row_id, title, keys, subtitle, why=why)
+
+        # "Dubbed in Hindi for you": titles from other languages that have (or very likely have) audio in a language
+        # they chose for dubs. "More in <language>" rows below stay about the original language.
+        for l in dub_langs:
+            name = LANG_NAMES.get(l, l.upper())
+            dkeys = sorted({k for k in cand if cand[k]["lang"] != l and k not in used and scores[k] > 0.0
+                            and (av(k).get(l, (0, False))[1] or av(k).get(l, (0, False))[0] >= 0.7)}, key=lambda k: -scores[k])[:24]
+            if len(dkeys) >= 6:
+                add(f"dub-{l}", f"Dubbed in {name} for you", dkeys,
+                    f"From other languages, with {name} audio where it is known and usually dubbed into {name} otherwise")
+                for it in rows[-1]["items"]:
+                    k = (it["type"], it["id"])
+                    it["why"] = f"{name} audio available" if av(k)[l][1] else f"Usually dubbed into {name}"
 
         if anime_on:
             akeys = [k for k in cand if is_anime(cand[k])]
@@ -637,7 +722,8 @@ async def build(user_id, force=False):
         "sources": dict(Counter(src for s in sig.values() for src in s["sources"])),
     }
     top_c = sorted(((k, collab[k] / cmax[k[0]]) for k in cand), key=lambda x: -x[1])[:900]
-    model = {"genre_aff": {str(g): round(v, 3) for g, v in genre_aff.items()}, "lang_share": lang_share, "dub": dub_on, "anime": anime_on, "trained": model_used,
+    model = {"genre_aff": {str(g): round(v, 3) for g, v in genre_aff.items()}, "lang_share": lang_share, "dub": bool(dub_langs), "dub_langs": dub_langs,
+             "note_langs": note_langs, "anime": anime_on, "trained": model_used,
              "collab": {f"{k[0]}:{k[1]}": round(c, 3) for k, c in top_c if c > 0.02}}
     result = {"rows": rows, "profile": profile, "built_at": time.time(), "model": model}
     db.run("INSERT OR REPLACE INTO rec_cache(user_id, sigver, body, ts) VALUES(?,?,?,?)",
@@ -713,24 +799,21 @@ async def group_previews(langs):
 
 async def model_for(user_id):
     """The person's taste in a compact form, for scoring titles outside the prepared rows."""
-    return (await build(user_id)).get("model") or {"genre_aff": {}, "lang_share": {}, "collab": {}, "dub": False}
+    return (await build(user_id)).get("model") or {"genre_aff": {}, "lang_share": {}, "collab": {}, "dub": False, "dub_langs": []}
 
 
-def personal_score(model, it):
-    """Same formula the rows use, for any TMDB title (new releases, search and filter results)."""
+def personal_score(model, it, avail=None):
+    """Same formula the rows use, for any TMDB title (new releases, search and filter results).
+    avail: this title's {lang: (probability, confirmed)} from audio.availability; guessed when left out.
+    Models cached by older versions have no dub languages and score as before."""
     gs = fold(it.get("genres"))
-    aff = model["genre_aff"]
+    aff = model.get("genre_aff") or {}
     content = sum(aff.get(str(g), 0) for g in gs) / len(gs) if gs else 0
-    shares = model["lang_share"]
-    if shares:
-        ls = shares.get(it.get("lang"), 0) / (max(shares.values()) or 1)
-        lang_term = 0.3 * ls if ls > 0 else (-0.05 if model.get("dub") else -0.25)
-    else:
-        lang_term = 0
+    lt, _ = lang_term(it, model.get("lang_share") or {}, model.get("dub_langs") or [], avail)
     if model.get("anime") and is_anime(it):
-        lang_term = max(lang_term, 0.12)
+        lt = max(lt, 0.12)
     q = max(-1.0, min(1.0, (quality(it) - 6.4) / 1.6))
-    return model["collab"].get(f"{it['type']}:{it['id']}", 0) + 0.4 * content + 0.25 * q + lang_term
+    return (model.get("collab") or {}).get(f"{it['type']}:{it['id']}", 0) + 0.4 * content + 0.25 * q + lt
 
 
 def hidden_keys(user_id):

@@ -9,7 +9,7 @@ from datetime import date, timedelta
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 
-from . import config, db, engine, remux, settings, sync, tmdb
+from . import audio, config, db, engine, remux, settings, sync, tmdb
 
 router = APIRouter()
 COOKIE = "swiftrecs_session"
@@ -40,12 +40,23 @@ async def ranked(me, items, hide=True, limit=60, by_score=True):
     model = await engine.model_for(me["user_id"])
     hidden = engine.hidden_keys(me["user_id"]) if hide else set()
     seen, out = set(), []
+    keep = {}
+    for it in items:
+        k = (it["type"], it["id"])
+        if k not in hidden and it.get("poster"):
+            keep.setdefault(k, it)
+    langs = list(dict.fromkeys((model.get("dub_langs") or []) + user_langs(me)))
+    avail = audio.availability(keep, langs)   # one query for every title on the page
     for it in items:
         k = (it["type"], it["id"])
         if k in seen or k in hidden or not it.get("poster"):
             continue
         seen.add(k)
-        out.append({**it, "score": round(engine.personal_score(model, it), 3)})
+        row = {**it, "score": round(engine.personal_score(model, it, avail.get(k)), 3)}
+        a_note = audio.note(it, avail.get(k), langs)
+        if a_note:
+            row["audio_note"] = a_note
+        out.append(row)
     if by_score:
         out.sort(key=lambda x: -x["score"])
     return out[:limit]
@@ -54,8 +65,9 @@ async def ranked(me, items, hide=True, limit=60, by_score=True):
 # ---------------------------------------------------------------- dubbed preference
 @router.post("/api/profile/dub")
 async def set_dub(body: dict = Body(...), me=Depends(current)):
-    dub = {"enabled": bool(body.get("enabled")),
-           "langs": [l for l in body.get("langs") or [] if l in engine.LANG_NAMES]}
+    """The languages this person is happy to watch titles dubbed into. Turning dubs on means choosing at least one."""
+    langs = [l for l in dict.fromkeys(body.get("langs") or []) if isinstance(l, str) and l in engine.LANG_NAMES]
+    dub = {"enabled": bool(langs), "langs": langs}
     db.run("UPDATE users SET dub=? WHERE id=?", (json.dumps(dub), me["user_id"]))
     db.bump(me["user_id"])
     return {"ok": True}
@@ -66,7 +78,7 @@ async def _new(me):
     today = date.today()
     since, soon = today - timedelta(days=75), today + timedelta(days=75)
     langs = user_langs(me)[:4]
-    dub = json.loads(me["dub"] or "{}").get("enabled")
+    dub = bool(audio.dub_langs(me["dub"], me["langs"]))
     lang_sets = [{"with_original_language": l} for l in langs] + ([{}] if dub else [])
     jobs = []
     for ls in lang_sets:
@@ -436,7 +448,17 @@ async def title_extra(media_type: str, tmdb_id: int, me=Depends(current)):
     plays = [{"id": r["id"], "ts": r["ts"], "source": r["source"], "season": r["season"], "episode": r["episode"]} for r in db.q(
         "SELECT id, ts, source, season, episode FROM plays WHERE user_id=? AND media_type=? AND tmdb_id=? ORDER BY ts DESC LIMIT 300",
         (me["user_id"], media_type, tmdb_id))]
+    # Audio languages: what is confirmed now. If Remux already knows this title and what we have is missing or old,
+    # its stored stream labels are read in the background for next time (read-only; never delays this page).
+    audio.refresh_if_stale(media_type, tmdb_id, me["remux_token"])
+    orig = d.get("original_language") or ""
+    known = audio.confirmed_for(media_type, tmdb_id, d)
+    mine_langs = list(dict.fromkeys(audio.dub_langs(me["dub"], me["langs"]) + user_langs(me)))
+    audio_note = next((f"{engine.LANG_NAMES.get(a['lang'], a['lang'].upper())} audio available" for l in mine_langs
+                       for a in known if a["lang"] == l and l != orig), "")
     return {"trailer": pick_trailer(vids), "cast": cast, "activity": mine, "plays": plays,
+            "audio": [{**a, "name": audio.lang_name(a["lang"]), "original": a["lang"] == orig} for a in known],
+            "audio_note": audio_note,
             "similar": await ranked(me, similar, hide=False, limit=14, by_score=False),
             "collection": (d.get("belongs_to_collection") or {}).get("name"), "franchises": franchise_links(d), "scores": await title_scores(media_type, tmdb_id, d),
             "season_list": [{"n": s["season_number"], "episodes": s.get("episode_count") or 0} for s in d.get("seasons") or []

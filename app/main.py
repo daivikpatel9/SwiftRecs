@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 
 import httpx
 
-from . import config, db, engine, extras, importers, remux, settings, sync, tmdb
+from . import audio, config, db, engine, extras, importers, remux, settings, sync, tmdb
 
 STATIC = Path(__file__).parent / "static"
 COOKIE = "swiftrecs_session"
@@ -20,9 +20,10 @@ COOKIE = "swiftrecs_session"
 
 @asynccontextmanager
 async def lifespan(app):
-    task = asyncio.create_task(sync.loop())
+    tasks = [asyncio.create_task(sync.loop()), asyncio.create_task(audio.loop())]
     yield
-    task.cancel()
+    for task in tasks:
+        task.cancel()
 
 
 app = FastAPI(title=config.APP_NAME, lifespan=lifespan, docs_url=None, redoc_url=None)
@@ -155,7 +156,7 @@ async def logout(response: Response, me=Depends(current)):
 async def me_(me=Depends(current)):
     n = db.one("SELECT COUNT(*) c FROM signals WHERE user_id=?", (me["user_id"],))["c"]
     return {"id": me["user_id"], "name": me["name"], "is_admin": bool(me["app_admin"]), "onboarded": bool(me["onboarded"]),
-            "langs": json.loads(me["langs"] or "{}"), "groups": json.loads(me["groups"] or "[]"), "dub": json.loads(me["dub"] or "{}"), "signals": n}
+            "langs": json.loads(me["langs"] or "{}"), "groups": json.loads(me["groups"] or "[]"), "dub": (lambda d: {"enabled": bool(d), "langs": d})(audio.dub_langs(me["dub"], me["langs"])), "signals": n}
 
 
 # ---------------------------------------------------------------- taste profile
@@ -295,6 +296,10 @@ async def _resolve(me, media_type, tmdb_id):
         raise HTTPException(502, str(e))
     if not item_id:
         raise HTTPException(404, "Remux could not find this title through its metadata sources")
+    # Remember which Remux item this is, and once Remux has looked up its streams, read their labels (read-only) to
+    # learn which audio languages it has. In the background: this never delays opening or playing the title.
+    audio.remember_remux_id(item_id, media_type, tmdb_id)
+    asyncio.create_task(audio.learn_later(media_type, tmdb_id, me["remux_token"], item_id))
     return item_id
 
 
