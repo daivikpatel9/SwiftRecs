@@ -498,6 +498,7 @@ async def admin_overview(request: Request, me=Depends(admin)):
     events = db.one("SELECT COUNT(*) c, MAX(ts) last FROM events")
     base = str(request.base_url).rstrip("/")
     return {"users": users, "sync_minutes": config.SYNC_MINUTES, "remux_url": settings.get("remux_url"),
+            "version": config.VERSION, "latest": await latest_release(),
             "viewings": db.one("SELECT COUNT(*) c FROM plays")["c"],
             "last_sync": db.one("SELECT MAX(synced_at) m FROM users")["m"] or 0,
             "webhook": {"url": f"{base}/webhook/remux?secret={config.WEBHOOK_SECRET}", "events": events["c"], "last": events["last"]},
@@ -1040,3 +1041,23 @@ async def outside_scores(d):
     by = {x.get("Source"): x.get("Value") for x in hit.get("Ratings") or []}
     ok = lambda v: v if v and v != "N/A" else None
     return {"rt": ok(by.get("Rotten Tomatoes")), "imdb": ok(hit.get("imdbRating")), "metacritic": ok(hit.get("Metascore"))}
+
+
+# ---------------------------------------------------------------- version check
+async def latest_release():
+    """The newest version published on GitHub, or None if it cannot be checked. Asked at most every six hours.
+
+    Sends nothing about this install: it is a plain read of the project's public releases.
+    """
+    hit = db.cache_get("github:latest", 6 * 3600)
+    if hit is None:
+        import httpx
+        try:
+            async with httpx.AsyncClient(timeout=6) as c:
+                r = await c.get("https://api.github.com/repos/daivikpatel9/SwiftRecs/releases/latest",
+                                headers={"Accept": "application/vnd.github+json", "User-Agent": "SwiftRecs"})
+            hit = {"tag": r.json().get("tag_name", "")} if r.status_code == 200 else {"tag": ""}
+        except (httpx.HTTPError, ValueError):
+            return None
+        db.cache_put("github:latest", hit)
+    return hit["tag"].lstrip("v") or None

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.5 - unreleased
+
+### Added
+- The admin panel shows which version is running and whether a newer one has been released.
+
+### Changed
+- The "Open in Remux" button is now labelled "Open in Jellyfin". It opens the same page as before: the title in your
+  server's web player.
+
 ## 0.2.4 - 2026-11-30
 
 ### Added

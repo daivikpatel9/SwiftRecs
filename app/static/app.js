@@ -621,7 +621,7 @@ async function viewTitle(type, id) {
         universes,
         h('div', { class: 'actions' },
           h('button', { class: 'primary', onclick: () => showDevices(t, panel) }, 'Play on...'),
-          h('button', { onclick: (e) => openInRemux(t, e.currentTarget) }, 'Open in Remux'),
+          h('button', { onclick: (e) => openInRemux(t, e.currentTarget) }, 'Open in Jellyfin'),
           h('button', { onclick: (e) => openInMoonfin(t, e.currentTarget) }, 'Open in Moonfin'),
           bSeen, bLove, bLike, bDown),
         panel, upto, h('p', { class: 'overview' }, t.overview || 'No description available.'),
@@ -645,7 +645,7 @@ async function openInRemux(t, btn) {
   btn.disabled = true; btn.textContent = 'Finding it...';
   try { const { url } = await api('/api/resolve', { type: t.type, id: t.id }); window.open(url, '_blank'); }
   catch (ex) { toast(ex.message, 5000); }
-  btn.disabled = false; btn.textContent = 'Open in Remux';
+  btn.disabled = false; btn.textContent = 'Open in Jellyfin';
 }
 async function openInMoonfin(t, btn) {
   btn.disabled = true; btn.textContent = 'Finding it...';
@@ -1011,6 +1011,13 @@ async function viewRateHistory() {
 }
 
 // ------------------------------------------------------------------ admin
+// true when version string `a` (e.g. "0.3.0") is newer than `b`
+function newer(a, b) {
+  if (!a || !b) return false;
+  const pa = a.split('.').map(Number), pb = b.split('.').map(Number);
+  for (let i = 0; i < 3; i++) { if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0); }
+  return false;
+}
 async function viewAdmin() {
   const main = shell(spinner());
   let a;
@@ -1048,6 +1055,12 @@ async function viewAdmin() {
         h('div', { class: 'actions' }, h('button', { onclick: async () => { if (await confirmBox('Change the connection?', 'A wrong address or key stops sign-in and history for everyone until it is corrected. The new details are tested before they are saved.', 'Continue')) viewSetup(true); } }, 'Change connection'), act('Read history now', '/api/admin/sync', 'History read from Remux'))),
       box('Recommendations', `Picks rebuild on their own whenever someone's taste changes. ${a.cache_entries.toLocaleString()} TMDB lookups are cached.`,
         h('div', { class: 'actions' }, act("Rebuild everyone's picks", '/api/admin/rebuild', 'Picks will rebuild on next visit', {}, '', ['Rebuild everyone\'s picks?', 'Nothing is lost. Each person\'s home page takes a few seconds longer the next time they open it.', 'Rebuild']))),
+      box('SwiftRecs version', null,
+        h('p', { class: 'versionline' }, h('b', {}, a.version), newer(a.latest, a.version)
+          ? h('span', { class: 'role admin' }, `${a.latest} available`) : h('span', { class: 'role' }, a.latest ? 'Up to date' : 'Could not check for updates')),
+        h('p', { class: 'hint' }, newer(a.latest, a.version) ? 'Update the container to get the new version. Your data is backed up automatically before any upgrade.'
+          : 'Updates are checked against the GitHub releases a few times a day.'),
+        h('div', { class: 'actions' }, h('a', { class: 'link', href: 'https://github.com/daivikpatel9/SwiftRecs/releases', target: '_blank', rel: 'noopener' }, 'Release notes'))),
       h('div', { class: 'wide' }, box('Instant updates (optional)',
         'Add this address as a webhook in the Remux dashboard for the PlaybackStop and UserDataSaved events, sending all properties. Updates become immediate instead of waiting for the next history read.',
         h('div', { class: 'copyline' }, hook, copy),

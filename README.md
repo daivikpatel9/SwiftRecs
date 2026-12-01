@@ -120,7 +120,7 @@ and **Not for me**.
 - **Play on...** lists your Remux devices that accept remote control and starts the title there.
   For a series it starts on the episode after the one you said you are up to, otherwise on Remux's next-up
   episode or the first unwatched one.
-- **Open in Remux** makes sure Remux knows the title and opens its page in the Remux web player.
+- **Open in Jellyfin** makes sure Remux knows the title and opens its page in the Remux web player.
 - **Mark as watched**, **Loved it**, **Liked it**, **Not for me**. Loving or liking an unwatched title also
   marks it as watched.
 - **Trailer**, embedded.
@@ -302,7 +302,7 @@ by their TMDB id, or by IMDb id through TMDB. Remux only keeps the latest play d
 records each new play date it sees to build a viewing history from installation onwards. Continue watching,
 the Catalogs page and device lists are read live with the signed-in person's own Remux token.
 
-**Titles that are in no library.** For "Play on..." and "Open in Remux", SwiftRecs:
+**Titles that are in no library.** For "Play on..." and "Open in Jellyfin", SwiftRecs:
 
 1. asks Remux whether it already knows the title by TMDB or IMDb id;
 2. if not, searches Remux by name (and by the original title for regional films), and picks the result
@@ -375,7 +375,7 @@ Open the web interface. The setup screen asks for:
 | Remux address | The address SwiftRecs uses to reach Remux, e.g. `http://REMUX-HOST:PORT`. `http://` is added if left out. |
 | Remux API key | Lets SwiftRecs read watch history for every user. |
 | TMDB API key | The free v3 key. Supplies posters, details, recommendations and discovery. |
-| Remux address from outside your home | Optional. Used for "Open in Remux" links. Defaults to the Remux address. |
+| Remux address from outside your home | Optional. Used for "Open in Jellyfin" links. Defaults to the Remux address. |
 
 "Test and save" checks both keys. After that, everyone signs in with their Remux username and password.
 Until setup is complete the form is open to anyone who can reach the port; afterwards only SwiftRecs
@@ -392,7 +392,7 @@ precedence; the matching environment variables are only used while a setting is 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `REMUX_URL` | | Remux address |
-| `REMUX_EXTERNAL_URL` | `REMUX_URL` | Remux address used for "Open in Remux" links |
+| `REMUX_EXTERNAL_URL` | `REMUX_URL` | Remux address used for "Open in Jellyfin" links |
 | `REMUX_API_KEY` | | Remux API key |
 | `TMDB_API_KEY` | | TMDB v3 API key |
 | `SYNC_MINUTES` | `15` | How often Remux history is read for all users |
@@ -463,7 +463,7 @@ There is no analytics or telemetry in the code.
 - **No collaborative model yet.** See [Not included yet](#not-included-yet).
 - **Setup is open until it is done.** Complete the first-run setup right after starting the container.
 - Only titles that Remux can find through its metadata sources can be played; if Remux cannot find a title,
-  "Play on..." and "Open in Remux" report that.
+  "Play on..." and "Open in Jellyfin" report that.
 - Built-in shared universes and the list of stand-alone franchises are fixed in the code.
 
 ## Development

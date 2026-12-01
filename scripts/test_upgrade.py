@@ -41,7 +41,18 @@ def run(code, cwd, data):
     return subprocess.run([sys.executable, "-c", code], cwd=cwd, env=env, capture_output=True, text=True)
 
 
+def check_version():
+    """The version shown in the admin panel must match the newest changelog entry, or a release is mislabelled."""
+    import re
+    code = re.search(r'^VERSION = "([^"]+)"', (ROOT / "app" / "config.py").read_text(encoding="utf-8"), re.M).group(1)
+    log = re.search(r"^## (\d+\.\d+\.\d+)", (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"), re.M).group(1)
+    print(f"version: code {code}, changelog {log}: {'PASS' if code == log else 'FAIL'}")
+    return code == log
+
+
 def main():
+    if not check_version():
+        sys.exit(1)
     tags = subprocess.run(["git", "tag", "--list", "v*"], cwd=ROOT, capture_output=True, text=True).stdout.split()
     failed = False
     for tag in tags:
