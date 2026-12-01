@@ -7,7 +7,24 @@ import time
 from . import config
 
 _lock = threading.RLock()
-_conn = sqlite3.connect(config.DATA_DIR / "swiftrecs.db", check_same_thread=False, isolation_level=None)
+# Bump this whenever the tables below change. On start-up an older database is backed up first, then upgraded.
+SCHEMA_VERSION = 4
+_path = config.DATA_DIR / "swiftrecs.db"
+_existing = _path.exists() and _path.stat().st_size > 0
+_conn = sqlite3.connect(_path, check_same_thread=False, isolation_level=None)
+_found = _conn.execute("PRAGMA user_version").fetchone()[0]
+if _found > SCHEMA_VERSION:
+    # A newer SwiftRecs wrote this database. Refuse to touch it rather than risk damaging it.
+    raise SystemExit(f"This data folder was written by a newer SwiftRecs (database version {_found}, this build understands "
+                     f"{SCHEMA_VERSION}). Update the container, or restore an older backup from the data folder.")
+if _existing and _found < SCHEMA_VERSION:
+    _backup = config.DATA_DIR / f"swiftrecs.backup-before-v{SCHEMA_VERSION}.db"
+    _dest = sqlite3.connect(_backup)
+    _conn.backup(_dest)   # a consistent copy, safe even while the file is in WAL mode
+    _dest.close()
+    for _old in sorted(config.DATA_DIR.glob("swiftrecs.backup-before-v*.db"), key=lambda f: f.stat().st_mtime)[:-3]:
+        _old.unlink()     # keep the three most recent
+    print(f"[db] upgrading database from version {_found} to {SCHEMA_VERSION}; backup written to {_backup.name}")
 _conn.row_factory = sqlite3.Row
 _conn.execute("PRAGMA journal_mode=WAL")
 _conn.execute("PRAGMA synchronous=NORMAL")
@@ -53,6 +70,7 @@ if "app_admin" not in [r["name"] for r in _conn.execute("PRAGMA table_info(users
     # Upgrading from a version where Remux administrators were the admins: keep the ones who actually used the app.
     _conn.execute("UPDATE users SET app_admin=1 WHERE is_admin=1 AND (onboarded=1 OR id IN (SELECT user_id FROM sessions))")
 _conn.execute("DELETE FROM rec_cache")  # recommendations are rebuilt after every upgrade/restart
+_conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
 def q(sql, args=()):

@@ -42,6 +42,27 @@ const icon = (d) => { const s = document.createElementNS('http://www.w3.org/2000
   s.innerHTML = `<path d="${d}" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`; return s; };
 const IC = { check: 'M5 12.5l4.5 4.5L19 7.5', x: 'M6 6l12 12M18 6L6 18', play: 'M8 5.5v13l11-6.5z' };
 
+// ------------------------------------------------------------------ universe symbols
+// Each universe gets its own drawn symbol and colour. These are original glyphs, not official logos.
+const UNI = {
+  'mcu': ['M12 2l8.5 5v10L12 22l-8.5-5V7zM12 7l4.3 2.5v5L12 17l-4.3-2.5v-5z', 'linear-gradient(135deg,#ff5a52,#a3121a)', '#fff'],
+  'dceu': ['M13 2L4 14h7l-1 8 9-12h-7z', 'linear-gradient(135deg,#4d8dff,#0b2f8a)', '#fff'],
+  'dcu': ['M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.5 6.6 19.5l1.2-6L3.300 9.300l6.100-.7z', 'linear-gradient(135deg,#6fb2ff,#1746b8)', '#fff'],
+  'star-wars': ['M4 20L18 6M20 20L6 6M3 21l2-2M21 21l-2-2M12 2v3M10.500 3.500h3', 'linear-gradient(135deg,#ffe36b,#c99700)', '#1a1400'],
+  'wizarding-world': ['M4 20L15 9M17 3l1 3 3 1-3 1-1 3-1-3-3-1 3-1z', 'linear-gradient(135deg,#b58cff,#4a1f9c)', '#fff'],
+  'middle-earth': ['M12 5a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z', 'linear-gradient(135deg,#ffd978,#b27a12)', '#2b1a00'],
+  'x-men': ['M5 4c2 5 3 11 3 16M11 3c1.500 5 2 12 2 18M17 4c0 5-.5 11-1 16', 'linear-gradient(135deg,#ffd84d,#1f4fbf)', '#101010'],
+  'monsterverse': ['M3 20l4-9 3 5 3-11 3 9 2-4 3 10z', 'linear-gradient(135deg,#62d68a,#0d6b3a)', '#04210f'],
+  'cop-universe': ['M12 2l7 3v6c0 5-3 9-7 11-4-2-7-6-7-11V5zM12 8l1.200 2.500 2.800.3-2 1.900.5 2.800-2.500-1.400-2.500 1.400.5-2.800-2-1.900 2.800-.3z', 'linear-gradient(135deg,#f0b429,#7a4a05)', '#221400'],
+  'lcu': ['M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 2v5M12 17v5M2 12h5M17 12h5', 'linear-gradient(135deg,#ff6b6b,#5e0b12)', '#fff'],
+};
+const GENERIC_UNI = ['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.8 2.6 2.8 15.400 0 18M12 3c-2.800 2.600-2.800 15.400 0 18', 'var(--gold-shine)', '#2b1a00'];
+const SERIES_GLYPH = ['M4 6h12v12H4zM8 3h12v12', 'var(--gold-shine)', '#2b1a00'];
+function glyph(kind, id, cls = '') {
+  const [d, bg, ink] = kind === 'universe' ? (UNI[id] || GENERIC_UNI) : SERIES_GLYPH;
+  return h('span', { class: 'glyph ' + cls, style: `background:${bg};color:${ink}` }, icon(d));
+}
+
 // ------------------------------------------------------------------ cards
 async function rate(it, value, source = 'thumb') { await api('/api/rate', { type: it.type, id: it.id, value, source }); }
 
@@ -136,7 +157,7 @@ function shell(...content) {
   const links = [...NAV, ...(ME?.is_admin ? [['#/admin', 'Admin']] : [])];
   const cur = location.hash || '#/home';
   HEAD.nav.replaceChildren(...links.map(([href, label]) => h('a', { href, class: cur.startsWith(href) ? 'on' : '' }, label)));
-  HEAD.tabbar.replaceChildren(...TABBAR.map(([href, label, d]) => h('a', { href, class: cur.startsWith(href) || (href === '#/profile' && (cur.startsWith('#/admin') || cur.startsWith('#/taste'))) ? 'on' : '' }, icon(d), h('span', {}, label))));
+  HEAD.tabbar.replaceChildren(...TABBAR.map(([href, label, d]) => h('a', { href, class: cur.startsWith(href) || (href === '#/profile' && (cur.startsWith('#/admin') || cur.startsWith('#/taste') || cur.startsWith('#/preferences'))) ? 'on' : '' }, icon(d), h('span', {}, label))));
   HEAD.back.hidden = cur === '#/home' || cur.startsWith('#/home/') || cur === '#/';   // nothing to go back to from the start page
   if (!cur.startsWith('#/search') && document.activeElement !== HEAD.search) HEAD.search.value = '';
   const main = h('main', {}, content);
@@ -314,8 +335,8 @@ async function viewHome(tab = 'foryou', refresh = false) {
       const rows = t.rows.map((r) => rowEl(r, (it) => ({ quick: r.quick,
         note: [it.note, ['upcoming', 'new-eps'].includes(r.id) && it.date ? day(it.date) : (r.id === 'revisit' ? '' : it.year)].filter(Boolean).join(' · ') })));
       const mine = t.franchise_list.length ? h('section', { class: 'pad franchises' }, h('h3', {}, 'Your franchises'),
-        h('div', { class: 'chips small' }, t.franchise_list.map((f) => h('a', { class: 'chip', href: `#/franchise/${f.kind}/${f.id}` },
-          f.name, f.total ? h('small', {}, `${f.seen} of ${f.total}`) : null)))) : null;
+        h('div', { class: 'chips small' }, t.franchise_list.map((f) => h('a', { class: 'chip withglyph', href: `#/franchise/${f.kind}/${f.id}` },
+          glyph(f.kind, f.id, 'tiny'), f.name, f.total ? h('small', {}, `${f.seen} of ${f.total}`) : null)))) : null;
       body.replaceChildren(mine || '', ...(rows.length ? rows : [empty('Nothing here yet',
         'Once you have watched or rated a few films and series, this page fills with new episodes, the latest films from franchises you follow, and older favourites worth revisiting.')]));
     } else if (tab === 'trailers') {
@@ -560,7 +581,7 @@ async function viewTitle(type, id) {
   const scores = h('div', { class: 'scores' }, chip('TMDB', t.vote ? t.vote.toFixed(1) : null),
     chip('Rotten Tomatoes', sc.rt, sc.rt ? (parseInt(sc.rt, 10) >= 60 ? 'fresh' : 'rotten') : ''), chip('IMDb', sc.imdb), chip('Metacritic', sc.metacritic));
   const universes = x.franchises.length ? h('div', { class: 'universes' }, x.franchises.map((f) => h('a', { class: 'universe', href: `#/franchise/${f.kind}/${f.id}` },
-    h('span', { class: 'glyph' }, icon(f.kind === 'universe' ? 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.8 2.6 2.8 15.400 0 18M12 3c-2.800 2.600-2.800 15.400 0 18' : 'M4 6h12v12H4zM8 3h12v12')),
+    glyph(f.kind, f.id),
     h('span', { class: 'txt' }, h('small', {}, f.kind === 'universe' ? 'Part of a universe' : 'Part of a film series'), h('b', {}, f.name), h('em', {}, 'See every title in order')),
     icon('M9 5l7 7-7 7')))) : null;
   const panel = h('div', { class: 'devicepanel' });
@@ -762,7 +783,7 @@ async function viewCatalogs(kind, id) {
   main.replaceChildren(h('div', { class: 'catalogs pad' },
     h('aside', { class: 'side' }, h('h3', {}, 'Remux libraries'),
       c.remux.length ? c.remux.map((v) => link('remux', v.id, v.name)) : h('p', { class: 'hint' }, 'No libraries visible to your account.'),
-      h('h3', {}, 'Universes'), uni.items.map((u) => h('a', { href: `#/franchise/universe/${u.id}` }, u.name)),
+      h('h3', {}, 'Universes'), uni.items.map((u) => h('a', { class: 'unilink', href: `#/franchise/universe/${u.id}` }, glyph('universe', u.id, 'tiny'), u.name)),
       h('h3', {}, 'My lists'), c.lists.map((l) => h('div', { class: 'listlink' }, link('list', l.id, l.name),
         h('button', { class: 'ghost', title: 'Remove list', onclick: async () => { if (!await confirmBox(`Remove "${l.name}"?`, 'The list is removed from your catalogs. You can add it again with its address.', 'Remove list')) return;
           await api('/api/catalogs/lists/remove', { id: l.id }); location.hash = '#/catalogs'; route(true); } }, icon(IC.x)))),
@@ -822,7 +843,7 @@ async function viewFranchise(kind, id, view = 'release', tv = false) {
   const tab = (key, label) => h('a', { href: 'javascript:void 0', class: view === key ? 'on' : '', onclick: () => viewFranchise(kind, id, key, tv) }, label);
   const tvBox = h('input', { type: 'checkbox', checked: tv, onchange: () => viewFranchise(kind, id, view, tvBox.checked) });
   main.replaceChildren(h('div', { class: 'pad' },
-    h('h1', { class: 'pagetitle' }, f.name),
+    h('div', { class: 'franchisehead' }, glyph(f.kind, f.id, 'big'), h('h1', {}, f.name)),
     h('div', { class: 'progressline' }, count, h('span', { class: 'track' }, fill),
       h('span', { class: 'dim' }, f.upcoming ? `${f.upcoming} more on the way` : '')),
     h('div', { class: 'inline', style: 'margin-top:14px' },
@@ -881,13 +902,57 @@ async function viewTaste() {
     h('div', { class: 'actions' }, h('button', { class: 'primary', onclick: () => viewOnboarding(3) }, 'Rate more titles'),
       h('button', { onclick: () => go('#/taste/history') }, 'Rate from my history'),
 
-      h('button', { onclick: () => viewOnboarding(1) }, 'Languages, dubs and moods'), h('button', { onclick: () => { location.hash = '#/home'; viewHome('foryou', true); } }, 'Rebuild my picks')),
+      h('button', { onclick: () => go('#/preferences') }, 'Edit preferences'), h('button', { onclick: () => { location.hash = '#/home'; viewHome('foryou', true); } }, 'Rebuild my picks')),
     h('div', { class: 'cols' },
       h('div', { class: 'panel' }, h('h3', {}, 'Language mix'), p.profile.languages?.length ? p.profile.languages.map((l) => meter(l.name, l.share)) : h('p', { class: 'dim' }, 'Not set yet')),
       h('div', { class: 'panel' }, h('h3', {}, 'Genres'), p.profile.genres?.length ? p.profile.genres.slice(0, 12).map((g) => meter(g.name, g.score)) : h('p', { class: 'dim' }, 'Not enough data yet'))),
     loved.length ? rowEl({ title: 'Loved', items: loved }, { quick: false }) : null,
     likedOnes.length ? rowEl({ title: 'Liked', items: likedOnes }, { quick: false }) : null,
     no.length ? rowEl({ title: 'Not for you', items: no }, { quick: false }) : null));
+}
+
+// ------------------------------------------------------------------ preferences
+async function viewPreferences() {
+  const main = shell(spinner());
+  const p = await api('/api/profile');
+  const all = Object.entries(CFG.languages);
+  const langs = { ...(ME.langs || {}) };
+  const dub = { on: !!ME.dub?.enabled, langs: Object.fromEntries((ME.dub?.langs || []).map((l) => [l, 1])) };
+  const moods = Object.fromEntries((ME.groups || []).map((g) => [g, 1]));
+  const before = JSON.stringify([langs, dub, moods]);
+  const status = h('span', { class: 'dim' }, 'No changes');
+  const save = h('button', { class: 'primary', disabled: true }, 'Save changes');
+  const dirty = () => { const changed = JSON.stringify([langs, dub, moods]) !== before; save.disabled = !changed; status.textContent = changed ? 'Unsaved changes' : 'No changes'; };
+  const watch = (el) => { el.addEventListener('click', () => setTimeout(dirty, 0)); return el; };
+  const dubBox = h('div', {});
+  const paintDub = () => dubBox.replaceChildren(...(dub.on ? [h('p', { class: 'dim', style: 'margin-top:14px' }, 'Which languages do you watch dubs in?'), watch(chipSet(all, dub.langs, (v) => (v ? 0 : 1)))] : []));
+  const yesNo = h('div', { class: 'segmented', style: 'margin:12px 0 0' }, [['Yes', true], ['No', false]].map(([label, val]) => { const a = h('a', { href: 'javascript:void 0', class: dub.on === val ? 'on' : '',
+    onclick: () => { dub.on = val; [...a.parentNode.children].forEach((c) => c.classList.toggle('on', c === a)); paintDub(); dirty(); } }, label); return a; }));
+  paintDub();
+  save.onclick = async () => {
+    const picked = Object.fromEntries(Object.entries(langs).filter(([, v]) => v > 0));
+    if (!Object.keys(picked).length) return toast('Pick at least one language');
+    save.disabled = true; status.textContent = 'Saving...';
+    try {
+      const d = { enabled: dub.on, langs: Object.keys(dub.langs).filter((l) => dub.langs[l]) };
+      const g = Object.keys(moods).filter((k) => moods[k]);
+      await api('/api/profile/languages', { langs: picked }); await api('/api/profile/dub', d); await api('/api/profile/groups', { groups: g });
+      ME.langs = picked; ME.dub = d; ME.groups = g;
+      toast('Saved. Your picks will rebuild with the new preferences.'); viewPreferences();
+    } catch (ex) { toast(ex.message, 5000); dirty(); }
+  };
+  const section = (title, text, ...kids) => h('section', { class: 'statcard' }, h('header', {}, h('h3', {}, title)), text ? h('p', { class: 'hint' }, text) : null, kids);
+  main.replaceChildren(h('div', { class: 'pad prefpage' },
+    h('div', { class: 'statshead' }, h('h1', {}, 'Preferences')),
+    section('Languages you watch in', 'Tap once for "sometimes", twice for "a lot", a third time to remove. This sets the language mix of your rows.',
+      watch(chipSet(all, langs, (v) => (v >= 1 ? 0 : v ? 1 : 0.5)))),
+    section('Dubbed content', 'Do you watch films and series dubbed from other languages? If yes, titles from any original language can be recommended.', yesNo, dubBox),
+    section('Moods and genres', 'What you are usually in the mood for. Pick as many as you like.',
+      watch(chipSet(p.all_groups.map((g) => [g.key, g.label]), moods, (v) => (v ? 0 : 1)))),
+    section('Titles you have rated', `${p.profile.liked || 0} liked and ${p.profile.disliked || 0} disliked titles also shape your picks.`,
+      h('div', { class: 'actions' }, h('button', { onclick: () => viewOnboarding(3) }, 'Rate more titles'), h('button', { onclick: () => go('#/taste/history') }, 'Rate from my history'),
+        h('button', { onclick: () => go('#/taste') }, 'See my taste'))),
+    h('div', { class: 'savebar' }, status, save)));
 }
 
 // ------------------------------------------------------------------ profile
@@ -898,7 +963,8 @@ async function viewProfile() {
       h('div', {}, h('h1', {}, ME.name), h('span', { class: 'role' + (ME.is_admin ? ' admin' : '') }, ME.is_admin ? 'Admin' : 'Viewer'),
         h('p', { class: 'dim' }, 'Signed in with your Remux account.'))),
     h('div', { class: 'linkgrid' },
-      link('#/taste', 'My taste', 'Languages, moods and the titles that shape your picks'),
+      link('#/taste', 'My taste', 'What your picks are built from, and the titles you have rated'),
+      link('#/preferences', 'Preferences', 'Languages, dubbed content and the moods you chose at the start'),
       link('#/taste/history', 'Rate from my history', 'Tell SwiftRecs how you felt about what you have watched'),
       link('#/history', 'History', 'Everything you have watched and rated'),
       link('#/home/stats', 'Stats', 'Hours, streaks and what you watch most'),
@@ -993,6 +1059,7 @@ function route(force) {
   if (page === 'taste') return a === 'history' ? viewRateHistory() : viewTaste();
   if (page === 'admin') return viewAdmin();
   if (page === 'profile') return viewProfile();
+  if (page === 'preferences') return viewPreferences();
   if (page === 'title' && a && b) return viewTitle(a, b);
   if (page === 'search' && a) return viewSearch(decodeURIComponent(a));
   viewHome('foryou');
