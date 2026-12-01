@@ -310,7 +310,12 @@ async def resolve(body: dict = Body(...), me=Depends(current)):
     """Make the title exist in Remux and return a link that opens it there."""
     mt, tid = key_of(body)
     item_id = await _resolve(me, mt, tid)
-    return {"item_id": item_id, "url": f"{settings.get("remux_external_url")}/web/#/details?id={item_id}"}
+    # Moonfin (Android, iOS, desktop) registers moonfin:// links: "item" opens the title's page, "play" starts it.
+    sid = await remux.server_id()
+    q = f"id={item_id}" + (f"&serverId={sid}" if sid else "") + f"&userId={me['user_id']}"
+    web = settings.get("remux_external_url")
+    return {"item_id": item_id, "url": f"{web}/web/#/details?id={item_id}",
+            "moonfin": f"moonfin://item?{q}", "moonfin_play": f"moonfin://play?{q}"}
 
 
 @app.post("/api/play")

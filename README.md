@@ -522,6 +522,7 @@ SwiftRecs stands on other people's work:
 - **[OMDb](https://www.omdbapi.com/)**: optional Rotten Tomatoes, IMDb and Metacritic scores, when a key is entered.
 - **[TMDB](https://www.themoviedb.org/)**: all titles, posters, photos, credits, keywords, collections,
   recommendations and trailer listings. This product uses the TMDB API but is not endorsed or certified by TMDB.
+- **[Moonfin](https://github.com/Moonfin-Client/Moonfin-Core)**: the client the Open in Moonfin button links into, through its `moonfin://` links.
 - **[MDBList](https://mdblist.com/)**: the public lists people can add under Catalogs.
 - **YouTube**: trailers are embedded from YouTube and belong to their publishers.
 - **[Jellyfin](https://jellyfin.org/)**: the API design Remux implements, which makes companions like this possible.

@@ -622,6 +622,7 @@ async function viewTitle(type, id) {
         h('div', { class: 'actions' },
           h('button', { class: 'primary', onclick: () => showDevices(t, panel) }, 'Play on...'),
           h('button', { onclick: (e) => openInRemux(t, e.currentTarget) }, 'Open in Remux'),
+          h('button', { onclick: (e) => openInMoonfin(t, e.currentTarget) }, 'Open in Moonfin'),
           bSeen, bLove, bLike, bDown),
         panel, upto, h('p', { class: 'overview' }, t.overview || 'No description available.'),
         h('dl', { class: 'credits' }, x.makers.length ? [h('dt', {}, t.type === 'tv' ? 'Created by' : 'Director'),
@@ -645,6 +646,16 @@ async function openInRemux(t, btn) {
   try { const { url } = await api('/api/resolve', { type: t.type, id: t.id }); window.open(url, '_blank'); }
   catch (ex) { toast(ex.message, 5000); }
   btn.disabled = false; btn.textContent = 'Open in Remux';
+}
+async function openInMoonfin(t, btn) {
+  btn.disabled = true; btn.textContent = 'Finding it...';
+  try {
+    const r = await api('/api/resolve', { type: t.type, id: t.id });
+    // If the app takes over, this page goes to the background. If it is still in front shortly after, nothing handled the link.
+    setTimeout(() => { if (!document.hidden) toast('Nothing opened. Moonfin needs to be installed on this device and signed in to your Remux server.', 7000); }, 1800);
+    location.href = r.moonfin;
+  } catch (ex) { toast(ex.message, 5000); }
+  btn.disabled = false; btn.textContent = 'Open in Moonfin';
 }
 async function showDevices(t, panel) {
   panel.replaceChildren(spinner());

@@ -165,3 +165,15 @@ async def episode_id(token, user_id, series_id, season, episode):
         if e.get("ParentIndexNumber") == season and e.get("IndexNumber") == episode:
             return e["Id"]
     return None
+
+
+_server_id = None
+
+
+async def server_id():
+    """The Remux server's own id (clients such as Moonfin use it to pick the right saved server)."""
+    global _server_id
+    if not _server_id:
+        _, body = await call("GET", "/System/Info/Public")
+        _server_id = (body or {}).get("Id")
+    return _server_id
