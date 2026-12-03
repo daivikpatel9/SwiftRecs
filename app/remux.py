@@ -2,7 +2,7 @@
 
 Read-only apart from: logging in, opening a searched title (Remux then stores
 that title's metadata, exactly as when a person opens a search result), and
-sending a play command to a device. It never touches catalogs, addons,
+sending playback commands (play, pause, seek, volume) to a device. It never touches catalogs, addons,
 collections or settings. Stream labels are read with /remux/streams/{id}, which
 only reads what Remux has stored and never refreshes anything.
 """
@@ -152,22 +152,61 @@ async def sessions(token):
     return body or []
 
 
-async def play_on(token, session_id, item_id):
+async def play_on(token, session_id, item_id, start_seconds=None, wait=12):
     """Send PlayNow, then watch the session to confirm the device really started.
 
     Remux answers "OK" even when the device is not listening, so the reply
-    alone proves nothing.
+    alone proves nothing. `start_seconds`, when given, starts that far in.
     """
-    status, _ = await call("POST", f"/Sessions/{session_id}/Playing", token,
-                           params={"ItemIds": item_id, "PlayCommand": "PlayNow"})
+    def look(listed):
+        for s in listed:
+            if s.get("Id") == session_id:
+                return (str((s.get("NowPlayingItem") or {}).get("Id") or ""),
+                        (s.get("PlayState") or {}).get("PositionTicks") or 0, s.get("LastActivityDate"))
+        return ("", 0, None)
+
+    def playing(listed):
+        return look(listed)[0]
+
+    def same(a, b):
+        return a.replace("-", "").lower() == b.replace("-", "").lower()
+
+    try:
+        was, was_at, was_seen = look(await sessions(token))      # something may already be playing there
+    except RemuxError:
+        was, was_at, was_seen = "", 0, None
+    params = {"ItemIds": item_id, "PlayCommand": "PlayNow"}
+    if start_seconds:
+        params["StartPositionTicks"] = int(start_seconds * 10_000_000)
+    status, _ = await call("POST", f"/Sessions/{session_id}/Playing", token, params=params)
     if status not in (200, 204):
         return {"sent": False, "confirmed": False, "status": status}
-    for _ in range(8):
-        await asyncio.sleep(1.5)
-        for s in await sessions(token):
-            if s.get("Id") == session_id and s.get("NowPlayingItem"):
-                return {"sent": True, "confirmed": True}
+    for _ in range(wait * 2):                     # `wait` seconds for the device to show it started
+        await asyncio.sleep(0.5)
+        now, at, seen = look(await sessions(token))
+        # Confirmed when the device moved on to something else, or shows this title and has reported since the
+        # command (the same title, untouched, may be a leftover of an app that is no longer listening).
+        if now and not same(now, was):
+            return {"sent": True, "confirmed": True}
+        if now and same(now, str(item_id)) and (seen != was_seen or at != was_at):
+            return {"sent": True, "confirmed": True}
     return {"sent": True, "confirmed": False}
+
+
+async def resume_seconds(token, user_id, item_id):
+    """Where this person stopped watching an item, in seconds, or None when there is nothing to resume (not
+    started, barely started, or as good as finished). Read-only."""
+    try:
+        # Asked this way round on purpose: /Users/{id}/Items/{id} answers 0 when called with the server key.
+        _, body = await call("GET", f"/Items/{item_id}", token, {"userId": user_id}, timeout=10)
+    except RemuxError:
+        return None
+    data = (body or {}).get("UserData") or {}
+    at = (data.get("PlaybackPositionTicks") or 0) / 1e7
+    length = ((body or {}).get("RunTimeTicks") or 0) / 1e7
+    if at < 15 or (length and at >= length * 0.97):
+        return None
+    return max(0, at - 5)
 
 
 async def episode_id(token, user_id, series_id, season, episode):

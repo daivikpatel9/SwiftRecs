@@ -8,7 +8,7 @@ from . import config
 
 _lock = threading.RLock()
 # Bump this whenever the tables below change. On start-up an older database is backed up first, then upgraded.
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 8
 _path = config.DATA_DIR / "swiftrecs.db"
 _existing = _path.exists() and _path.stat().st_size > 0
 _conn = sqlite3.connect(_path, check_same_thread=False, isolation_level=None)
@@ -63,6 +63,22 @@ CREATE TABLE IF NOT EXISTS idmap(ext TEXT PRIMARY KEY, media_type TEXT, tmdb_id 
 CREATE TABLE IF NOT EXISTS title_audio(
   media_type TEXT, tmdb_id INTEGER, lang TEXT, source TEXT, conf REAL, ts INTEGER,
   PRIMARY KEY(media_type, tmdb_id, lang, source));
+-- Connected TVs (see app/tv.py). owner is a user id for a TV someone paired for themselves, or '' for one an admin
+-- paired to share. creds holds what the TV handed back when it was paired; device_id is the Remux device it turned
+-- out to be, learned the first time something is played on it.
+CREATE TABLE IF NOT EXISTS tvs(
+  id TEXT PRIMARY KEY, owner TEXT DEFAULT '', name TEXT, kind TEXT, host TEXT, creds TEXT DEFAULT '{}',
+  app TEXT DEFAULT '', device_id TEXT DEFAULT '', created REAL);
+-- Who may use which TV. A row means the person has access; enabled is their own switch for showing it.
+CREATE TABLE IF NOT EXISTS tv_access(tv_id TEXT, user_id TEXT, enabled INT DEFAULT 0, PRIMARY KEY(tv_id, user_id));
+-- The last title seen playing on each TV, so the remote can put it back after the app was left. item_id is the
+-- Remux item that was playing (the exact episode); it is only ever replayed on this same TV.
+CREATE TABLE IF NOT EXISTS tv_last(
+  tv_id TEXT PRIMARY KEY, media_type TEXT, tmdb_id INT, item_id TEXT, title TEXT, series TEXT DEFAULT '',
+  season INT, episode INT, position REAL DEFAULT 0, duration REAL DEFAULT 0, ts REAL);
+-- Access tokens for other software (Home Assistant). Only a hash of each token is kept.
+CREATE TABLE IF NOT EXISTS api_tokens(
+  id TEXT PRIMARY KEY, hash TEXT UNIQUE, user_id TEXT, name TEXT, created REAL, last_used REAL DEFAULT 0);
 """)
 
 

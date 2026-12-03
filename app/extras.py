@@ -954,15 +954,20 @@ async def catalog_list(list_id: int, page: int = 0, me=Depends(current)):
 
 
 # ---------------------------------------------------------------- continue watching
+def _resumable(tok, uid, limit):
+    """Films and episodes this person started and has not finished, most recently played first. One read."""
+    return remux.call("GET", "/Items", tok, {"userId": uid, "Filters": "IsResumable", "Recursive": "true",
+                                             "IncludeItemTypes": "Movie,Episode", "Fields": "ProviderIds",
+                                             "SortBy": "DatePlayed", "SortOrder": "Descending", "Limit": limit})
+
+
 @router.get("/api/continue")
 async def continue_watching(me=Depends(current)):
     """Unfinished films and episodes, plus the next episode of series in progress. Read live from Remux."""
     tok, uid = me["remux_token"], me["user_id"]
     try:
         (_, res), (_, nxt) = await asyncio.gather(
-            remux.call("GET", "/Items", tok, {"userId": uid, "Filters": "IsResumable", "Recursive": "true",
-                                              "IncludeItemTypes": "Movie,Episode", "Fields": "ProviderIds",
-                                              "SortBy": "DatePlayed", "SortOrder": "Descending", "Limit": 24}),
+            _resumable(tok, uid, 24),
             remux.call("GET", "/Shows/NextUp", tok, {"userId": uid, "Limit": 24, "Fields": "ProviderIds"}))
     except remux.RemuxError:
         return {"items": []}
@@ -1010,6 +1015,66 @@ async def continue_watching(me=Depends(current)):
         if nxt and d.get("id"):
             out.append({**tmdb.compact(d, "tv"), "note": f"Next: S{nxt[0]} E{nxt[1]}", "progress": 0})
     return {"items": out[:24]}
+
+
+_progress_cache = {}   # user id -> (time read, {"movie:603": {...}})
+
+
+@router.get("/api/progress")
+async def watch_progress(me=Depends(current)):
+    """How far this person is into each film and series they started in Remux (for a series: the episode in
+    progress), keyed "movie:603" / "tv:1396". One read of their resume list, kept for a minute. Read-only; when Remux
+    cannot be read the map is simply empty."""
+    tok, uid = me["remux_token"], me["user_id"]
+    hit = _progress_cache.get(uid)
+    if hit and time.time() - hit[0] < 60:
+        return {"items": hit[1]}
+    out = {}
+    try:
+        _, res = await _resumable(tok, uid, 100)
+        items = [it for it in (res or {}).get("Items") or [] if isinstance(it, dict)]
+
+        def known(remux_id):
+            row = db.one("SELECT media_type, tmdb_id FROM idmap WHERE ext=?", (f"remux:{remux_id}",)) if remux_id else None
+            return (row["media_type"], row["tmdb_id"]) if row else (None, None)
+        # Series SwiftRecs has not met yet are read in one go, for their TMDB ids.
+        series = {}
+        unknown = list(dict.fromkeys(it["SeriesId"] for it in items if it.get("Type") == "Episode" and it.get("SeriesId")
+                                     and not known(it["SeriesId"])[1]))
+        for i in range(0, len(unknown), 50):
+            _, body = await remux.call("GET", "/Items", tok, {"userId": uid, "Ids": ",".join(unknown[i:i + 50]), "Fields": "ProviderIds"})
+            for s in (body or {}).get("Items") or []:
+                series[s.get("Id")] = s
+        for it in items:          # most recent first: for a series, the episode played last wins
+            data = it.get("UserData") or {}
+            at = (data.get("PlaybackPositionTicks") or 0) / 1e7
+            length = (it.get("RunTimeTicks") or 0) / 1e7
+            if at <= 0:
+                continue
+            if it.get("Type") == "Movie":
+                mt, tid = known(it.get("Id"))
+                if not tid:
+                    mt, tid = await sync._tmdb_key(it, "movie")
+            elif it.get("Type") == "Episode" and it.get("SeriesId"):
+                mt, tid = known(it["SeriesId"])
+                if not tid and it["SeriesId"] in series:
+                    mt, tid = await sync._tmdb_key(series[it["SeriesId"]], "tv")
+            else:
+                continue
+            if not tid or f"{mt}:{tid}" in out:
+                continue
+            pct = data.get("PlayedPercentage")
+            pct = pct if isinstance(pct, (int, float)) else (at / length * 100 if length else 0)
+            entry = {"percent": round(min(100.0, pct), 1), "position": round(at), "duration": round(length)}
+            if mt == "tv":
+                entry.update(season=it.get("ParentIndexNumber"), episode=it.get("IndexNumber"))
+            out[f"{mt}:{tid}"] = entry
+    except Exception:          # an unreachable or odd Remux must never break the pages that ask for this
+        return {"items": {}}
+    _progress_cache[uid] = (time.time(), out)
+    if len(_progress_cache) > 500:
+        _progress_cache.clear()
+    return {"items": out}
 
 
 # ---------------------------------------------------------------- franchises and universes, in watch order

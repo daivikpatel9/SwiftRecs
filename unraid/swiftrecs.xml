@@ -20,7 +20,12 @@
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/person.jpg</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/title.jpg</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/your-stuff.jpg</Screenshot>
-  <Changes>### 0.3.3
+  <Changes>### 0.4.0
+- Connected TVs: pair an Apple TV or Android TV and start a title on it with one tap (Android TV is experimental)
+- Now playing bar and a remote, with Reopen stream, Restart stream and Restart app
+- Home Assistant support through access tokens
+
+### 0.3.3
 - New icon, wordmark and artwork throughout
 
 ### 0.3.2

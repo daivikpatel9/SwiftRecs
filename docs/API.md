@@ -78,6 +78,7 @@ versions. The automatic FastAPI docs pages are switched off.
 | Method | Path | Access | Purpose |
 | --- | --- | --- | --- |
 | POST | `/api/progress` | User | Body: `id` (TMDB series id), `season`, `episode`. Saves the last episode watched; `0` clears it. Returns the next episode. |
+| GET | `/api/progress` | User | How far you are into titles you started in Remux: `{items: {"movie:603": {percent, position, duration}, "tv:1396": {percent, position, duration, season, episode}}}` (seconds; for a series, the episode in progress). One read of your Remux resume list, kept for 60 seconds. An empty `items` when Remux cannot be read. |
 | POST | `/api/plays` | User | Body: `type`, `id`, optional `date` (`YYYY-MM-DD`). Logs one viewing by hand. |
 | POST | `/api/plays/set` | User | Body: `type`, `id`, `count`, optional `last` (`YYYY-MM-DD`). Sets the total number of viewings and the last viewing date. Viewings logged from Remux are kept. |
 | POST | `/api/plays/remove` | User | Body: `id` (play log entry id). Removes one logged viewing. |
@@ -100,7 +101,41 @@ versions. The automatic FastAPI docs pages are switched off.
 | --- | --- | --- | --- |
 | GET | `/api/devices` | User | Remux sessions that accept remote control. Everyone, admins included, sees only devices signed in to their own account; `/api/play` refuses any other device. |
 | POST | `/api/resolve` | User | Body: `type`, `id`. Finds the title in Remux (opening it once if needed so Remux stores it) and returns its Remux item id and a link to it in the Remux web player. |
-| POST | `/api/play` | User | Body: `type`, `id`, `session_id`. Resolves the title and starts it on that device; for series, on the next episode. Returns `sent` and `confirmed` (whether playback was seen to start). |
+| POST | `/api/play` | User | Body: `type`, `id`, `session_id`, optional `from_start` (boolean). Resolves the title and starts it on that device; for series, on the next episode. It carries on from where you stopped, unless `from_start` is true. Returns `sent` and `confirmed` (whether playback was seen to start). |
+
+## Connected TVs, now playing and access tokens
+
+Routes marked **User or token** also accept `Authorization: Bearer <token>`, where the token was created under
+Me, TVs. They are meant for other software (see [HOME-ASSISTANT.md](HOME-ASSISTANT.md)) and are kept stable:
+fields may be added, but existing ones will not be renamed or removed without a note in the changelog. A token
+acts as the person who made it, on these routes only.
+
+| Method | Path | Access | Purpose |
+| --- | --- | --- | --- |
+| GET | `/api/tv` | User or token | Every TV the person has access to: `id`, `name`, `kind` (`androidtv`, `appletv`), `app`, `shared`, `enabled` (their own switch), `can_edit`. Each switched-on TV also has `others`: other player apps open on that TV right now, as `session`, `client`, `user` (who it is signed in as) and `mine` (signed in as the caller), the caller's own first; empty when Remux cannot be reached or when another connected TV of the same kind exists. Also the known `apps` per kind. |
+| POST | `/api/tv/pair/start` | User | Body: `kind`, `host` (the TV's address on the home network), `shared` (admins only). Makes the TV show a code. Returns `pair`, `found` (the TV's name) and a `hint`. |
+| POST | `/api/tv/pair/finish` | User | Body: `pair`, `code`, optional `name` and `app`. Saves the TV. An Apple TV needs two codes: the first answer has `more: true`. |
+| GET | `/api/tv/discover` | User | Android TVs and Apple TVs found on the home network: `kind`, `host`, `name`, `connected`. |
+| POST | `/api/tv/{id}/adb` | User | Body: `on`. Android TV only: switch network debugging on (waits for approval on the TV) or off. |
+| POST | `/api/tv/{id}/update` | User | `enabled` is each person's own switch. `name`, `app` and `host` can be changed by whoever connected the TV (an admin, for a shared one). |
+| POST | `/api/tv/{id}/delete` | User | Removes a TV. Same people as above. |
+| GET | `/api/tv/{id}/apps` | User | Apps to choose from: installed apps on an Apple TV, the known ones on an Android TV. |
+| GET | `/api/tv/{id}/profiles` | User | Apple TV only (`400` otherwise; `/api/tv` marks these TVs `profile_choice: true`). Anyone who has the TV switched on. The profiles set up on the TV as `profiles` (`id`, `name`), and `mine`: the caller's chosen profile, or `null`. `502` when the TV cannot be reached. |
+| POST | `/api/tv/{id}/profile` | User | Body: `id`, one of the TV's profiles right now (`400` otherwise), or `null`/empty to let the TV decide. Stores the caller's own choice; SwiftRecs switches to it when it wakes the TV for that person. Removing someone's access to a shared TV forgets their choice. |
+| GET | `/api/tv/{id}/state` | User or token | `state` (`playing`, `paused`, `idle`, `off`, `unavailable`), `on`, `app`, `volume`, `muted`, and when playing `title`, `series`, `season`, `episode`, `position`, `duration` (seconds), `poster`. When nothing is playing, `last` is the title last seen playing on that TV (`title`, `series`, `season`, `episode`, `type`, `id`, `position`, `duration`, `at`), or `null`. |
+| GET | `/api/tv/states` | User or token | The same for every TV the person has switched on. |
+| POST | `/api/tv/{id}/command` | User or token | Body: `command`, and `value` (seconds) for `seek`. Commands: `power`, `power_on`, `power_off`, `up`, `down`, `left`, `right`, `select`, `back`, `home`, `play_pause`, `play`, `pause`, `stop`, `next`, `previous`, `forward`, `rewind`, `volume_up`, `volume_down`, `mute`, `open_app`, `seek`. |
+| POST | `/api/tv/{id}/play` | User or token | Body: `type` and `id`, or `title` to play the best match by name, and optional `session` (one of the TV's `others`) and `from_start` (boolean: start at the beginning instead of where you stopped). Switches the TV on, opens its app, waits for it and starts the title; with `session`, plays straight away in that already open app instead (the TV's chosen app is not changed), and 409 if it is no longer an option. Returns a `job` at once; its `message` says "as {name}" when the app is signed in to someone else's account. |
+| POST | `/api/tv/{id}/reopen` | User or token | No body. Puts the TV's `last` title back on it (the same episode for a series), 10 seconds before where it stopped; from the start if it was under 15 seconds in or nearly finished. Works like `/play` and returns a `job`, plus `title` and `start` (seconds, or `null`). 404 when nothing has played on the TV yet. |
+| POST | `/api/tv/{id}/restart` | User or token | No body. Closes the TV's app and opens it again, then puts back what was playing, a little before where it was (with nothing to put back, the app is only restarted). Returns a `job` to poll like `/play`. The command `restart_app` on `/api/tv/{id}/command` only closes and reopens the app. |
+| GET | `/api/tv/job/{job}` | User or token | Progress of a play request: `stage`, `label`, `message`, `finished`, `ok`. |
+| GET | `/api/nowplaying` | User or token | What the person's own devices and switched-on TVs are playing: `session`, `device`, `tv`, `title`, `series`, `position`, `duration`, `paused`, `volume`. |
+| POST | `/api/nowplaying/command` | User or token | Body: `session`, `command` (`play_pause`, `play`, `pause`, `stop`, `next`, `previous`, `forward`, `rewind`, `seek`, `volume_up`, `volume_down`, `mute`), `value` for `seek`. Refuses devices that are not the person's. |
+| GET | `/api/tokens` | User | The person's access tokens (never the token text itself). |
+| POST | `/api/tokens` | User | Body: `name`. Creates a token and returns it once. |
+| POST | `/api/tokens/delete` | User | Body: `id`. |
+| GET | `/api/admin/tvs` | Admin | Shared TVs with who may use each, and the list of people. |
+| POST | `/api/admin/tv/{id}/access` | Admin | Body: `users`. Sets exactly who may use a shared TV. People added still switch it on for themselves. |
 
 ## Admin
 

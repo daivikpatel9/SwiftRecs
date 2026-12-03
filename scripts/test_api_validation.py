@@ -56,6 +56,9 @@ try:
         expect("POST", "/api/moodpick", body, BAD)
     expect("POST", "/api/progress", {"id": 1e20, "season": 1, "episode": 1}, BAD)
     expect("POST", "/api/progress", {"id": 5, "season": "x", "episode": 1}, BAD)
+    r = expect("GET", "/api/progress", None, (200,), "(no Remux: an empty map)")
+    assert r.json() == {"items": {}}, "progress without Remux is not an empty map"
+    expect("POST", "/api/play", {"type": "movie", "id": 5, "session_id": "s", "from_start": "maybe"}, BAD)
     expect("POST", "/api/plays", {"type": "movie", "id": 5, "date": "0001-01-01"}, BAD)
     expect("POST", "/api/plays", {"type": "movie", "id": 1e20}, BAD)
     expect("POST", "/api/plays/set", {"type": "movie", "id": 5, "count": 2, "last": "0001-01-01"}, BAD)

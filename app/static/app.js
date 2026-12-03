@@ -50,7 +50,14 @@ const langName = (c) => CFG.languages[c] || (c || '').toUpperCase();
 const icon = (d) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true');
   s.innerHTML = `<path d="${d}" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`; return s; };
 const IC = { check: 'M5 12.5l4.5 4.5L19 7.5', x: 'M6 6l12 12M18 6L6 18', play: 'M8 5.5v13l11-6.5z', search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM21 21l-4.3-4.3',
-  chevron: 'M6 9l6 6 6-6', filter: 'M4 6h16M7 12h10M10 18h4' };
+  chevron: 'M6 9l6 6 6-6', filter: 'M4 6h16M7 12h10M10 18h4',
+  // TVs and the remote
+  tv: 'M3 5h18v12H3zM8 21h8M12 17v4', power: 'M12 3v8M6.3 6.8a8 8 0 1 0 11.4 0', pause: 'M9 5.5v13M15 5.5v13', stop: 'M6.5 6.5h11v11h-11z',
+  rewind: 'M3.5 12a8.5 8.5 0 1 0 2.5-6M3.5 3.5V8H8', forward: 'M20.5 12a8.5 8.5 0 1 1-2.5-6M20.5 3.5V8H16',
+  prev: 'M6 5.5v13M18.5 5.5L9 12l9.5 6.5z', next: 'M18 5.5v13M5.5 5.5L15 12l-9.5 6.5z',
+  voldown: 'M4 9.5h3.5L12 5.5v13l-4.5-4H4zM16 12h5', volup: 'M4 9.5h3.5L12 5.5v13l-4.5-4H4zM15.5 12h5M18 9.5v5',
+  mute: 'M4 9.5h3.5L12 5.5v13l-4.5-4H4zM16 9.5l5 5M21 9.5l-5 5', back: 'M9 14L4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11',
+  home: 'M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z', up: 'M6 15l6-6 6 6', down: 'M6 9l6 6 6-6', left: 'M15 6l-6 6 6 6', right: 'M9 6l6 6-6 6' };
 // A chip or segment that is one of a set of choices: chosen state for the eye and for screen readers.
 const pressed = (b, on) => { b.classList.toggle(b.classList.contains('chip') ? 's2' : 'on', !!on); b.setAttribute('aria-pressed', String(!!on)); };
 // Posters and trailer thumbnails are clickable areas, not buttons: this makes them reachable and usable by keyboard too.
@@ -172,6 +179,30 @@ async function rate(it, value, source = 'thumb') { await api('/api/rate', { type
 
 const TODAY = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();   // local date, not UTC
 const unreleased = (it) => !!it.date && it.date > TODAY;
+// How far the person is into titles they started in Remux ({"movie:603": {percent, position, duration, season, episode}}).
+// Read once a minute at most and shared by every poster and the title page; posters get their bar after they are drawn.
+const PROG = { items: null, at: 0, wait: null, cards: [], timer: null };
+function progressMap() {
+  if (PROG.items && Date.now() - PROG.at < 60000) return Promise.resolve(PROG.items);
+  if (!PROG.wait) PROG.wait = api('/api/progress').then((r) => { PROG.items = r.items || {}; PROG.at = Date.now(); return PROG.items; })
+    .catch(() => PROG.items || {}).finally(() => { PROG.wait = null; });
+  return PROG.wait;
+}
+function wantProgress(art, k) {
+  PROG.cards.push([art, k]);
+  clearTimeout(PROG.timer); PROG.timer = setTimeout(async () => {
+    const cards = PROG.cards.splice(0);
+    if (!ME) return;
+    const map = await progressMap();
+    for (const [a, key] of cards) {
+      const p = map[key];
+      if (p && p.percent > 0 && !a.querySelector('.prog')) a.append(h('span', { class: 'prog thin' }, h('i', { style: `width:${Math.max(3, Math.min(100, p.percent))}%` })));
+    }
+  }, 50);
+}
+// Progress worth resuming from (15 seconds in, not as good as finished), and how to say where.
+const resumeOf = (t, map) => { const p = (map || {})[`${t.type}:${t.id}`]; return p && p.position >= 15 && p.percent < 97 ? p : null; };
+const resumeAt = (p) => (p.season != null && p.episode != null ? `S${p.season} E${p.episode} at ` : '') + clock(p.position);
 function card(it, opts = {}) {
   const el = h('article', { class: 'card' });
   if (unreleased(it)) opts = { ...opts, badge: 'Coming ' + new Date(it.date + 'T00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short' }), badgeCls: 'b-soon', quick: false };
@@ -199,6 +230,7 @@ function card(it, opts = {}) {
       opts.progress ? h('span', { class: 'prog' }, h('i', { style: `width:${Math.max(4, Math.round(opts.progress * 100))}%` })) : null), opts.label || `Open ${it.title}`),
     h('div', { class: 'name', title: it.title }, it.title),
     h('div', { class: 'sub', title: it.audio_note || null }, opts.note || [it.year, it.audio_note || (it.type === 'tv' ? 'Series' : 'Movie')].filter(Boolean).join(' · ')));
+  if (!opts.progress && it.id && (it.type === 'movie' || it.type === 'tv')) wantProgress(el.querySelector('.art'), `${it.type}:${it.id}`);
   return el;
 }
 const RATED = { love: 'Loved', like: 'Liked', ok: 'Fine', no: 'No' };
@@ -245,13 +277,13 @@ const NAV = [['#/home', 'Home', 'home', 'M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6
 // The bottom bar has room for five: Watchlist moves under "Me" there.
 const TABBAR = [...NAV.slice(0, 4), ['#/profile', 'Me', 'me', 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0']];
 // Everything personal lives in the profile menu (the avatar), so the top bar never runs out of room.
-const MENU = [['#/profile', 'Profile'], ['#/taste', 'My taste'], ['#/history', 'History'], ['#/preferences', 'Preferences'], ['#/import', 'Imported titles']];
+const MENU = [['#/profile', 'Profile'], ['#/taste', 'My taste'], ['#/history', 'History'], ['#/preferences', 'Preferences'], ['#/import', 'Imported titles'], ['#/tvs', 'TVs'], ['#/remote', 'Remote']];
 // Which top-level section a page belongs to. Title, person and search pages belong to none, everywhere.
 function navSection(cur) {
   const p = cur.split('/')[1] || 'home';
   if (['home', 'discover', 'releases', 'catalogs', 'watchlist'].includes(p)) return p;
   if (p === 'franchise') return 'catalogs';
-  if (['profile', 'taste', 'history', 'preferences', 'import', 'admin'].includes(p)) return 'me';
+  if (['profile', 'taste', 'history', 'preferences', 'import', 'admin', 'tvs', 'remote'].includes(p)) return 'me';
   return '';
 }
 let HEAD = null;
@@ -312,6 +344,7 @@ function shell(...content) {
   if (HEAD.head.parentNode === $app) { while (HEAD.head.nextSibling) HEAD.head.nextSibling.remove(); $app.append(main, HEAD.tabbar); }
   else $app.replaceChildren(HEAD.head, main, HEAD.tabbar);
   window.scrollTo(0, 0);
+  npPaint();   // the now-playing bar shows on every page except the remote
   return main;
 }
 
@@ -343,6 +376,10 @@ async function viewSetup(editing = false) {
 }
 function viewLogin() {
   HEAD = null;
+  npStop();
+  closeModal();
+  REL.langs = null;      // the next person gets their own release languages
+  PROG.items = null; PROG.at = 0; PROG.cards = [];      // and their own watch progress
   const user = h('input', { type: 'text', id: 'login-user', placeholder: 'Username', autocomplete: 'username' });
   const pass = h('input', { type: 'password', id: 'login-pass', placeholder: 'Password', autocomplete: 'current-password' });
   const err = h('div', { class: 'err', role: 'alert' });
@@ -807,6 +844,8 @@ async function viewTitle(type, id) {
     h('span', { class: 'txt' }, h('small', {}, f.kind === 'universe' ? 'Part of a universe' : 'Part of a movie series'), h('b', {}, f.name), h('em', {}, 'See every title in order')),
     icon('M9 5l7 7-7 7')))) : null;
   const panel = h('div', { class: 'devicepanel' });
+  // How far they got in Remux: filled in once the page is up, so it never holds the page back.
+  const progLine = h('div', { class: 'titleprog', hidden: true });
   // Series: "which episode are you up to?" - sets where Play starts and counts as watching it.
   let upto = null;
   if (t.type === 'tv' && x.season_list.length) {
@@ -849,7 +888,7 @@ async function viewTitle(type, id) {
           CFG.buttons?.remux ? h('button', { onclick: (e) => openInWeb(t, e.currentTarget, 'remux_url', 'Open in Remux') }, 'Open in Remux') : null,
           CFG.buttons?.moonfin ? h('button', { onclick: (e) => openInMoonfin(t, e.currentTarget) }, 'Open in Moonfin') : null,
           bWant, bSeen, bLove, bLike, bDown),
-        panel, upto, h('p', { class: 'overview' }, t.overview || 'No description available.'),
+        progLine, panel, upto, h('p', { class: 'overview' }, t.overview || 'No description available.'),
         h('dl', { class: 'credits' }, x.makers.length ? [h('dt', {}, t.type === 'tv' ? 'Created by' : 'Director'),
           h('dd', {}, x.makers.map((m, i) => [i ? ', ' : '', h('a', { class: 'link', href: `#/person/${m.id}` }, m.name)]))] : null,
           null))),
@@ -865,6 +904,14 @@ async function viewTitle(type, id) {
         p.photo ? h('img', { src: IMG + 'w185' + p.photo, alt: '', loading: 'lazy' }) : h('div', { class: 'nophoto' }, p.name[0]),
         h('div', { class: 'name' }, p.name), h('div', { class: 'sub' }, p.role))))) : null,
     x.similar.length ? rowEl({ title: 'More like this', items: x.similar }) : null);
+  progressMap().then((map) => {
+    const p = map[`${t.type}:${t.id}`];
+    if (!p || !(p.percent > 0)) return;
+    const where = p.season != null && p.episode != null ? `S${p.season} E${p.episode} · ` : 'Watched ';
+    put(progLine, h('span', { class: 'track' }, h('i', { style: `width:${Math.max(2, Math.min(100, p.percent))}%` })),
+      h('span', { class: 'dim' }, `${where}${clock(p.position)}` + (p.duration ? ` of ${clock(p.duration)}` : '')));
+    progLine.hidden = false;
+  });
 }
 // Opens the title in one of the server's two web players: Jellyfin Web or Remux's own client.
 async function openInWeb(t, btn, key, label) {
@@ -885,23 +932,45 @@ async function openInMoonfin(t, btn) {
 }
 async function showDevices(t, panel) {
   panel.replaceChildren(spinner());
+  // Connected TVs come first: they can be woken and started from here even when nothing is open on them.
+  let tvs = null;
+  try { tvs = (await api('/api/tv')).tvs; } catch { /* the open devices below still work */ }
+  // Started and not finished: Play carries on from there, with "Play from beginning" under it.
+  const resume = resumeOf(t, await progressMap());
+  const on = (tvs || []).filter((tv) => tv.enabled);
+  const tvBlock = on.length ? h('div', { class: 'devices tvdevices' }, on.map((tv) => tvPlayRow(t, tv, resume)))
+    : tvs ? h('p', { class: 'hint tvhint' }, tvs.length ? [h('a', { class: 'link', href: '#/tvs' }, 'Switch on a connected TV'), ' to wake it and play from here']
+      : [h('a', { class: 'link', href: '#/tvs' }, 'Connect a TV'), ' to wake it and play from here']) : null;
+  const panelBody = h('div', {});
+  put(panel, tvBlock, panelBody);
+  panel = panelBody;
+  panel.replaceChildren(spinner());
   try {
-    const { devices } = await api('/api/devices');
+    // A connected TV's app is also an open device in Remux: it is already listed above, so not again here.
+    const shown = new Set(on.flatMap((tv) => [...(tv.own || []), ...(tv.others || []).map((o) => o.session)]));
+    const devices = (await api('/api/devices')).devices.filter((d) => !shown.has(d.id));
+    if (!devices.length && on.length) return panel.replaceChildren();
     if (!devices.length) return panel.replaceChildren(h('p', { class: 'hint' },
-      'No controllable devices found. Open your player app (Moonfin, Swiftfin or the web player) on the device, sign in, then try again.'),
-      h('button', { onclick: () => showDevices(t, panel) }, 'Refresh devices'));
+      'No controllable devices found. Open your player app (Moonfin or the web player) on the device, sign in, then try again.'),
+      h('button', { onclick: () => showDevices(t, panel.parentNode) }, 'Refresh devices'));
     panel.replaceChildren(h('div', { class: 'devices' }, devices.map((d) => {
-      const state = h('span', { class: 'dim' }, d.playing ? `Now playing ${d.playing}` : 'Play here');
-      const b = h('button', { onclick: async () => {
+      const send = (b, state, fromStart) => async () => {
         b.disabled = true; state.textContent = 'Starting…';
         try {
-          const r = await api('/api/play', { type: t.type, id: t.id, session_id: d.id });
+          const r = await api('/api/play', { type: t.type, id: t.id, session_id: d.id, ...(fromStart ? { from_start: true } : {}) });
           state.textContent = r.confirmed ? 'Playing' : 'Sent';
           toast(r.confirmed ? `Playing on ${d.device}` : `Sent to ${d.device}, but it has not started. Make sure the app is open there.`, 5000);
         } catch (ex) { state.textContent = 'Failed'; toast(ex.message, 5000); }
         b.disabled = false;
-      } }, h('span', {}, `${d.device} · ${d.client}` + (d.other ? ` (${d.user || 'someone else'})` : '')), state);
-      return b;
+      };
+      const state = h('span', { class: 'dim' }, d.playing ? `Now playing ${d.playing}` : resume ? `Resume from ${resumeAt(resume)}` : 'Play here');
+      const b = h('button', {}, h('span', {}, `${d.device} · ${d.client}` + (d.other ? ` (${d.user || 'someone else'})` : '')), state);
+      b.onclick = send(b, state, false);
+      if (!resume) return b;
+      const state0 = h('span', { class: 'dim' });
+      const b0 = h('button', { class: 'ghost fromstart' }, h('span', {}, 'Play from beginning'), state0);
+      b0.onclick = send(b0, state0, true);
+      return [b, b0];
     })));
   } catch (ex) { panel.replaceChildren(h('p', { class: 'hint' }, ex.message)); }
 }
@@ -1441,6 +1510,8 @@ async function viewProfile() {
       link('#/history', 'History', 'Everything you have watched and rated'),
       link('#/home/stats', 'Stats', 'Hours, streaks and what you watch most'),
       link('#/home/following', 'Your stuff', 'New episodes and the franchises you follow'),
+      link('#/tvs', 'TVs', 'Connect a TV so SwiftRecs can switch it on and play on it'),
+      link('#/remote', 'Remote', 'Pause, skip and change the volume of what is playing'),
       ME.is_admin ? link('#/admin', 'Admin', 'People, the Remux connection and maintenance') : null),
     h('section', { class: 'statcard' }, h('header', {}, h('h3', {}, 'Account')),
       h('p', { class: 'hint' }, 'Signing out only affects this browser profile. Your taste and history are kept.'),
@@ -1587,6 +1658,630 @@ async function viewAdmin() {
     h('div', { class: 'peoplelist' }, a.users.map(person))));
 }
 
+// ------------------------------------------------------------------ connected TVs
+const tvPath = (id, what) => `/api/tv/${encodeURIComponent(id)}/${what}`;
+// Which app a TV opens, by name when it is one of the known apps.
+const appName = (apps, id) => (apps || []).find((a) => a.id === id)?.name || id;
+// A choice of app: the known ones, plus "Other…" to type an app's ID.
+function appPicker(apps, current) {
+  const known = apps.some((a) => a.id === current);
+  const sel = h('select', { 'aria-label': 'App to open on the TV' }, apps.map((a) => h('option', { value: a.id }, a.name)), h('option', { value: '' }, 'Other…'));
+  const other = h('input', { type: 'text', placeholder: 'App ID, for example org.jellyfin.androidtv', 'aria-label': 'App ID', autocomplete: 'off', value: known ? '' : current || '' });
+  sel.value = known || !current ? (current || apps[0]?.id || '') : '';
+  const sync = () => { other.hidden = sel.value !== ''; };
+  sel.onchange = () => { sync(); if (!other.hidden) other.focus(); };
+  sync();
+  return { el: h('div', { class: 'apppick' }, sel, other), value: () => (sel.value || other.value.trim()) };
+}
+
+async function viewTVs() {
+  const main = shell(spinner());
+  let d;
+  try { d = await api('/api/tv'); } catch (ex) { return put(main, empty('Could not load your TVs', ex.message)); }
+  const [toks, adm] = await Promise.all([api('/api/tokens').catch(() => null), ME.is_admin ? api('/api/admin/tvs').catch(() => null) : null]);
+  const connect = h('button', { class: 'primary', onclick: () => connectTV(d, () => route(true)) }, 'Connect a TV');
+  put(main, h('div', { class: 'pad tvpage' },
+    h('h1', { class: 'pagetitle' }, 'TVs'),
+    h('p', { class: 'dim' }, 'Connect your TV once, and SwiftRecs can switch it on, open your player app and start a title on it, so you do not need the TV remote.'),
+    cardBox('Your TVs', null,
+      d.tvs.length ? h('div', { class: 'list' }, d.tvs.map((tv) => tvRow(tv, d)))
+        : empty('No TVs connected yet', 'A connected TV is an Android TV or Apple TV on your home network. You pair it once with a code shown on the TV. After that, "Play on…" can wake it and start a title on it.'),
+      h('div', { class: 'actions' }, connect)),
+    adm ? sharedTVsCard(adm) : null,
+    toks ? tokensCard(toks.tokens) : null));
+}
+
+function tvRow(tv, d) {
+  const apps = d.apps[tv.kind] || [];
+  const nameEl = h('b', {}), meta = h('small', {});
+  const paint = () => {
+    put(nameEl, tv.name, tv.shared ? h('span', { class: 'role' }, 'Shared') : null);
+    meta.textContent = [tv.kind_name, tv.app ? `Opens ${appName(apps, tv.app)}` : 'No app chosen', tv.adb ? 'Network debugging on' : null].filter(Boolean).join(' · ');
+  };
+  paint();
+  const edit = h('div', { class: 'tvedit', hidden: true });
+  const closeEdit = () => { edit.hidden = true; put(edit); };
+  const update = async (body, done) => { const r = await api(tvPath(tv.id, 'update'), body); Object.assign(tv, r.tv); paint(); closeEdit(); toast(done); };
+  const sw = h('input', { type: 'checkbox', checked: !!tv.enabled, onchange: async () => {
+    try { await api(tvPath(tv.id, 'update'), { enabled: sw.checked }); tv.enabled = sw.checked;
+      toast(sw.checked ? `${tv.name} now shows under "Play on…"` : `${tv.name} no longer shows under "Play on…"`); }
+    catch (ex) { sw.checked = !sw.checked; toast(ex.message, 5000); } } });
+  const rename = () => {
+    const input = h('input', { type: 'text', value: tv.name, maxlength: 60, 'aria-label': 'TV name', autocomplete: 'off' });
+    const save = h('button', { class: 'primary', type: 'submit' }, 'Save');
+    put(edit, h('form', { class: 'copyline plain', onsubmit: async (e) => {
+      e.preventDefault(); save.disabled = true;
+      try { await update({ name: input.value }, 'Renamed'); } catch (ex) { toast(ex.message, 5000); save.disabled = false; }
+    } }, input, save, h('button', { type: 'button', class: 'ghost', onclick: closeEdit }, 'Cancel')));
+    edit.hidden = false; input.focus(); input.select();
+  };
+  const chooseApp = async () => {
+    put(edit, h('p', { class: 'hint' }, 'Looking for apps…')); edit.hidden = false;
+    let list = apps, current = tv.app;
+    try { const r = await api(tvPath(tv.id, 'apps')); list = r.apps; current = r.current; } catch (ex) { toast(ex.message, 5000); }
+    const pick = appPicker(list, current);
+    const save = h('button', { class: 'primary', type: 'submit' }, 'Save');
+    put(edit, h('form', { class: 'tvform', onsubmit: async (e) => {
+      e.preventDefault();
+      if (!pick.value()) return toast("Type the app's ID first");
+      save.disabled = true;
+      try { await update({ app: pick.value() }, 'App saved'); } catch (ex) { toast(ex.message, 5000); save.disabled = false; }
+    } }, h('div', { class: 'field' }, h('span', {}, 'App to open on the TV'), pick.el),
+      h('p', { class: 'hint' }, 'SwiftRecs opens this app before it starts a title. It must be signed in to your Remux server.'),
+      h('div', { class: 'actions' }, save, h('button', { type: 'button', class: 'ghost', onclick: closeEdit }, 'Cancel'))));
+  };
+  const remove = async () => {
+    if (!await confirmBox(`Remove ${tv.name}?`, tv.shared ? 'Everyone it is shared with loses it too. To use it again, connect it again with a code shown on the TV.'
+      : 'SwiftRecs forgets this TV. To use it again, connect it again with a code shown on the TV.', 'Remove TV')) return;
+    try { await api(tvPath(tv.id, 'delete'), {}); toast(`${tv.name} removed`); route(true); } catch (ex) { toast(ex.message, 5000); }
+  };
+  // Apple TV only: which of the TV's profiles is this person's, so a wake does not stop on "who is watching".
+  const chooseProfile = async () => {
+    const body = h('div', { class: 'radiolist' }, h('p', { class: 'hint' }, 'Looking for profiles…'));
+    const err = h('div', { class: 'err', role: 'alert' });
+    const save = h('button', { class: 'primary', type: 'submit', disabled: true }, 'Save');
+    const group = `tvprof-${tv.id}`;
+    openModal(h('form', { class: 'dialog', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'prof-title', onsubmit: async (e) => {
+      e.preventDefault();
+      const picked = body.querySelector('input:checked');
+      if (!picked) return;
+      err.textContent = ''; save.disabled = true;
+      try { await api(tvPath(tv.id, 'profile'), { id: picked.value || null }); closeModal();
+        toast(picked.value ? `Profile saved for ${tv.name}` : `${tv.name} now decides the profile itself`); }
+      catch (ex) { err.textContent = ex.message; save.disabled = false; }
+    } }, h('h2', { id: 'prof-title' }, 'Your Apple TV profile'),
+      h('p', { class: 'dim' }, 'SwiftRecs picks this profile when it wakes the TV, so it does not stop on the who-is-watching screen.'),
+      body, err, h('div', { class: 'actions' }, h('button', { type: 'button', class: 'ghost', onclick: closeModal }, 'Cancel'), save)));
+    let r;
+    try { r = await api(tvPath(tv.id, 'profiles')); } catch (ex) { put(body); err.textContent = ex.message; return; }
+    const option = (value, label) => h('label', {}, h('input', { type: 'radio', name: group, value, checked: (r.mine || '') === value }), h('span', {}, label));
+    put(body, r.profiles.map((p) => option(p.id, p.name)), option('', 'Let the TV decide'));
+    save.disabled = false;
+  };
+  // Android TV only: an optional, more reliable way to open apps and wake the TV. It needs one setting on the TV.
+  const dbg = h('input', { type: 'checkbox', checked: !!tv.adb, onchange: async () => {
+    if (!dbg.checked) {
+      try { await api(tvPath(tv.id, 'adb'), { on: false }); tv.adb = false; paint(); toast('Network debugging is off for this TV'); }
+      catch (ex) { dbg.checked = true; toast(ex.message, 5000); }
+      return;
+    }
+    dbg.checked = false;      // it only turns on once the TV has agreed
+    const err = h('div', { class: 'err', role: 'alert' });
+    const go = h('button', { class: 'primary', type: 'submit' }, 'Connect');
+    openModal(h('form', { class: 'dialog', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'dbg-title', onsubmit: async (e) => {
+      e.preventDefault(); err.textContent = ''; go.disabled = true; go.textContent = 'Waiting for the TV…';
+      try { await api(tvPath(tv.id, 'adb'), { on: true }); tv.adb = true; dbg.checked = true; paint(); closeModal(); toast(`Network debugging is on for ${tv.name}`); }
+      catch (ex) { err.textContent = ex.message; go.disabled = false; go.textContent = 'Try again'; }
+    } }, h('h2', { id: 'dbg-title' }, 'Turn on network debugging'),
+      h('p', { class: 'dim' }, 'This lets SwiftRecs open any app on this TV directly and wake it more reliably. Do this once on the TV:'),
+      h('ol', { class: 'steplist' },
+        h('li', {}, 'Open Settings, then Device Preferences, then About.'),
+        h('li', {}, 'Press OK on "Build" seven times, until it says you are a developer.'),
+        h('li', {}, 'Go back one screen, open Developer options and switch on Network debugging.'),
+        h('li', {}, 'Press Connect below. The TV asks "Allow debugging?": tick Always allow and press OK.')),
+      h('p', { class: 'hint' }, 'Only switch this on for a TV on a home network you trust. You can switch it off again here or on the TV at any time.'),
+      err, h('div', { class: 'actions' }, h('button', { type: 'button', class: 'ghost', onclick: closeModal }, 'Cancel'), go)));
+  } });
+  return h('div', { class: 'listrow tvrow' },
+    h('span', { class: 'tvicon' }, icon(IC.tv)),
+    h('span', { class: 'grow' }, nameEl, meta),
+    tv.can_edit || tv.profile_choice ? h('div', { class: 'rowactions' },
+      tv.profile_choice ? h('button', { class: 'ghost', onclick: chooseProfile }, 'Apple TV profile') : null,
+      tv.can_edit ? [h('button', { class: 'ghost', onclick: rename }, 'Rename'), h('button', { class: 'ghost', onclick: chooseApp }, 'Change app'),
+        h('button', { class: 'ghost', onclick: remove }, 'Remove')] : null) : null,
+    h('div', { class: 'tvopts' }, switchEl(sw, 'Show this TV when I play something',
+      tv.shared && !tv.can_edit ? 'An admin shared this TV with you. Switch it on to see it under "Play on…" and on the remote.' : 'It is listed under "Play on…" on title pages and on the remote.'),
+      tv.can_edit && tv.kind === 'androidtv' ? switchEl(dbg, 'Open apps with network debugging',
+        'Optional and more reliable. Without it, SwiftRecs opens the app through its link or its Play Store page.') : null),
+    edit);
+}
+
+// The two-step "Connect a TV" window. Values typed so far are kept when something fails or the person starts again.
+function connectTV(d, onDone) {
+  const kinds = Object.entries(d.kinds);
+  const st = { kind: kinds[0][0], host: '', shared: false, pair: null, found: '', hint: '', name: '', app: '', seen: null };
+  const box = h('form', { class: 'dialog tvwizard', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'tvw-title' });
+  const steps = (n) => h('div', { class: 'steps', 'aria-hidden': 'true' }, [1, 2].map((i) => h('i', { class: i <= n ? 'on' : '' })));
+  const cancel = () => h('button', { type: 'button', class: 'ghost', onclick: closeModal }, 'Cancel');
+  const HELP = {
+    androidtv: 'On the TV, open Settings, then Network, and choose your network: the IP address is listed there. Fire TV is not supported.',
+    samsungtv: 'On the TV, open Settings, then General (or Connection), then Network, then Network Status, then IP Settings. After you press Next, the TV asks whether to allow SwiftRecs: choose Allow with the TV remote. Samsung TVs from 2016 onwards are supported.',
+    appletv: 'On the Apple TV, open Settings, then Network: the IP address is listed there. If no code appears, open Settings, AirPlay and HomeKit on the Apple TV and set Allow Access to Anyone on the Same Network.',
+  };
+  const step1 = () => {
+    const ip = h('input', { type: 'text', id: 'tvw-ip', inputmode: 'decimal', placeholder: 'For example 192.168.1.50', value: st.host, autocomplete: 'off', 'aria-describedby': 'tvw-help' });
+    const help = h('p', { class: 'hint', id: 'tvw-help' });
+    const who = h('p', { class: 'hint' });
+    const paint = () => {
+      help.textContent = `${HELP[st.kind] || ''} The TV must be switched on for this step.`;
+      who.textContent = st.shared ? 'You choose who else can use it, under Shared TVs on the TVs page.' : 'Only you can use it.';
+    };
+    const err = h('div', { class: 'err', role: 'alert' });
+    const next = h('button', { class: 'primary', type: 'submit' }, 'Next');
+    box.onsubmit = async (e) => {
+      e.preventDefault(); st.host = ip.value.trim(); err.textContent = '';
+      if (!st.host) { err.textContent = "Enter the TV's IP address"; return ip.focus(); }
+      next.disabled = true; next.textContent = st.kind === 'samsungtv' ? 'Press Allow on the TV…' : 'Contacting the TV…';
+      try {
+        const r = await api('/api/tv/pair/start', { kind: st.kind, host: st.host, shared: st.shared });
+        Object.assign(st, { pair: r.pair, found: r.found || '', hint: r.hint, needsCode: r.code !== false, name: st.name || r.found || d.kinds[st.kind] });
+        step2();
+      } catch (ex) { err.textContent = ex.message; next.disabled = false; next.textContent = 'Next'; }
+    };
+    // TVs the server can see on the home network: tap one and its kind and address are filled in.
+    const seen = h('div', { class: 'field' });
+    const look = async (again) => {
+      if (st.seen && !again) return showSeen();
+      put(seen, h('span', {}, 'TVs on your network'), h('p', { class: 'hint tvseen-wait' }, h('i', { class: 'spin-sm' }), 'Looking for TVs…'));
+      try { st.seen = (await api('/api/tv/discover')).tvs; } catch (ex) { st.seen = []; }
+      if (box.isConnected && !st.pair) showSeen();
+    };
+    const showSeen = () => put(seen, h('span', {}, 'TVs on your network'),
+      st.seen.length ? h('div', { class: 'devices tvseen' }, st.seen.map((t) => h('button', { type: 'button', class: t.host === st.host ? 'on' : '', disabled: t.connected,
+        onclick: () => { st.kind = t.kind; st.host = t.host; st.name = t.name; st.app = ''; step1(); } },
+        h('span', {}, t.name), h('span', { class: 'dim' }, t.connected ? 'Already connected' : `${d.kinds[t.kind]} · ${t.host}`))))
+        : h('p', { class: 'hint' }, 'None found. Make sure the TV is switched on, or type its address below.'),
+      h('button', { type: 'button', class: 'ghost small', onclick: () => look(true) }, 'Look again'));
+    put(box, h('h2', { id: 'tvw-title' }, 'Connect a TV'), steps(1), seen,
+      h('div', { class: 'field' }, h('span', {}, 'What kind of TV is it?'), segmented('Kind of TV', kinds, st.kind, (k) => { st.kind = k; st.app = ''; paint(); })),
+      ME.is_admin ? h('div', { class: 'field' }, h('span', {}, 'Who can use it?'),
+        segmented('Who can use it', [['me', 'Just for me'], ['shared', 'Shared']], st.shared ? 'shared' : 'me', (k) => { st.shared = k === 'shared'; paint(); }), who) : null,
+      h('label', { class: 'field', for: 'tvw-ip' }, h('span', {}, "TV's IP address"), ip), help,
+      err, h('div', { class: 'actions' }, cancel(), next));
+    paint();
+    look();
+    if (!st.host) ip.focus(); else next.focus();
+  };
+  const step2 = () => {
+    const apps = d.apps[st.kind] || [];
+    const code = h('input', { type: 'text', id: 'tvw-code', inputmode: st.kind === 'appletv' ? 'numeric' : 'text', maxlength: 12, autocomplete: 'one-time-code', 'aria-describedby': 'tvw-hint' });
+    const name = h('input', { type: 'text', id: 'tvw-name', value: st.name, maxlength: 60, autocomplete: 'off' });
+    const pick = appPicker(apps, st.app || apps[0]?.id || '');
+    const hint = h('p', { class: 'dim', id: 'tvw-hint' }, st.hint);
+    const err = h('div', { class: 'err', role: 'alert' });
+    const done = h('button', { class: 'primary', type: 'submit' }, 'Connect');
+    const keep = () => { st.name = name.value; st.app = pick.value(); };
+    box.onsubmit = async (e) => {
+      e.preventDefault(); keep(); err.textContent = '';
+      if (st.needsCode && !code.value.trim()) { err.textContent = 'Type the code shown on the TV'; return code.focus(); }
+      done.disabled = true; done.textContent = 'Connecting…';
+      try {
+        const r = await api('/api/tv/pair/finish', { pair: st.pair, code: code.value, name: st.name, app: st.app });
+        if (r.more) {   // an Apple TV asks for a second code: same pairing, new code on screen
+          st.hint = r.hint; hint.textContent = r.hint; code.value = ''; code.focus();
+          done.disabled = false; done.textContent = 'Connect';
+          return;
+        }
+        onDone();
+        if (st.kind !== 'androidtv') return step3(r.tv);   // these TVs can list their apps once connected
+        closeModal(); toast(`${r.tv.name} is connected`);
+      } catch (ex) { err.textContent = ex.message; done.disabled = false; done.textContent = 'Connect'; code.select(); }
+    };
+    put(box, h('h2', { id: 'tvw-title' }, st.needsCode ? 'Type the code' : 'Name this TV'), steps(2), hint,
+      st.found ? h('p', { class: 'connline' }, h('i', { class: 'dot' }), `Found ${st.found}`) : null,
+      st.needsCode ? h('label', { class: 'field', for: 'tvw-code' }, h('span', {}, 'Code on the TV'), code) : null,
+      h('label', { class: 'field', for: 'tvw-name' }, h('span', {}, 'Name'), name),
+      st.kind !== 'androidtv' ? null : h('div', { class: 'field' }, h('span', {}, 'App to open on the TV'), pick.el),
+      err, h('div', { class: 'actions' }, h('button', { type: 'button', class: 'ghost', onclick: () => { keep(); st.pair = null; step1(); } }, 'Start again'), done));
+    (st.needsCode ? code : name).focus();
+  };
+  const step3 = async (tv) => {
+    const title = h('h2', { id: 'tvw-title' }, 'Choose the app');
+    box.onsubmit = (e) => e.preventDefault();
+    put(box, title, h('p', { class: 'hint tvseen-wait' }, h('i', { class: 'spin-sm' }), `${tv.name} is connected. Reading its apps…`));
+    const known = new Set((d.apps[st.kind] || []).map((a) => a.id));
+    let apps = d.apps[st.kind] || [];
+    try { const r = await api(`/api/tv/${tv.id}/apps`); if (r.apps.length) apps = r.apps; } catch (ex) { /* keep the known ones */ }
+    if (!box.isConnected) return;
+    // Apps that can be told what to play come first and say so.
+    const list = [...apps.filter((a) => known.has(a.id)).map((a) => ({ id: a.id, name: `${a.name} (can start titles)` })), ...apps.filter((a) => !known.has(a.id))];
+    const pick = appPicker(list, list[0]?.id || '');
+    const err = h('div', { class: 'err', role: 'alert' });
+    const done = h('button', { class: 'primary', type: 'submit' }, 'Done');
+    box.onsubmit = async (e) => {
+      e.preventDefault(); err.textContent = ''; done.disabled = true;
+      try { await api(`/api/tv/${tv.id}/update`, { app: pick.value() }); closeModal(); toast(`${tv.name} is connected`); onDone(); }
+      catch (ex) { err.textContent = ex.message; done.disabled = false; }
+    };
+    put(box, title, h('p', { class: 'dim' }, `Which app should open on ${tv.name}?`),
+      h('div', { class: 'field' }, h('span', {}, 'App to open on the TV'), pick.el),
+      h('p', { class: 'hint' }, 'Apps marked "can start titles" begin playing what you chose. With any other app, SwiftRecs switches the TV on, opens the app and works as its remote, and you pick the title on the TV.'),
+      err, h('div', { class: 'actions' }, done));
+  };
+  openModal(box);
+  step1();
+}
+
+// Admins: who may use each shared TV.
+function sharedTVsCard(adm) {
+  const note = adm.personal ? ` People have also connected ${adm.personal} TV${adm.personal === 1 ? '' : 's'} of their own, which only they can use.` : '';
+  return cardBox('Shared TVs', `Choose who can use each shared TV. Each person still has to switch it on for themselves on their TVs page.${note}`,
+    adm.tvs.length ? adm.tvs.map((tv) => {
+      const have = new Map(tv.access.map((a) => [a.user_id, a.enabled]));
+      const boxes = adm.people.map((p) => {
+        const cb = h('input', { type: 'checkbox', checked: have.has(p.id), 'aria-label': `${p.name} can use ${tv.name}` });
+        return [p.id, cb, h('label', { class: 'listrow pick' }, cb, h('span', { class: 'grow' }, h('b', {}, p.name),
+          have.has(p.id) ? h('small', {}, have.get(p.id) ? 'Switched on' : 'Not switched on yet') : null))];
+      });
+      const save = h('button', { onclick: async () => {
+        save.disabled = true;
+        try { await api(`/api/admin/tv/${encodeURIComponent(tv.id)}/access`, { users: boxes.filter(([, cb]) => cb.checked).map(([id]) => id) }); toast(`Saved who can use ${tv.name}`); }
+        catch (ex) { toast(ex.message, 5000); }
+        save.disabled = false;
+      } }, 'Save');
+      return h('div', { class: 'sharedtv' }, h('div', { class: 'inline' }, h('b', {}, tv.name), tv.kind_name),
+        h('div', { class: 'list' }, boxes.map((b) => b[2])), h('div', { class: 'actions' }, save));
+    }) : h('p', { class: 'hint' }, 'No shared TVs yet. To share one, choose "Shared" when you connect it.'));
+}
+
+// Access tokens let Home Assistant see and control this person's TVs.
+function tokensCard(tokens) {
+  const list = h('div', {}), shown = h('div', {});
+  const reload = async () => { try { paintList((await api('/api/tokens')).tokens); } catch (ex) { toast(ex.message, 5000); } };
+  const paintList = (toks) => put(list, toks.length ? h('div', { class: 'list' }, toks.map((t) => h('div', { class: 'listrow' },
+    h('span', { class: 'grow' }, h('b', {}, t.name), h('small', {}, `Created ${day(t.created)} · ${t.last_used ? 'last used ' + dayTime(t.last_used) : 'not used yet'}`)),
+    h('button', { class: 'ghost', onclick: async () => {
+      if (!await confirmBox(`Delete "${t.name}"?`, 'Anything using this token, such as Home Assistant, stops working until you give it a new one.', 'Delete token')) return;
+      try { await api('/api/tokens/delete', { id: t.id }); toast('Token deleted'); put(shown); reload(); } catch (ex) { toast(ex.message, 5000); }
+    } }, 'Delete')))) : h('p', { class: 'hint' }, 'No tokens yet.'));
+  paintList(tokens);
+  const name = h('input', { type: 'text', value: 'Home Assistant', maxlength: 60, 'aria-label': 'Token name', autocomplete: 'off' });
+  const create = h('button', { class: 'primary', type: 'submit' }, 'Create token');
+  const form = h('form', { class: 'copyline plain', onsubmit: async (e) => {
+    e.preventDefault(); create.disabled = true;
+    try {
+      const r = await api('/api/tokens', { name: name.value.trim() || 'Home Assistant' });
+      const value = h('input', { type: 'text', readonly: true, value: r.token, 'aria-label': 'Your new token', onclick: (ev) => ev.target.select() });
+      const copy = h('button', { type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(r.token); toast('Token copied'); } catch { value.select(); } } }, 'Copy');
+      put(shown, h('div', { class: 'moodnote tokenbox', role: 'status' }, h('b', {}, 'Copy this token now. It will not be shown again.'),
+        h('div', { class: 'copyline' }, value, copy),
+        h('p', { class: 'hint' }, 'Paste it into Home Assistant. If you lose it, delete it here and create a new one.')));
+      reload();
+    } catch (ex) { toast(ex.message, 5000); }
+    create.disabled = false;
+  } }, name, create);
+  return cardBox('Home Assistant', 'Home Assistant can show your TVs and what is playing, and control them, using an access token. A token works like a password for these controls, so keep it private.',
+    list, form, shown,
+    h('p', { class: 'hint' }, 'Setup steps are in ', h('a', { class: 'link', href: 'https://github.com/daivikpatel9/SwiftRecs/blob/main/docs/HOME-ASSISTANT.md', target: '_blank', rel: 'noopener' }, 'docs/HOME-ASSISTANT.md on GitHub'), '.'));
+}
+
+// Follows a "play on this TV" job until it ends, passing each stage's label to onStage. Returns the last answer.
+async function tvJobWait(job, onStage) {
+  let r = null;
+  for (let i = 0, misses = 0; i < 150 && ME; i++) {   // a cold TV can take about a minute
+    await new Promise((res) => setTimeout(res, i < 20 ? 500 : 1000));   // quick at first: a TV that is on answers in a second or two
+    try { r = await api(`/api/tv/job/${encodeURIComponent(job)}`); misses = 0; } catch (ex) { if (++misses > 4) throw ex; continue; }
+    if (r.finished) break;
+    onStage(r.label);
+  }
+  return r;
+}
+
+// One connected TV under "Play on…": wake it, open the app and start the title, with live progress.
+// Below it, any other player app already open on that TV, as a smaller option that plays there straight away.
+// With `resume` (progress worth carrying on from), the main action says where it resumes and "Play from beginning" sits under it.
+function tvPlayRow(t, tv, resume = null) {
+  const msg = h('p', { class: 'err', role: 'alert', hidden: true });
+  // When a play does not go through (or the app cannot be told what to play), the TV's remote appears here, so the
+  // person can finish the job by hand without fetching the real one.
+  const rescue = h('div', { class: 'tvrescue' });
+  const remote = () => put(rescue, h('p', { class: 'dim' }, `Use ${tv.name} from here:`), tvControls(tv.id));
+  const remoteLink = () => put(rescue, h('a', { class: 'link', href: '#/remote' }, `Open the remote for ${tv.name}`));
+  let busy = false;
+  const option = (cls, label, idle, extra) => {
+    const state = h('span', { class: 'dim' }, idle);
+    const b = h('button', { class: cls, onclick: async () => {
+      if (busy) return;
+      busy = true; b.setAttribute('aria-busy', 'true'); msg.hidden = true; put(rescue);
+      put(state, h('i', { class: 'spin-sm' }), 'Starting…');
+      let r = null;
+      try {
+        const { job } = await api(tvPath(tv.id, 'play'), { type: t.type, id: t.id, ...extra });
+        r = await tvJobWait(job, (label) => put(state, h('i', { class: 'spin-sm' }), label));
+        const byHand = /cannot be told/.test(r?.message || '');
+        if (r?.ok) { put(state, byHand ? 'App opened' : 'Playing'); toast(r.message || `Playing on ${tv.name}`, 5000); npSoon(); if (byHand) remote(); else remoteLink(); }
+        else { put(state, r?.finished ? r.label : 'Could not play'); msg.textContent = r?.message || 'The TV took too long to answer. Try again.'; msg.hidden = false; remote(); }
+      } catch (ex) { put(state, 'Could not play'); msg.textContent = ex.message; msg.hidden = false; remote(); }
+      busy = false; b.removeAttribute('aria-busy');
+    } }, label, state);
+    return b;
+  };
+  const main = option('', h('span', {}, `${tv.name} · ${tv.kind_name}`), resume ? `Resumes at ${resumeAt(resume)}` : 'Wake and play', {});
+  const fromStart = resume ? option('ghost tvother', h('span', {}, 'Play from beginning'), '', { from_start: true }) : null;
+  const others = (tv.others || []).map((o) => option('ghost tvother',
+    h('span', {}, `Use ${o.client || 'another app'} (open now)`, o.mine ? null : h('small', { class: 'dim' }, ` signed in as ${o.user || 'someone else'}`)),
+    resume ? 'Resume' : 'Play', { session: o.session }));
+  return h('div', { class: 'tvplay' }, main, fromStart, ...others, msg, rescue);
+}
+
+async function tvCommand(id, command) {
+  try { return await api(tvPath(id, 'command'), { command }); } catch (ex) { toast(ex.message, 5000); return null; }
+}
+// Play/pause, skip and stop as key presses on the TV itself. For apps that never tell Remux what they are playing,
+// so the full player never appears for them.
+function tvMediaKeys(id) {
+  const b = (command, label, d, cls = '') => h('button', { class: 'rbtn ' + cls, 'aria-label': label, title: label, onclick: () => tvCommand(id, command) }, icon(d));
+  return h('div', { class: 'transport tvmedia', role: 'group', 'aria-label': 'Playback' },
+    b('rewind', 'Rewind', IC.rewind), b('play_pause', 'Play or pause', IC.play, 'primary'), b('forward', 'Fast forward', IC.forward), b('stop', 'Stop', IC.stop));
+}
+// Power, arrows, OK, Back and Home for one TV.
+function tvControls(id, after) {
+  const send = async (command) => { const r = await tvCommand(id, command); if (r && after) after(command); };
+  const b = (command, label, d, cls = '') => h('button', { class: 'rbtn ' + cls, 'aria-label': label, title: label, onclick: () => send(command) }, icon(d));
+  return h('div', { class: 'tvctl' },
+    h('div', { class: 'tvside' }, b('power', 'Power', IC.power)),
+    h('div', { class: 'dpad', role: 'group', 'aria-label': 'Arrows' }, b('up', 'Up', IC.up, 'up'), b('left', 'Left', IC.left, 'left'),
+      h('button', { class: 'rbtn ok', 'aria-label': 'OK', onclick: () => send('select') }, 'OK'), b('right', 'Right', IC.right, 'right'), b('down', 'Down', IC.down, 'down')),
+    h('div', { class: 'tvside' }, b('back', 'Back', IC.back), b('home', 'Home', IC.home)));
+}
+
+// ------------------------------------------------------------------ now playing
+// What the person's devices are playing. Polled every 5 seconds while the tab is visible; progress moves on locally in between.
+const NP = { list: [], pick: null, timer: null, tick: null, soon: null, el: null, onupdate: null };
+const clock = (s) => { s = Math.max(0, Math.round(s || 0)); const hr = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = String(s % 60).padStart(2, '0');
+  return hr ? `${hr}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`; };
+const npPos = (p) => (p.paused || !p._at ? p.position || 0 : Math.min(p.duration || Infinity, (p.position || 0) + (Date.now() - p._at) / 1000));
+const npEpisode = (p) => (p.season != null && p.episode != null ? `S${p.season} E${p.episode}` : null);
+const npTitle = (p) => (p.series ? [p.series, npEpisode(p), p.title].filter(Boolean).join(' · ') : p.title);
+const npCurrent = () => NP.list.find((p) => p.session === NP.pick) || NP.list[0] || null;
+function npSet(list) {
+  const now = Date.now();
+  NP.list = (list || []).map((p) => ({ ...p, _at: now }));
+  npPaint();
+}
+async function npPoll() {
+  if (!ME) return npStop();
+  if (document.visibilityState !== 'visible') return;
+  try { npSet((await api('/api/nowplaying')).playing); } catch { /* Remux unreachable: keep what is shown, try again next time */ }
+}
+function npStart() {
+  if (!ME || NP.timer || document.visibilityState !== 'visible') return;
+  npPoll(); NP.timer = setInterval(npPoll, 5000);
+}
+function npStop() {
+  clearInterval(NP.timer); clearTimeout(NP.soon); NP.timer = null; NP.list = []; npPaint();
+}
+const npSoon = () => { clearTimeout(NP.soon); NP.soon = setTimeout(npPoll, 1500); };   // look again shortly after a command
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') npStart();
+  else { clearInterval(NP.timer); NP.timer = null; }
+});
+function npPaint() {
+  npBar().paint();
+  if (NP.onupdate) NP.onupdate();
+  const moving = NP.list.some((p) => !p.paused);
+  if (moving && !NP.tick) NP.tick = setInterval(() => { NP.el?.progress(); if (NP.onupdate) NP.onupdate(); }, 1000);
+  if (!moving && NP.tick) { clearInterval(NP.tick); NP.tick = null; }
+}
+// Sends a playback command. Pause, play and skips show at once and are put back if the device refuses.
+async function npSend(p, command, value) {
+  if (!p) return;
+  const snap = { position: npPos(p), paused: p.paused };
+  const now = Date.now();
+  if (command === 'play_pause') { command = p.paused ? 'play' : 'pause'; Object.assign(p, { position: snap.position, _at: now, paused: !p.paused }); }
+  if (command === 'forward' || command === 'rewind') Object.assign(p, { position: Math.max(0, Math.min(p.duration || Infinity, snap.position + (command === 'forward' ? 30 : -10))), _at: now });
+  if (command === 'seek') Object.assign(p, { position: value, _at: now });
+  if (command === 'mute') p.muted = !p.muted;
+  npPaint();
+  try { await api('/api/nowplaying/command', value === undefined ? { session: p.session, command } : { session: p.session, command, value }); }
+  catch (ex) {
+    Object.assign(p, { position: snap.position, paused: snap.paused, _at: Date.now() }); if (command === 'mute') p.muted = !p.muted;
+    npPaint(); toast(ex.message, 5000);
+  }
+  npSoon();
+}
+// The compact bar: above the tab bar on phones, at the bottom of the window on wider screens. Tapping it opens the remote.
+function npBar() {
+  if (NP.el) return NP.el;
+  const thumb = h('span', { class: 'npthumb' });
+  const title = h('b', {}), sub = h('small', {});
+  const line = h('i', {});
+  const play = h('button', { class: 'ghost iconbtn', onclick: () => npSend(npCurrent(), 'play_pause') });
+  const fwd = h('button', { class: 'ghost iconbtn npskip', 'aria-label': 'Forward 30 seconds', title: 'Forward 30 seconds', onclick: () => npSend(npCurrent(), 'forward') }, icon(IC.forward), h('small', {}, '30'));
+  const open = clickable(h('div', { class: 'npmain', onclick: () => { const p = npCurrent(); if (p) go('#/remote/' + encodeURIComponent(p.session)); } }, thumb, h('span', { class: 'grow' }, title, sub)), 'Open the remote');
+  const el = h('div', { class: 'npbar', role: 'region', 'aria-label': 'Now playing', hidden: true }, open, play, fwd, h('span', { class: 'npline' }, line));
+  el.progress = () => { const p = npCurrent(); line.style.width = p && p.duration ? `${Math.min(100, (npPos(p) / p.duration) * 100)}%` : '0'; };
+  el.paint = () => {
+    const p = npCurrent();
+    const show = !!(ME && p && HEAD && HEAD.head.isConnected && !(location.hash || '').startsWith('#/remote'));
+    el.hidden = !show; document.body.classList.toggle('hasnp', show);
+    if (!show) return;
+    if (thumb.dataset.p !== (p.poster || '')) { thumb.dataset.p = p.poster || ''; put(thumb, p.poster ? h('img', { src: IMG + 'w92' + p.poster, alt: '' }) : icon(IC.tv)); }
+    title.textContent = npTitle(p); title.title = npTitle(p);
+    sub.textContent = p.device + (NP.list.length > 1 ? ` · ${NP.list.length - 1} more playing` : '');
+    if (play.dataset.paused !== String(p.paused)) {
+      play.dataset.paused = String(p.paused); put(play, icon(p.paused ? IC.play : IC.pause));
+      play.setAttribute('aria-label', p.paused ? 'Play' : 'Pause'); play.title = p.paused ? 'Play' : 'Pause';
+    }
+    el.progress();
+  };
+  document.body.append(el);
+  NP.el = el;
+  return el;
+}
+
+// ------------------------------------------------------------------ remote
+async function viewRemote(want) {
+  const root = h('div', { class: 'pad remotepage' }, spinner());
+  shell(root);
+  if (want) NP.pick = want;
+  try { npSet((await api('/api/nowplaying')).playing); } catch { /* fall back to the TVs below */ }
+  let key = null, player = null;
+  const paint = (force) => {
+    if (!root.isConnected) { if (NP.onupdate === onUpdate) NP.onupdate = null; return; }
+    const cur = npCurrent();
+    const k = cur ? NP.list.map((p) => p.session).join('|') + '#' + cur.session : 'none';
+    if (!force && k === key) return player?.update();
+    if (player?.dragging()) return;   // never pull the slider out from under a finger
+    key = k; player = null;
+    if (!cur) return remoteTVs(root, () => key === 'none' && root.isConnected);
+    if (NP.pick !== cur.session) NP.pick = cur.session;
+    player = remotePlayer(cur.session);
+    put(root, NP.list.length > 1 ? segmented('Choose a device', NP.list.map((p) => [p.session, p.device || 'Device']), cur.session, (s) => {
+      NP.pick = s; history.replaceState(null, '', '#/remote/' + encodeURIComponent(s)); paint(true); }) : null, player, remoteReopens(cur.tv));
+    player.update();
+  };
+  const onUpdate = () => paint();
+  NP.onupdate = onUpdate;
+  paint(true);
+}
+
+function remotePlayer(session) {
+  const cur = () => NP.list.find((p) => p.session === session);
+  const p0 = cur();
+  const poster = h('div', { class: 'bigposter' });
+  const title = h('h1', {}), sub = h('p', { class: 'dim' }), where = h('p', { class: 'hint' }), link = h('span', {});
+  const slider = h('input', { type: 'range', min: 0, max: 1, step: 1, value: 0, 'aria-label': 'Position' });
+  const elapsed = h('span', {}), left = h('span', {});
+  let dragging = false;
+  const times = (pos, dur) => { slider.style.setProperty('--pct', dur ? `${Math.min(100, (pos / dur) * 100)}%` : '0%'); elapsed.textContent = clock(pos); left.textContent = dur ? '-' + clock(dur - pos) : ''; slider.setAttribute('aria-valuetext', `${clock(pos)} of ${clock(dur)}`); };
+  slider.addEventListener('input', () => { dragging = true; times(+slider.value, cur()?.duration || 0); });
+  slider.addEventListener('change', () => { dragging = false; npSend(cur(), 'seek', Math.round(+slider.value)); });
+  const btn = (command, label, d, cls = '', extra = null) => h('button', { class: 'rbtn ' + cls, 'aria-label': label, title: label, onclick: () => npSend(cur(), command) }, icon(d), extra);
+  const play = h('button', { class: 'rbtn big primary', onclick: () => npSend(cur(), 'play_pause') });
+  const mute = btn('mute', 'Mute', IC.mute);
+  const vol = h('span', { class: 'hint' });
+  const el = h('section', { class: 'remote' },
+    poster, h('div', { class: 'remotetitle' }, title, sub, where, link),
+    h('div', { class: 'seek' }, slider, h('div', { class: 'times' }, elapsed, left)),
+    h('div', { class: 'transport' }, btn('rewind', 'Back 10 seconds', IC.rewind, '', h('small', {}, '10')), play, btn('forward', 'Forward 30 seconds', IC.forward, '', h('small', {}, '30'))),
+    h('div', { class: 'transport' }, btn('previous', 'Previous', IC.prev), btn('stop', 'Stop', IC.stop), btn('next', 'Next', IC.next)),
+    h('div', { class: 'transport' }, btn('volume_down', 'Volume down', IC.voldown), mute, btn('volume_up', 'Volume up', IC.volup)), vol,
+    p0?.tv ? h('section', { class: 'statcard tvremote' }, h('header', {}, h('h3', {}, 'TV remote')), tvControls(p0.tv),
+      h('div', { class: 'actions' }, tvRestartButton({ id: p0.tv, name: p0.device }, true), tvRestartButton({ id: p0.tv, name: p0.device }))) : null);
+  el.dragging = () => dragging;
+  el.update = () => {
+    const p = cur();
+    if (!p) return;
+    if (poster.dataset.p !== (p.poster || '')) { poster.dataset.p = p.poster || ''; put(poster, p.poster ? h('img', { src: IMG + 'w342' + p.poster, alt: '' }) : icon(IC.tv)); }
+    title.textContent = p.series || p.title;
+    sub.textContent = p.series ? [npEpisode(p), p.title].filter(Boolean).join(' · ') : '';
+    sub.hidden = !p.series;
+    where.textContent = p.device ? `On ${p.device}` : '';
+    const href = p.type && p.id ? `#/title/${p.type}/${p.id}` : '';
+    if (link.dataset.href !== href) { link.dataset.href = href; put(link, href ? h('a', { class: 'link', href }, 'Open title page') : null); }
+    const pos = npPos(p);
+    if (!dragging) { slider.max = Math.max(1, p.duration || 0); slider.value = Math.round(pos); times(pos, p.duration); }
+    slider.disabled = !p.duration;
+    if (play.dataset.paused !== String(p.paused)) {
+      play.dataset.paused = String(p.paused); put(play, icon(p.paused ? IC.play : IC.pause));
+      play.setAttribute('aria-label', p.paused ? 'Play' : 'Pause'); play.title = p.paused ? 'Play' : 'Pause';
+    }
+    mute.classList.toggle('on', !!p.muted); mute.setAttribute('aria-pressed', String(!!p.muted));
+    vol.textContent = p.muted ? 'Muted' : p.volume != null ? `Volume ${p.volume}%` : '';
+  };
+  return el;
+}
+
+// What a TV was last playing before the app was left: one button puts it back on, a little before where it stopped.
+function tvReopenRow(tv, last, slot) {
+  const name = last.series ? [last.series, npEpisode(last)].filter(Boolean).join(' · ') : last.title;
+  const stopped = `Stopped at ${clock(last.position)}`;
+  const sub = h('small', {}, stopped);
+  const msg = h('p', { class: 'err', role: 'alert', hidden: true });
+  const b = h('button', { class: 'primary', onclick: async () => {
+    if (slot.dataset.busy) return;
+    slot.dataset.busy = '1'; b.disabled = true; b.setAttribute('aria-busy', 'true'); msg.hidden = true;
+    put(sub, h('i', { class: 'spin-sm' }), 'Starting…');
+    try {
+      const { job } = await api(tvPath(tv.id, 'reopen'), {});
+      const r = await tvJobWait(job, (label) => put(sub, h('i', { class: 'spin-sm' }), label));
+      if (r?.ok) { put(sub, 'Playing'); toast(r.message || `Playing on ${tv.name}`, 5000); npSoon(); }
+      else { put(sub, stopped); msg.textContent = r?.message || 'The TV took too long to answer. Try again.'; msg.hidden = false; }
+    } catch (ex) { put(sub, stopped); msg.textContent = ex.message; msg.hidden = false; }
+    delete slot.dataset.busy; b.disabled = false; b.removeAttribute('aria-busy');
+  } }, 'Reopen stream');
+  return h('div', { class: 'reopen' }, h('span', { class: 'grow' }, h('b', { title: name }, name), sub), b, msg);
+}
+
+// "Restart app": close the TV's app, open it again and carry on where it was. For when the app stops responding.
+function tvRestartButton(tv, stream) {
+  const path = stream ? 'reopen' : 'restart';
+  const b = h('button', { title: stream ? 'Load the stream again from where it is now' : 'Close the app on the TV, open it again and carry on where you were', onclick: async () => {
+    if (b.disabled) return;
+    const label = b.textContent;
+    b.disabled = true; b.setAttribute('aria-busy', 'true');
+    try {
+      const { job } = await api(tvPath(tv.id, path), {});
+      const r = await tvJobWait(job, (l) => { b.textContent = l + '…'; });
+      toast(r?.ok ? (r.message || (stream ? 'The stream was restarted' : 'The app was restarted')) : (r?.message || 'The TV took too long to answer. Try again.'), 6000);
+      npSoon();
+    } catch (ex) { toast(ex.message, 6000); }
+    b.textContent = label; b.disabled = false; b.removeAttribute('aria-busy');
+  } }, stream ? 'Restart stream' : 'Restart app');
+  return b;
+}
+
+// Under the player: "Reopen stream" for any TV that is not playing but has something to go back to, so the button is
+// there even while another device is playing.
+function remoteReopens(playingTv) {
+  const box = h('div', { class: 'reopens' });
+  api('/api/tv/states').then((r) => {
+    if (!box.isConnected) return;
+    // Every other connected TV keeps its own remote here, whether or not its app says what it is playing.
+    put(box, (r.tvs || []).filter((s) => s.id !== playingTv).map((s) => {
+      const slot = h('div', {});
+      if (s.last) put(slot, tvReopenRow(s, s.last, slot));
+      return h('section', { class: 'statcard tvremote' }, h('header', {}, h('h3', {}, s.name), h('span', {}, s.on === false ? 'Off' : 'On')), slot,
+        tvControls(s.id), tvMediaKeys(s.id),
+        h('div', { class: 'actions' }, h('button', { onclick: async (e) => { const b = e.currentTarget; b.disabled = true; if (await tvCommand(s.id, 'open_app')) toast(`Opening the app on ${s.name}`); b.disabled = false; } }, 'Open app'), tvRestartButton(s)));
+    }));
+  }).catch(() => { /* the player above still works */ });
+  return box;
+}
+
+// Nothing playing: the person's TVs as plain remotes, with their state filled in once the TVs answer.
+async function remoteTVs(root, current) {
+  put(root, spinner());
+  let tvs = [];
+  try { tvs = (await api('/api/tv')).tvs.filter((tv) => tv.enabled); } catch { /* shown as no TVs */ }
+  if (!current()) return;
+  if (!tvs.length) return put(root, h('h1', { class: 'pagetitle' }, 'Remote'),
+    empty('Nothing is playing', 'When something plays on one of your devices, you can pause it, skip and change the volume here.'),
+    h('div', { class: 'centerline' }, h('a', { class: 'link', href: '#/tvs' }, 'Connect a TV to use this page as its remote')));
+  const rows = new Map(), slots = new Map();
+  const paintState = (s) => {
+    const r = rows.get(s.id); if (!r) return;
+    const text = s.state === 'playing' || s.state === 'paused' ? `${s.state === 'playing' ? 'Playing' : 'Paused'}${s.title ? ': ' + (s.series || s.title) : ''}`
+      : s.state === 'idle' ? 'On' : s.state === 'off' ? 'Off' : s.error || 'Not answering';
+    put(r, h('i', { class: 'dot' + (s.on ? '' : ' off') }), text);
+    const slot = slots.get(s.id);
+    if (slot && !slot.dataset.busy) put(slot, s.last ? tvReopenRow(s, s.last, slot) : null);
+  };
+  const refresh = (id) => setTimeout(async () => { try { paintState(await api(tvPath(id, 'state'))); } catch { /* keep the last state */ } }, 4000);
+  put(root, h('h1', { class: 'pagetitle' }, 'Remote'), h('p', { class: 'dim' }, 'Nothing is playing right now. You can still use your TVs from here.'),
+    tvs.map((tv) => {
+      const state = h('p', { class: 'connline' }, h('i', { class: 'spin-sm' }), 'Checking…');
+      const slot = h('div', {});
+      rows.set(tv.id, state); slots.set(tv.id, slot);
+      return h('section', { class: 'statcard tvremote' }, h('header', {}, h('h3', {}, tv.name), h('span', {}, tv.kind_name)), state, slot,
+        tvControls(tv.id, (c) => { if (c === 'power') refresh(tv.id); }), tvMediaKeys(tv.id),
+        h('div', { class: 'actions' }, h('button', { onclick: async (e) => { const b = e.currentTarget; b.disabled = true; if (await tvCommand(tv.id, 'open_app')) toast(`Opening the app on ${tv.name}`); b.disabled = false; } }, 'Open app'), tvRestartButton(tv)));
+    }));
+  try { (await api('/api/tv/states')).tvs.forEach(paintState); }
+  catch (ex) { rows.forEach((r) => put(r, h('i', { class: 'dot off' }), ex.message)); }
+}
+
 // ------------------------------------------------------------------ router + boot
 function route(force) {
   if (!ME) return;
@@ -1606,6 +2301,8 @@ function route(force) {
   if (page === 'admin') return viewAdmin();
   if (page === 'profile') return viewProfile();
   if (page === 'preferences') return viewPreferences();
+  if (page === 'tvs') return viewTVs();
+  if (page === 'remote') { let s = null; try { s = a ? decodeURIComponent(a) : null; } catch { s = a; } return viewRemote(s); }
   if (page === 'title' && a && b) return viewTitle(a, b);
   if (page === 'search' && a) return viewSearch(decodeURIComponent(a));
   viewHome('foryou');
@@ -1613,6 +2310,7 @@ function route(force) {
 window.addEventListener('hashchange', () => route());
 async function start() {
   try { ME = await api('/api/me'); } catch { return; }
+  npStart();
   // People with no history and no answers yet go through the taste setup first.
   if (!ME.onboarded && ME.signals < 5) viewOnboarding(1); else route();
 }

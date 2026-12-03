@@ -39,6 +39,7 @@ Posters and photos shown are supplied by TMDB.
 - [Features](#features)
 - [How recommendations work](#how-recommendations-work)
 - [Dubbed titles](#dubbed-titles)
+- [Connected TVs and remote](#connected-tvs-and-remote)
 - [How SwiftRecs talks to Remux](#how-swiftrecs-talks-to-remux)
 - [Install](#install)
 - [Updating, data and backup](#updating-data-and-backup)
@@ -124,6 +125,8 @@ and **Not for me**.
 - **Play on...** lists your Remux devices that accept remote control and starts the title there.
   For a series it starts on the episode after the one you said you are up to, otherwise on Remux's next-up
   episode or the first unwatched one.
+- **Connected TVs.** Pair an Android TV or Apple TV once, and "Play on..." can switch it on, open the media app
+  and start the title without the TV remote. See [Connected TVs and remote](#connected-tvs-and-remote).
 - **Open in Jellyfin** makes sure Remux knows the title and opens its page in the Jellyfin web player that Remux
   serves. **Open in Remux** does the same in Remux's own web player, and **Open in Moonfin** opens it in the Moonfin
   app on the same device. Admins choose which of the three are shown.
@@ -398,6 +401,65 @@ language with where it was seen.
 a guess can be wrong. SwiftRecs does not choose the audio track: Remux does. Set your preferred audio language
 in your Remux user settings (playback / audio language preference) so the dub you want plays.
 
+## Connected TVs and remote
+
+"Play on..." normally needs the app on the TV to be open already. A connected TV removes that step.
+
+**How well tested.** Apple TV has been tested on a real device. Android TV has been tested on an NVIDIA Shield with
+network debugging switched on (connecting, opening apps, one-tap play with JellyWatch and Wholphin), but far less
+than Apple TV, and opening apps without network debugging is untested: Android TV is experimental for now. Samsung
+TV is not offered yet.
+
+**Connecting.** Under Me, TVs, choose Connect a TV. SwiftRecs looks for Android TVs and Apple TVs
+on your network and lists them; pick one, or type its IP address. The TV shows a code to type
+into SwiftRecs (an Apple TV shows two, one after the other). SwiftRecs then knows how to reach that TV and which app to open on it.
+
+**Playing.** Choose the TV under "Play on...". SwiftRecs switches it on if needed, opens the app, waits for the
+app to appear in Remux and starts the title. From a TV that is off this takes roughly 10 to 30 seconds, and the
+page shows each step. The first time, it also learns which Remux device the TV is.
+
+**Personal and shared.** A TV you connect is yours alone. An admin can instead connect a TV to share and choose
+who may use it. A shared TV never appears for someone by itself: each person switches it on under Me, TVs, and
+can switch it off again. Whatever plays on a shared TV counts as watched for the account the TV's app is signed
+in to, exactly as if it had been started with the TV remote.
+
+**Whose account.** Playback always uses whichever account the app on the TV is signed in to: Remux cannot switch
+the user on the TV. When that is someone else, SwiftRecs says so ("Playing on Living room as Ann"). If another
+player app is already open on the same TV, "Play on..." also offers it ("Use Moonfin (open now)"). On an Apple TV
+with several people set up, each person chooses their own profile under Me, TVs, Apple TV profile, and SwiftRecs
+picks it when it wakes the TV, so it does not stop on the who-is-watching screen.
+
+**Now playing and remote.** While something plays on one of your devices, a bar shows it with pause and skip.
+The remote screen adds a seek bar, next and previous, stop and volume. For a connected TV it also has a power
+button, arrows, back and home, and works when nothing is playing.
+
+**Home Assistant.** Create an access token under Me, TVs and Home Assistant can read each TV's state and what
+it is playing, and send any remote command, including "play this title on that TV". See
+[docs/HOME-ASSISTANT.md](docs/HOME-ASSISTANT.md).
+
+What to expect:
+
+- **Android TV and Google TV** use the same remote protocol as the Google TV phone app. Fire TV is not supported.
+  Waking works when the TV keeps its network on in standby; some sets need a setting for that ("Screenless
+  service" on TCL, "Remote start" on Sony; on an NVIDIA Shield turn off both options under Remotes and
+  accessories, Simplified wake buttons).
+- **Opening an app on Android TV.** Since a Play Store update in August 2026, Android TVs refuse "open this app by
+  name" from any remote. Without extra setup SwiftRecs uses the app's own link (Moonfin, Streamyfin) or opens the
+  app's Play Store page and presses OK on Open. For a direct, more reliable launch, switch on "Open apps with
+  network debugging" for that TV: on the TV open Settings, Device Preferences, About, press Build seven times,
+  then switch on Network debugging under Developer options, and approve the prompt. Use it only on a home
+  network you trust.
+- **JellyWatch and Wholphin** (Android TV) need network debugging switched on for that TV. JellyWatch is started
+  fresh each time and its highlighted profile, the last one used, is picked. Wholphin is opened directly on the
+  title as the person who pressed play, provided they are signed in to Wholphin on that TV and their profile has no
+  PIN.
+- **Apple TV** needs Settings, AirPlay and HomeKit, Allow Access set to "Anyone on the Same Network" if no code
+  appears.
+- **The app on the TV must accept play commands.** Jellyfin for Android TV, Moonfin and Streamyfin do.
+  Swiftfin, Infuse and Rivulet do not: SwiftRecs can still switch the TV on, open the app and act as the remote.
+- The container reaches TVs by IP address over the normal bridge network. Give each TV a fixed address in your
+  router so it does not change.
+
 ## How SwiftRecs talks to Remux
 
 SwiftRecs uses Remux's Jellyfin-compatible API.
@@ -422,6 +484,10 @@ the Catalogs page and device lists are read live with the signed-in person's own
 devices only, whatever their role), sends a "play now" command through the sessions API, and then
 watches the session for about 12 seconds to confirm that playback really started, because Remux accepts the
 command even when the device is not listening.
+
+**Playback control.** The now-playing bar and remote send pause, seek, next, stop and volume commands through
+the same sessions API. People can control only their own devices and the connected TVs they have switched on.
+Nothing is stored in Remux by any of this.
 
 **Optional webhook.** For immediate updates, add a webhook in the Remux dashboard for the `PlaybackStop` and
 `UserDataSaved` events, sending all properties as JSON, to:
@@ -574,6 +640,8 @@ There is no analytics or telemetry in the code.
 
 - **Remote play to a real device has not been verified end to end.** The play command and its confirmation
   check are implemented, but have not been confirmed on a physical TV or phone app.
+- **Connected TVs are new and tested against stand-ins, not yet against real hardware.** Pairing, waking and
+  app launch rely on the `androidtvremote2` and `pyatv` libraries; behaviour differs between TV models.
 - **The container has been built but mainly exercised as a plain Python process** during development.
 - **The phone layout is checked in a desktop browser emulating a phone, not on real devices.** It has a
   bottom tab bar and can be added to the home screen as a full-screen app; offline use and notifications are
@@ -652,6 +720,9 @@ SwiftRecs stands on other people's work:
   and anyone reusing the model file is bound by the same terms.
 - **EASE** (Harald Steck, 2019, *Embarrassingly Shallow Autoencoders for Sparse Data*) and its side-information
   variant (Jeunen, Van Balen and Goethals, 2020): the method behind the film model.
+- **[androidtvremote2](https://github.com/tronikos/androidtvremote2)** by tronikos (Apache-2.0),
+  **[pyatv](https://pyatv.dev)** by Pierre Ståhl (MIT) and **[adb-shell](https://github.com/JeffLIrion/adb_shell)**
+  by Jeff Irion (Apache-2.0): the libraries that pair with and control Android TV and Apple TV devices.
 - **[MyDubList](https://mydublist.com)** ([GitHub](https://github.com/Joelis57/MyDubList)): dub data © MyDubList -
   https://mydublist.com - ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). SwiftRecs reads the English
   and Hindi lists and changes them only by matching them to TMDB titles. Wrong dub? Report it at

@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 
 import httpx
 
-from . import audio, config, db, engine, extras, importers, remux, settings, sync, tmdb
+from . import audio, config, db, engine, extras, importers, remux, settings, sync, tmdb, tv
 
 STATIC = Path(__file__).parent / "static"
 COOKIE = "swiftrecs_session"
@@ -24,6 +24,7 @@ async def lifespan(app):
     yield
     for task in tasks:
         task.cancel()
+    await tv.close_all()
 
 
 app = FastAPI(title=config.APP_NAME, lifespan=lifespan, docs_url=None, redoc_url=None)
@@ -306,6 +307,16 @@ async def _resolve(me, media_type, tmdb_id):
     return item_id
 
 
+async def _play_id(me, mt, tid, item_id):
+    """What to actually start: the film itself, or for a series the episode this person is up to."""
+    if mt != "tv":
+        return item_id
+    # If they told us which episode they are up to, start on the one after it; otherwise Remux decides.
+    nxt = await extras.next_for(me["user_id"], tid)
+    return (await remux.episode_id(me["remux_token"], me["user_id"], item_id, *nxt) if nxt else None) \
+        or await remux.first_episode(me["remux_token"], me["user_id"], item_id) or item_id
+
+
 def _same_user(session, me):
     """True when a Remux session belongs to the signed-in person (ids compared without dashes or case)."""
     norm = lambda v: str(v or "").replace("-", "").lower()
@@ -350,6 +361,7 @@ async def resolve(body: dict = Body(...), me=Depends(current)):
 @app.post("/api/play")
 async def play(body: dict = Body(...), me=Depends(current)):
     mt, tid = key_of(body)
+    from_start = extras.as_bool(body.get("from_start", False), "from_start")
     session_id = str(body.get("session_id") or "")
     if not session_id:
         raise HTTPException(400, "Choose a device")
@@ -361,13 +373,10 @@ async def play(body: dict = Body(...), me=Depends(current)):
     if not any(x.get("Id") == session_id for x in mine):
         raise HTTPException(403, "That device is not signed in to your account")
     item_id = await _resolve(me, mt, tid)
-    play_id = item_id
-    if mt == "tv":
-        # If they told us which episode they are up to, start on the one after it; otherwise Remux decides.
-        nxt = await extras.next_for(me["user_id"], tid)
-        play_id = (await remux.episode_id(me["remux_token"], me["user_id"], item_id, *nxt) if nxt else None) \
-            or await remux.first_episode(me["remux_token"], me["user_id"], item_id) or item_id
-    result = await remux.play_on(me["remux_token"], session_id, play_id)
+    play_id = await _play_id(me, mt, tid, item_id)
+    # Carry on from where this person stopped, as the player apps do themselves, unless they asked for the beginning.
+    start = None if from_start else await remux.resume_seconds(me["remux_token"], me["user_id"], play_id)
+    result = await remux.play_on(me["remux_token"], session_id, play_id, start_seconds=start)
     if not result["sent"]:
         raise HTTPException(403 if result.get("status") == 403 else 502, "Remux refused the play command")
     return {**result, "item_id": item_id}
@@ -393,6 +402,7 @@ async def health():
 
 app.include_router(extras.router)
 app.include_router(importers.router)
+app.include_router(tv.router)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 

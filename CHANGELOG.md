@@ -1,5 +1,59 @@
 # Changelog
 
+## 0.4.0 - 2026-12-02
+
+Connected TVs are new in this release. **Apple TV** was tested on a real device (connecting, one-tap play with
+Streamyfin, the remote, Reopen stream, Restart app). **Android TV** was tested on an NVIDIA Shield with network
+debugging switched on (connecting, opening apps, one-tap play with JellyWatch and Wholphin); it has seen far less use,
+and opening apps without network debugging is untested, so treat Android TV as experimental and please report what
+you see. Samsung TV is not offered yet: the code is there but has never run against a real TV.
+
+### Added
+- **Connected TVs.** Connect an Android TV or Apple TV once (Me, TVs). SwiftRecs finds the TVs on
+  your network; you confirm with the code or Allow prompt on the TV. After that, "Play on…" can switch the TV on,
+  open the media app, wait for it and start the title, with no TV remote needed.
+- **Two ways to open apps on Android TV**, because Android TVs stopped accepting "open this app by name" in August
+  2026: through the app's link or Play Store page with no setup, or directly with network debugging, an optional
+  switch per TV.
+- **Personal and shared TVs.** Anyone can connect their own TV. An admin can connect a TV to share and choose who
+  may use it; each of those people decides for themselves whether it shows up, with their own switch.
+- **Now playing and a remote.** A bar shows what is playing on your devices, with pause and skip. The remote
+  screen adds a seek bar, next and previous, stop and volume, and for a connected TV a power button and arrow keys.
+- **Home Assistant.** Access tokens (Me, TVs) let Home Assistant read a TV's state and what it is playing, and
+  send every remote command, including "play this title on that TV". Setup is in `docs/HOME-ASSISTANT.md`.
+- **Reopen stream.** If you leave the app on a TV, the remote offers to put the same title (the same episode) back
+  on, starting just before where it stopped.
+- **Another app already open on the TV.** "Play on…" also offers a different player app open on the same TV
+  ("Use Moonfin (open now)"), and says whose account a title plays under when the TV's app is someone else's.
+- **Your Apple TV profile.** Each person picks their profile on an Apple TV (Me, TVs), and SwiftRecs now picks that profile on wake, so
+  "Play on…" no longer stops on the who-is-watching screen.
+- **A remote when a play fails.** If a title does not start on a TV, "Play on…" shows that TV's arrows, OK, Back and
+  Home under the message, so you can finish by hand.
+- **Faster starts.** A TV that is on with the app open skips the wake and the app launch. SwiftRecs no longer waits
+  on an app that was closed while Remux still listed it, and only reports "Playing" once the title really changed.
+- **Watch progress everywhere.** Posters show a thin bar for titles you are part-way through in Remux, and the title
+  page says how far you got ("Watched 28:49 of 2:25:00", or the episode for a series).
+- **Play from beginning.** When a title is in progress, "Play on…" says where it resumes and offers "Play from
+  beginning" under each TV and device.
+
+- **Restart stream and Restart app.** On the remote, Restart stream loads the title again from where it is, and
+  Restart app closes the TV's app, opens it again and carries on where you were, for when an app stops responding.
+- **Play, pause and stop that always reach the TV.** For a connected TV these also go as key presses on the TV
+  itself, because apps can stop listening to the server while it still reports success.
+- **JellyWatch and Wholphin on Android TV** (both need network debugging for that TV). JellyWatch is started
+  fresh and its highlighted profile is picked before the title is sent, because it crashes when told to play on its
+  who-is-watching screen. Wholphin does not obey the server's play command, so SwiftRecs opens it directly on the
+  title, at the right position, as the person who pressed play (when they are signed in there without a PIN).
+- **The app stays in front on Android TV.** If another app (a live TV player set to start with the TV, say) takes
+  the screen in the first half minute after SwiftRecs opened the player, the player is put back.
+- **Honest power state.** A TV is only woken when it is really off, "Switching the TV on" is only shown then, and
+  a title still listed in Remux after the app was closed no longer counts as playing.
+
+### Changed
+- The database moves to version 8 (four new tables). A backup is written first, as with every upgrade.
+- New libraries are included: `androidtvremote2`, `pyatv`, `adb-shell` and `aiohttp`; `srptools` is held below
+  version 2, which breaks Apple TV pairing.
+
 ## 0.3.3 - 2026-12-01
 
 ### Changed
