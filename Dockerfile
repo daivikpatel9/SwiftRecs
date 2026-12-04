@@ -4,8 +4,8 @@ LABEL org.opencontainers.image.description="Personal recommendations and remote 
 LABEL org.opencontainers.image.source="https://github.com/daivikpatel9/SwiftRecs"
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 DATA_DIR=/data PORT=3233
 WORKDIR /srv
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements.txt constraints.txt ./
+RUN pip install --no-cache-dir -r requirements.txt -c constraints.txt
 COPY app ./app
 # Film model trained offline on MovieLens ratings (see tools/train_ease.py and the README credits).
 COPY model/ease-hybrid.sqlite model/series-sim.sqlite model/feel.sqlite ./model/

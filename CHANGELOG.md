@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.1 - 2026-12-04
+
+### Fixed
+- **0.5.0 did not start serving pages.** Every request, the health check included, failed with an internal error.
+  The cause was not in SwiftRecs' own code: the image is built with the newest libraries, and a new
+  `opentelemetry-api` release did not match FastAPI's built-in telemetry. That telemetry is now switched off
+  (SwiftRecs never used it). Your data was not affected; the database upgrade to version 9 had already completed.
+
+### Changed
+- **Library versions are pinned** (`constraints.txt`), so a rebuild always gets the versions that were tested.
+- **The image is tested before it is published.** The build starts the image and loads the app's pages and health
+  check; if any of them fails, nothing is published.
+
 ## 0.5.0 - 2026-12-04
 
 Better picks for series and newer films, and a way to say which parts of a title worked for you. The database moves

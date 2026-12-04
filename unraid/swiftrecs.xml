@@ -20,7 +20,10 @@
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/person.jpg</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/title.jpg</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/your-stuff.jpg</Screenshot>
-  <Changes>### 0.5.0
+  <Changes>### 0.5.1
+- Fixes 0.5.0 failing to load any page after a library update; library versions are now pinned
+
+### 0.5.0
 - Better series picks from a new series table, and newer films (2021 to 2026) in the film model
 - "Which parts?" on title pages: say what you liked or not, including pacing and tone
 - New "Outside your usual, familiar in feel" picks

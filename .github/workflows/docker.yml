@@ -24,6 +24,26 @@ jobs:
           tags: |
             type=raw,value=latest
             type=semver,pattern={{version}}
+      # Build the image, start it and load its pages before anything is published: an image that cannot serve
+      # the app (as 0.5.0 could not, after a library update) must never reach people's servers.
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: swiftrecs:check
+      - name: Check the image serves the app
+        run: |
+          docker run -d --name check -p 3233:3233 swiftrecs:check
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:3233/api/health >/dev/null 2>&1 && break
+            sleep 2
+          done
+          for path in /api/health / /static/app.js /api/config; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:3233$path")
+            echo "$path -> $code"
+            if [ "$code" != "200" ]; then docker logs check | tail -60; exit 1; fi
+          done
+          docker rm -f check
       - uses: docker/build-push-action@v6
         with:
           context: .

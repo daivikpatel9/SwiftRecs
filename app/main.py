@@ -27,7 +27,17 @@ async def lifespan(app):
     await tv.close_all()
 
 
-app = FastAPI(title=config.APP_NAME, lifespan=lifespan, docs_url=None, redoc_url=None)
+def _make_app():
+    """FastAPI's built-in OpenTelemetry reporting is switched off: nothing here uses it, and when the installed
+    opentelemetry-api did not match (0.5.0's image), it failed every request, pages and health check included."""
+    kw = dict(title=config.APP_NAME, lifespan=lifespan, docs_url=None, redoc_url=None)
+    try:
+        return FastAPI(**kw, telemetry={"tracing": False, "metrics": False, "logs": False})
+    except TypeError:   # a FastAPI from before it had telemetry
+        return FastAPI(**kw)
+
+
+app = _make_app()
 
 
 @app.middleware("http")
