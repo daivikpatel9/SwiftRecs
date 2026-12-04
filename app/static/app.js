@@ -749,7 +749,36 @@ async function viewTitle(type, id) {
     if (wanted && !('want' in t.mine) && 'watchlist' in t.mine) return toast('This is on your Remux watchlist. Remove it there.');
     wanted = !wanted; await rate(it, wanted ? 'want' : 'unwant'); wanted ? (t.mine.want = 0.4) : delete t.mine.want; paint();
     toast(wanted ? 'Added to your watchlist' : 'Removed from your watchlist', 6000, ['Undo', async () => { wanted = !wanted; await rate(it, wanted ? 'want' : 'unwant'); wanted ? (t.mine.want = 0.4) : delete t.mine.want; paint(); }]); } });
+  // "Which parts?": single out what worked and what did not, so picks follow only the parts you liked.
+  const parts = { ...(t.aspects || {}) };
+  const PARTS = [['story', 'Story'], ['cast', 'Cast'], ['style', t.type === 'tv' ? 'Writing and direction' : 'Direction'], ['genre', 'Genre'], ['language', 'Language']];
+  const partChip = ([key, label]) => {
+    const b = h('button', { class: 'chip', onclick: async () => {
+      const was = parts[key] || 0, now = was === 0 ? 1 : was === 1 ? -1 : 0;
+      b.disabled = true;
+      try {
+        await api('/api/aspects', { type: t.type, id: t.id, aspect: key, value: now });
+        now ? (parts[key] = now) : delete parts[key]; show();
+      } catch (ex) { toast(ex.message, 5000); }
+      b.disabled = false;
+    } });
+    const show = () => {
+      const v = parts[key] || 0;
+      b.className = 'chip' + (v > 0 ? ' on good' : v < 0 ? ' on bad' : '');
+      b.textContent = (v > 0 ? 'Liked: ' : v < 0 ? 'Not for me: ' : '') + label;
+      b.setAttribute('aria-label', `${label}: ${v > 0 ? 'liked' : v < 0 ? 'not for me' : 'no opinion'}. Press to change.`);
+    };
+    show();
+    return b;
+  };
+  // How it felt: where this title sits on each scale ("Pacing: slow"), so liking or disliking it says which way to lean.
+  const FEEL = (t.feel || []).map(f => [f.key, `${f.label} (${f.word})`]);
+  const partsBox = h('div', { class: 'whichparts' }, h('span', { class: 'lead' }, 'Which parts? Press once for liked, twice for not for me.'),
+    h('div', { class: 'chips small' }, PARTS.map(partChip)),
+    FEEL.length ? h('span', { class: 'lead feel' }, t.feel_estimated ? 'How it felt (estimated from its description)' : 'How it felt') : null,
+    FEEL.length ? h('div', { class: 'chips small' }, FEEL.map(partChip)) : null);
   const paint = () => {
+    partsBox.hidden = !(seen || mine);
     bSeen.textContent = seen ? 'Watched' : 'Mark as watched'; bSeen.className = seen ? 'on' : '';
     bWant.textContent = wanted ? 'On watchlist' : 'Add to watchlist'; bWant.className = wanted ? 'on' : '';
     bLove.className = mine === 'love' ? 'on good' : ''; bLike.className = mine === 'like' ? 'on good' : ''; bDown.className = mine === 'no' ? 'on bad' : '';
@@ -888,7 +917,7 @@ async function viewTitle(type, id) {
           CFG.buttons?.remux ? h('button', { onclick: (e) => openInWeb(t, e.currentTarget, 'remux_url', 'Open in Remux') }, 'Open in Remux') : null,
           CFG.buttons?.moonfin ? h('button', { onclick: (e) => openInMoonfin(t, e.currentTarget) }, 'Open in Moonfin') : null,
           bWant, bSeen, bLove, bLike, bDown),
-        progLine, panel, upto, h('p', { class: 'overview' }, t.overview || 'No description available.'),
+        partsBox, progLine, panel, upto, h('p', { class: 'overview' }, t.overview || 'No description available.'),
         h('dl', { class: 'credits' }, x.makers.length ? [h('dt', {}, t.type === 'tv' ? 'Created by' : 'Director'),
           h('dd', {}, x.makers.map((m, i) => [i ? ', ' : '', h('a', { class: 'link', href: `#/person/${m.id}` }, m.name)]))] : null,
           null))),

@@ -579,3 +579,7 @@ body.hasnp .savebar { bottom: 90px; }
 .reopens { display: grid; gap: 12px; margin-top: 20px; } .reopens:empty { display: none; }
 .tvrescue:empty { display: none; } .tvrescue { margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--line); } .tvrescue p { margin: 0 0 10px; font-size: 14px; }
 .tvmedia { margin-top: 14px; }
+
+/* title page: which parts of a title worked */
+.whichparts { margin-top: 14px; } .whichparts .lead { display: block; color: var(--dim); font-size: 13px; margin-bottom: 6px; }
+.whichparts[hidden] { display: none; } .whichparts .lead.feel { margin-top: 10px; }

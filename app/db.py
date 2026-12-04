@@ -8,7 +8,7 @@ from . import config
 
 _lock = threading.RLock()
 # Bump this whenever the tables below change. On start-up an older database is backed up first, then upgraded.
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 _path = config.DATA_DIR / "swiftrecs.db"
 _existing = _path.exists() and _path.stat().st_size > 0
 _conn = sqlite3.connect(_path, check_same_thread=False, isolation_level=None)
@@ -77,6 +77,9 @@ CREATE TABLE IF NOT EXISTS tv_last(
   tv_id TEXT PRIMARY KEY, media_type TEXT, tmdb_id INT, item_id TEXT, title TEXT, series TEXT DEFAULT '',
   season INT, episode INT, position REAL DEFAULT 0, duration REAL DEFAULT 0, ts REAL);
 -- Access tokens for other software (Home Assistant). Only a hash of each token is kept.
+CREATE TABLE IF NOT EXISTS aspects(
+  user_id TEXT, media_type TEXT, tmdb_id INT, aspect TEXT, value INT, ts REAL,
+  PRIMARY KEY(user_id, media_type, tmdb_id, aspect));
 CREATE TABLE IF NOT EXISTS api_tokens(
   id TEXT PRIMARY KEY, hash TEXT UNIQUE, user_id TEXT, name TEXT, created REAL, last_used REAL DEFAULT 0);
 """)

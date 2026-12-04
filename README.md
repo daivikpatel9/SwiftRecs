@@ -98,6 +98,9 @@ history** lists everything you watched in Remux (or marked as watched) that you 
 - **Worth a rewatch**: titles you clearly liked that fit your current taste and that you have not watched in
   the last four months.
 - **Hidden gems**: highly rated, lesser-known titles that fit your genres.
+- **Something different** and **Outside your usual, familiar in feel**: titles outside the genres or languages you
+  usually pick, the first chosen by what people with your taste rate, the second by pacing and tone close to your
+  favourites. One such "stretch" pick, labelled as one, also sits in each of the two top rows.
 - **More in (language)** rows when two or more languages each make up a real share of your taste.
 - With no taste information at all, a single "Popular right now" row.
 
@@ -132,6 +135,10 @@ and **Not for me**.
   app on the same device. Admins choose which of the three are shown.
 - **Mark as watched**, **Loved it**, **Liked it**, **Not for me**. Loving or liking an unwatched title also
   marks it as watched.
+- **Which parts?** (once you have watched or rated it): single out the story, cast, direction, genre or language,
+  and how it felt (pacing, tone, tension, humour, emotion, plot, violence, each shown with where this title sits,
+  such as "Pacing (slow)"). Press once for liked, twice for not for me. Picks then carry forward only the parts
+  you liked.
 - **Trailer**, embedded.
 - **Your activity**: everything SwiftRecs knows about you and this title (watched in Remux, favourite,
   rated, rewatched, your own ratings) with dates.
@@ -257,15 +264,30 @@ shape the picks but is never named in "Because you liked".
 - **A trained film model** (included in the image, switchable by an admin; see
   [The trained film model](#the-trained-film-model)). An item-to-item model (EASE with side information) trained
   offline on the 32 million ratings of the MovieLens dataset plus TMDB genres, keywords, language, director and
-  cast. It records "people who liked film A also liked film B" for about 12,600 films (45 strong and 10 weak
+  cast. It records "people who liked film A also liked film B" for about 14,500 films (45 strong and 10 weak
   negative links each). It reads every film the person rated or watched. A film's model score is the sum of its
   links from the person's liked films (disliked films only push their close neighbours down), plus twice its
   single strongest link, so "very like one film you love" beats "a little like many"; it is then divided by
   1 + (links into that film / median links into a film), so the few hundred films linked from almost everything
-  do not crowd out closer matches. Films it does not know (most releases after 2023, many regional titles) and
-  all series use TMDB's lists alone. The server never trains anything: it reads a 24 MB table. In an offline
-  test on held-out MovieLens users it found 44% of hidden liked films in its top 50, against 6% for TMDB's
-  lists. Retrain with `python tools/train_ease.py --hybrid`.
+  do not crowd out closer matches. About 2,500 of its films (2021 to 2026 releases and regional titles) have no
+  MovieLens ratings and are linked by genres, keywords, cast and director instead, which is weaker evidence: in
+  an offline test, ranking such films by TMDB vote count alone found more of people's hidden likes than these
+  links did, so for new releases popularity and reviews still carry most of the weight. The server never trains
+  anything: it reads a 26 MB table. In an offline test on held-out MovieLens users the shipped table found 48% of
+  hidden liked films in its top 50. Retrain with
+  `python -I tools/train_ease.py --data ml-32m.zip --hybrid --recent --side-fallback 0.5`.
+- **A series table** (`model/series-sim.sqlite`, same admin switch). There is no public ratings set for series, so
+  this is content only: for about 7,000 series, the 40 most alike by keywords, creators, cast, genres and language
+  (each tag weighted by how rare it is), and for each film the model knows, the 15 closest series. It brings in up
+  to 150 series TMDB's lists did not, and a series it backs may climb to 80% of the best TMDB-backed one. Built
+  with `python tools/train_series.py`.
+- **A feel table** (`model/feel.sqlite`, same admin switch): where a title sits on ten scales (pacing, tone,
+  tension, humour, complexity, emotion, violence, visual style, realism, dialogue or action) and a 32-number
+  "feels like" vector, for about 28,000 films and series. Films up to 2019 are scored from the MovieLens Tag
+  Genome; newer films and all series are estimated from their TMDB descriptions (ridge regression on TF-IDF with
+  truncated SVD plus keyword and genre indicators; held-out rank correlation 0.56 to 0.76 per scale) and count
+  70% as much. A person's preference on each scale comes mildly from what their liked titles share and strongly
+  from parts they single out; it moves a score by at most 0.2. Built with `python -I tools/train_feel.py`.
 - **Same-language thematic neighbours** for the top 20 seeds: TMDB titles in the seed's original language
   that share its keywords and first genre, rated at least 6.2. TMDB's audience data is thin for regional
   cinema, so this keeps "Because you liked" useful for those titles.
@@ -367,8 +389,8 @@ the answer marks it as partial.
 
 ### The trained film model
 
-The film model (`model/ease-hybrid.sqlite`) ships in the image and is on by default. An admin can switch it
-off for everyone under Admin; picks are then exactly as without the model, and everyone's picks rebuild either
+The film model (`model/ease-hybrid.sqlite`), the series table and the feel table ship in the image and are on by
+default. An admin can switch all three off for everyone under Admin; picks are then exactly as without the model, and everyone's picks rebuild either
 way. A replaced model file is picked up without a restart; a missing, empty or broken file counts as "no
 model".
 
@@ -652,8 +674,11 @@ There is no analytics or telemetry in the code.
 - **Rewatch history from before installation cannot be recovered.** Remux keeps only the latest play date, so
   rewatches are counted from the day SwiftRecs starts watching (and more reliably with the webhook). Earlier
   viewings can be added by hand with the watch counter on a title page.
-- **The film model knows films only, and little after 2023.** Series, new releases and most regional films
-  rely on TMDB's lists.
+- **Audience data stops in 2023 and covers films only.** Newer films are in the film model through their
+  genres, keywords and cast, and series through the series table, but both are matched by what a title is about,
+  not by who liked it, so those links are weaker.
+- **Feel values are estimates for series and for films after 2019**, typically 15 to 20 points off on a 0 to 100
+  scale, and wrong where a description misleads.
 - **Setup is open until it is done.** Complete the first-run setup right after starting the container.
 - Only titles that Remux can find through its metadata sources can be played; if Remux cannot find a title,
   "Play on..." and "Open in Jellyfin" report that.
@@ -718,6 +743,10 @@ SwiftRecs stands on other people's work:
   and Context.* ACM Transactions on Interactive Intelligent Systems 5, 4, Article 19.
   https://doi.org/10.1145/2827872. MovieLens data is for non-commercial use; SwiftRecs is free and non-commercial,
   and anyone reusing the model file is bound by the same terms.
+- **The Tag Genome** from MovieLens 25M, also by GroupLens: the feel table (`model/feel.sqlite`) is derived from
+  its tag relevance scores. Jesse Vig, Shilad Sen and John Riedl. 2012. *The Tag Genome: Encoding Community
+  Knowledge to Support Novel Interaction.* ACM Transactions on Interactive Intelligent Systems 2, 3, Article 13.
+  https://doi.org/10.1145/2362394.2362395. The same non-commercial terms apply.
 - **EASE** (Harald Steck, 2019, *Embarrassingly Shallow Autoencoders for Sparse Data*) and its side-information
   variant (Jeunen, Van Balen and Goethals, 2020): the method behind the film model.
 - **[androidtvremote2](https://github.com/tronikos/androidtvremote2)** by tronikos (Apache-2.0),

@@ -8,7 +8,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY app ./app
 # Film model trained offline on MovieLens ratings (see tools/train_ease.py and the README credits).
-COPY model/ease-hybrid.sqlite ./model/
+COPY model/ease-hybrid.sqlite model/series-sim.sqlite model/feel.sqlite ./model/
 VOLUME /data
 EXPOSE 3233
 HEALTHCHECK --interval=60s --timeout=5s --start-period=20s CMD python -c "import urllib.request,os;urllib.request.urlopen('http://127.0.0.1:'+os.environ.get('PORT','3233')+'/api/health',timeout=4)"

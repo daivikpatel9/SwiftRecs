@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.5.0 - 2026-12-04
+
+Better picks for series and newer films, and a way to say which parts of a title worked for you. The database moves
+to version 9 (one new table; a backup is taken first, as always). Everything new reads small tables that ship in the
+image; the server still never trains anything.
+
+### Added
+- **Which parts?** On the page of a title you have watched or rated, single out the story, cast, direction, genre or
+  language: press once for liked, twice for not for me. A liked part counts as a like for that part even when the
+  title was not for you, and a disliked part counts against it even when you liked the title.
+- **How it felt.** The same panel shows where the title sits on seven scales (pacing, tone, tension, humour, emotion,
+  plot, violence), for example "Pacing (slow)". Liking the pacing of a slow film asks for slower titles; disliking
+  it asks for the opposite. Picks also lean a little towards the feel your liked titles share.
+- **Outside your usual, familiar in feel.** A new row of titles in genres or languages you rarely pick whose pacing
+  and tone match your favourites, and one such "stretch" pick, labelled as one, in each of the two top rows.
+- **A series table** (`model/series-sim.sqlite`, 20 MB). For about 7,000 series, the 40 series most like each by
+  keywords, creators, cast, genres and language, and the series closest to each film you liked. Series used to rely
+  on TMDB's lists alone.
+- **A feel table** (`model/feel.sqlite`, 1.7 MB) for about 28,000 films and series. Films up to 2019 are scored from
+  the MovieLens Tag Genome; newer films and all series are estimated from their TMDB descriptions, trusted less, and
+  marked "estimated from its description" on the title page.
+
+### Changed
+- **The film model now includes newer films.** It was retrained with 1,845 films from 2021 to 2026 that MovieLens
+  has no ratings for (14,474 films in all, 26 MB). Films without ratings are matched by genres, keywords, cast and
+  director, which is weaker evidence than ratings: their links are a hint, and popularity and review scores still
+  carry most of the weight for new releases. Accuracy on older films is unchanged within 0.3%.
+- The admin switch for the film model now covers all three tables.
+
+### Known limits
+- Feel values for series and newer films are estimates, typically 15 to 20 points off on a 0 to 100 scale, and some
+  are plainly wrong where a description misleads (The Bear reads as a light comedy). Pacing for series follows genre
+  more than real pacing. There is no "visual style" value for estimated titles.
+- The series table knows what a series is about, not who liked it, so it is trusted less than the film model.
+- Whether the feel nudge improves picks has not been measured; it is kept small unless you single a part out.
+
 ## 0.4.0 - 2026-12-02
 
 Connected TVs are new in this release. **Apple TV** was tested on a real device (connecting, one-tap play with

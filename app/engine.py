@@ -11,6 +11,7 @@ Candidate sources:
 """
 import asyncio
 import json
+import struct
 import time
 from collections import Counter, defaultdict
 from contextlib import closing
@@ -148,6 +149,26 @@ def load_signals(user_id):
             decay = 0.5 + 0.5 * 0.5 ** ((now - ts) / YEAR)
         out[key] = {"w": w, "eff": w * decay, "ts": ts, "sources": set(src)}
     return out
+
+
+# Parts of a title a person can single out (title page, "Which parts?"). A liked part counts as a like for that part
+# even when the title as a whole was not for them; a disliked part counts against it even when they liked the title.
+ASPECTS = ("story", "cast", "style", "genre", "language")
+PART_LIKE, PART_DISLIKE = 0.7, -0.5
+# What-liked-this-also-liked evidence (TMDB's lists, the film model, the series table) cannot be split into parts, so
+# a title speaks a little more quietly there for each part that goes against the overall verdict.
+PART_QUIETER_LIKED, PART_QUIETER_DISLIKED = 0.8, 0.6
+
+
+def load_aspects(user_id):
+    out = defaultdict(dict)
+    try:
+        for r in db.q("SELECT media_type, tmdb_id, aspect, value FROM aspects WHERE user_id=?", (user_id,)):
+            if (r["aspect"] in ASPECTS or r["aspect"] in FEEL_KEYS) and r["value"]:
+                out[(r["media_type"], r["tmdb_id"])][r["aspect"]] = 1 if r["value"] > 0 else -1
+    except sqlite3.Error:
+        return {}
+    return dict(out)
 
 
 def quality(item):
@@ -318,6 +339,235 @@ def model_scores(pos, neg, can_lead=None):
     return out, lead, items
 
 
+# ---- series table -----------------------------------------------------------------------------------------------
+# model/series-sim.sqlite (tools/train_series.py): for every series, the series most like it by what they are
+# (keywords, creators, cast, genres, language), and for every film the model knows, the series most like that film.
+# There is no audience data for series, so this is weaker evidence than the film model and is trusted less. Like the
+# film model it is only read: a few indexed lookups per rebuild.
+SERIES_FILE = "series-sim.sqlite"
+USE_SERIES = True         # tests switch this off to compare picks with and without the table
+SERIES_TRUST = 0.8        # how far a table-only series may climb, as a share of the best TMDB-backed series
+SERIES_FETCH = 150        # series the table points to that are fetched when TMDB's lists did not bring them
+SERIES_DAMP = 0.0         # no extra damping: the table already allows for how well known a series is
+SERIES_SINGLE = 1.0       # weight of the single closest liked title, as BEST_SINGLE for films
+_series = {}
+
+
+def series_path():
+    for folder in (config.DATA_DIR / "model", config.ROOT / "model"):
+        if (folder / SERIES_FILE).is_file():
+            return folder / SERIES_FILE
+    return None
+
+
+def _load_series():
+    """Link counts of the series table, read once per file version; a missing or broken file counts as no table."""
+    path = series_path() if USE_SERIES and settings.flag("film_model", True) else None
+    if not path:
+        return None
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    key = (str(path), st.st_mtime_ns, st.st_size)
+    if _series.get("key") == key:
+        return _series if _series.get("ok") else None
+    _series.clear()
+    _series["key"] = key
+    try:
+        with _connect(path) as con:
+            indeg = dict(con.execute("SELECT dst, COUNT(*) FROM sim GROUP BY dst").fetchall())
+            srcs = {t: frozenset(r[0] for r in con.execute("SELECT DISTINCT src FROM sim WHERE src_type=?", (t,)))
+                    for t in ("tv", "movie")}
+    except sqlite3.Error:
+        return None
+    if not indeg:
+        return None
+    counts = sorted(indeg.values())
+    _series.update(ok=True, path=path, indeg=indeg, srcs=srcs, median=counts[len(counts) // 2])
+    return _series
+
+
+def series_neighbours(series_id, n=30):
+    """The series most like one series, closest first. [] when the table does not know it."""
+    m = _load_series()
+    if not m or series_id not in m["srcs"]["tv"]:
+        return []
+    try:
+        with _connect(m["path"]) as con:
+            return [r[0] for r in con.execute("SELECT dst FROM sim WHERE src_type='tv' AND src=? ORDER BY w DESC LIMIT ?",
+                                              (series_id, n))]
+    except sqlite3.Error:
+        return []
+
+
+def series_scores(pos, neg, can_lead=None):
+    """-> ({tmdb series id: score}, {series id: seed key that leads it}, share of the liked evidence the table knows)
+    from everything the person liked and disliked, films included. Same shape as model_scores: summed links plus the
+    strongest single one, damped for series that are linked from everywhere."""
+    m = _load_series()
+    if not m:
+        return {}, {}, 0.0
+    seeds = {k: s["eff"] for k, s in list(pos) + list(neg) if s["eff"] and k[1] in m["srcs"].get(k[0], ())}
+    tot = sum(s["eff"] for _, s in pos)
+    cover = sum(v for v in seeds.values() if v > 0) / tot if tot else 0.0
+    if not seeds:
+        return {}, {}, 0.0
+    leaders = set(can_lead) if can_lead is not None else {k for k, _ in pos}
+    scores, best, lead = defaultdict(float), {}, {}
+    try:
+        with _connect(m["path"]) as con:
+            for mt in ("tv", "movie"):
+                ids = [k[1] for k in seeds if k[0] == mt]
+                for i in range(0, len(ids), 400):
+                    part = ids[i:i + 400]
+                    for src, dst, w in con.execute(
+                            f"SELECT src, dst, w FROM sim WHERE src_type=? AND src IN ({','.join('?' * len(part))})", [mt] + part):
+                        gain = seeds[(mt, src)] * w * (1.0 if mt == "tv" else 0.6)   # a film says less about a series
+                        scores[dst] += gain
+                        if gain > best.get(dst, 0):
+                            best[dst] = gain
+                            if (mt, src) in leaders:
+                                lead[dst] = (mt, src)
+    except sqlite3.Error:
+        return {}, {}, 0.0
+    indeg, med = m["indeg"], max(1, m["median"])
+    out = {dst: (v + SERIES_SINGLE * best.get(dst, 0)) / (1 + indeg.get(dst, 0) / med) ** SERIES_DAMP for dst, v in scores.items()}
+    return out, lead, min(1.0, cover)
+
+
+# ---- feel table ---------------------------------------------------------------------------------------------------
+# model/feel.sqlite (tools/train_feel.py): how a title feels rather than what it is about. For every film and series it
+# knows: where the title sits on a few scales (pacing, tone, tension...), 0 = one end, 1 = the other, and a short
+# vector for "feels like". Films up to 2019 are scored from the MovieLens Tag Genome; newer films and all series are
+# estimated from their descriptions and are trusted less. Read once into memory (under 2 MB on disk), then only looked up.
+FEEL_FILE = "feel.sqlite"
+USE_FEEL = True           # tests switch this off to compare picks with and without the table
+# The scales a person can single out on a title page: (key, label, words for the low, middle and high third).
+FEEL_PARTS = (("pace", "Pacing", ("slow", "steady", "fast")), ("tone", "Tone", ("light", "in between", "dark")),
+              ("tension", "Tension", ("relaxed", "moderate", "tense")), ("humour", "Humour", ("serious", "some", "funny")),
+              ("emotion", "Emotion", ("detached", "moderate", "moving")), ("complexity", "Plot", ("simple", "moderate", "intricate")),
+              ("violence", "Violence", ("gentle", "moderate", "violent")))
+FEEL_KEYS = tuple(p[0] for p in FEEL_PARTS)
+FEEL_W = 0.25             # how far feel can move a score: FEEL_W x (preference x where the title sits), summed over scales
+FEEL_CAP = 0.2            # ... and never by more than this either way
+FEEL_IMPLICIT = 0.3       # what the liked titles have in common counts this much; a part singled out counts in full
+FEEL_SHRINK = 6.0         # a handful of liked titles is weak evidence of a preferred feel
+FEEL_EST_TRUST = 0.7      # scales estimated from a description, against scales from the tag genome
+FEEL_NEAR = 0.45          # cosine to the person's own feel vector from which a title "feels like their favourites"
+FEEL_NEAR_EST = 0.55      # ... and for a title whose vector is only an estimate
+FEEL_MIN_LIKED = 8        # liked titles the table must know before the person has a feel vector at all
+_feel = {}
+
+
+def feel_path():
+    for folder in (config.DATA_DIR / "model", config.ROOT / "model"):
+        if (folder / FEEL_FILE).is_file():
+            return folder / FEEL_FILE
+    return None
+
+
+def _load_feel():
+    """The whole feel table, read once per file version; a missing or broken file counts as no table."""
+    path = feel_path() if USE_FEEL and settings.flag("film_model", True) else None
+    if not path:
+        return None
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    key = (str(path), st.st_mtime_ns, st.st_size)
+    if _feel.get("key") == key:
+        return _feel if _feel.get("ok") else None
+    _feel.clear()
+    _feel["key"] = key
+    try:
+        with _connect(path) as con:
+            order = json.loads(dict(con.execute("SELECT key, value FROM meta").fetchall()).get("scale_order") or "[]")
+            rows = {(mt, tid): (bytes(s), bytes(v), est) for mt, tid, s, v, est in
+                    con.execute("SELECT media_type, tmdb_id, s, v, est FROM feel") if len(s) == len(order) and len(v) == 32}
+    except (sqlite3.Error, ValueError, TypeError):
+        return None
+    if not rows or not order:
+        return None
+    _feel.update(ok=True, order=order, rows=rows)
+    return _feel
+
+
+def feel_of(media_type, tmdb_id):
+    """{scale: 0..1} for the scales known for one title, and whether they are estimates. ({}, False) when unknown."""
+    m = _load_feel()
+    row = m and m["rows"].get((media_type, tmdb_id))
+    if not row:
+        return {}, False
+    return {n: row[0][i] / 254 for i, n in enumerate(m["order"]) if row[0][i] != 255}, bool(row[2])
+
+
+def _feel_vec(row):
+    return struct.unpack("32b", row[1])
+
+
+def feel_profile(sig, asp):
+    """-> ({scale: preference -1..1}, the person's own feel vector or None).
+    A preference is positive for the high end of a scale (fast, dark, tense...). It comes from what the titles they
+    liked have in common, and far more strongly from parts they singled out: liking the pacing of a slow title asks
+    for slow, disliking it asks for the opposite."""
+    m = _load_feel()
+    if not m:
+        return {}, None
+    num, den, told, told_n, vec, liked = defaultdict(float), defaultdict(float), defaultdict(float), Counter(), [0.0] * 32, 0
+    for k, s in sig.items():
+        row = m["rows"].get(k)
+        if not row:
+            continue
+        w = s.get("base", s["eff"])
+        trust = FEEL_EST_TRUST if row[2] else 1.0
+        a = asp.get(k, {})
+        for i, name in enumerate(m["order"]):
+            if row[0][i] == 255:
+                continue
+            x = row[0][i] / 127.0 - 1.0
+            if a.get(name):
+                told[name] += a[name] * x * trust
+                told_n[name] += 1
+            elif abs(w) > 0.15:
+                num[name] += w * x * trust
+                den[name] += abs(w)
+        if w > 0.15:
+            liked += 1
+            for i, x in enumerate(_feel_vec(row)):
+                vec[i] += w * trust * x
+    pref = {}
+    for name in m["order"]:
+        p = FEEL_IMPLICIT * num[name] / (den[name] + FEEL_SHRINK) + (told[name] / (told_n[name] + 1) if told_n[name] else 0.0)
+        if abs(p) >= 0.02:
+            pref[name] = max(-1.0, min(1.0, p))
+    norm = sum(x * x for x in vec) ** 0.5
+    return pref, ([x / norm for x in vec] if norm > 0 and liked >= FEEL_MIN_LIKED else None)
+
+
+def feel_term(pref, media_type, tmdb_id):
+    """What a title's feel adds to or takes from its score for one person; 0 when either side is unknown."""
+    m = _load_feel() if pref else None
+    row = m and m["rows"].get((media_type, tmdb_id))
+    if not row:
+        return 0.0
+    t = sum(pref.get(n, 0.0) * (row[0][i] / 127.0 - 1.0) for i, n in enumerate(m["order"]) if row[0][i] != 255)
+    return max(-FEEL_CAP, min(FEEL_CAP, FEEL_W * t * (FEEL_EST_TRUST if row[2] else 1.0)))
+
+
+def feel_near(vec, media_type, tmdb_id):
+    """How far a title is past the bar for "feels like their favourites": the cosine between the person's feel vector
+    and the title's, less the bar (higher for estimated vectors). Above 0 = it does; -1 when either is unknown."""
+    m = _load_feel() if vec else None
+    row = m and m["rows"].get((media_type, tmdb_id))
+    if not row:
+        return -1.0
+    v = _feel_vec(row)
+    norm = sum(x * x for x in v) ** 0.5
+    return (sum(a * b for a, b in zip(vec, v)) / norm - (FEEL_NEAR_EST if row[2] else FEEL_NEAR)) if norm else -1.0
+
+
 async def build(user_id, force=False):
     user = db.one("SELECT * FROM users WHERE id=?", (user_id,))
     if not user:
@@ -327,6 +577,19 @@ async def build(user_id, force=False):
         return json.loads(cached["body"])
 
     sig = load_signals(user_id)
+    asp = {k: a for k, a in load_aspects(user_id).items() if k in sig}
+    for k, a in asp.items():
+        s = sig[k]
+        against = sum(1 for v in a.values() if (v < 0) == (s["eff"] > 0))
+        s["base"] = s["eff"]
+        s["eff"] *= (PART_QUIETER_LIKED if s["eff"] > 0 else PART_QUIETER_DISLIKED) ** against
+
+    def part(k, s, name):
+        """How much a title counts for one of its parts: its usual weight unless the person singled that part out."""
+        v = asp.get(k, {}).get(name)
+        base = s.get("base", s["eff"])
+        return base if v is None else (max(base, PART_LIKE) if v > 0 else min(base, PART_DISLIKE))
+    feel_pref, feel_vec = feel_profile(sig, asp)
     prior_langs = json.loads(user["langs"] or "{}")
     # Languages this person is happy to watch titles dubbed into (see audio.py for what is known about dubs).
     dub_chosen = audio.dub_langs(user["dub"], user["langs"])
@@ -337,16 +600,22 @@ async def build(user_id, force=False):
     hidden = {k for k, s in sig.items() if s["sources"] & set(HIDE_SOURCES)}
 
     # --- seed details -----------------------------------------------------
-    seeds = pos + neg
+    pos_keys = {k for k, _ in pos}
+    seed_keys = pos_keys | {k for k, _ in neg}
+    asp_only = [(k, sig[k]) for k in asp if k not in seed_keys][:40]   # judged in parts, but no strong verdict overall
+    asp_only_keys = {k for k, _ in asp_only}
+    seeds = pos + neg + asp_only
     dets = await asyncio.gather(*[tmdb.details(k[0], k[1]) for k, _ in seeds])
     info = {k: tmdb.compact(d, k[0]) for (k, _), d in zip(seeds, dets) if d.get("id")}
 
     # --- taste vectors ------------------------------------------------------
     genre_raw = Counter()
     for k, s in seeds:
+        if k in asp_only_keys and "genre" not in asp[k]:
+            continue
         gs = fold(info.get(k, {}).get("genres"))
         for g in gs:
-            genre_raw[g] += s["eff"] / len(gs)
+            genre_raw[g] += part(k, s, "genre") / len(gs)
     for g in groups:
         for gid in g["genres"]:
             genre_raw[gid] += 0.8
@@ -354,10 +623,11 @@ async def build(user_id, force=False):
     genre_aff = {g: v / gmax for g, v in genre_raw.items()}
 
     observed = Counter()
-    for k, s in pos:
+    for k, s in seeds:
         lang = info.get(k, {}).get("lang")
-        if lang:
-            observed[lang] += s["eff"]
+        v = part(k, s, "language") if k in pos_keys or "language" in asp.get(k, {}) else 0
+        if lang and v > 0:
+            observed[lang] += v
     tot_o, tot_p = sum(observed.values()), sum(prior_langs.values())
     langs = Counter()
     if tot_p:
@@ -402,16 +672,20 @@ async def build(user_id, force=False):
                                    sort_by="vote_count.desc", **{"vote_average.gte": 6.2},
                                    **({"with_genres": g[0]} if g else {}))
     det_by_key = {k: d for (k, _), d in zip(seeds, dets)}
-    theme_lists = await asyncio.gather(*[themed(k, det_by_key[k]) for k, _ in pos[:20]])
-    for (k, s), recs in zip(pos[:20], theme_lists):
+    # Whose story to follow: liked titles unless their story was singled out as the weak part, plus any title whose
+    # story was singled out as the good part.
+    story_seeds = sorted([(k, s) for k, s in seeds if part(k, s, "story") > 0.15
+                          and (k in pos_keys or asp.get(k, {}).get("story", 0) > 0)], key=lambda x: -part(x[0], x[1], "story"))[:20]
+    theme_lists = await asyncio.gather(*[themed(k, det_by_key[k]) for k, _ in story_seeds])
+    for (k, s), recs in zip(story_seeds, theme_lists):
         for rank, it in enumerate(recs):
             ck = (it["type"], it["id"])
             cand.setdefault(ck, it)
-            gain = 0.7 * s["eff"] / (1 + rank / 10)
+            gain = 0.7 * part(k, s, "story") / (1 + rank / 10)
             collab[ck] += gain
             if gain > best.get(ck, 0) and k in info and has_seen(s):
                 best[ck], reason[ck] = gain, info[k]["title"]
-    theme_by_seed = {k: recs for (k, _), recs in zip(pos[:20], theme_lists)}
+    theme_by_seed = {k: recs for (k, _), recs in zip(story_seeds, theme_lists)}
     tmdb_collab = dict(collab)   # TMDB's part alone, before the film model is mixed in
     # Trained film model. It reads every film the person rated or watched (not only the 40 TMDB is asked about).
     # Its say is scaled by how much of their liked evidence it can read: someone whose likes are mostly series or
@@ -450,6 +724,39 @@ async def build(user_id, force=False):
             if d.get("id"):
                 info.setdefault(k, tmdb.compact(d, k[0]))
         for ck, lk in leads.items():
+            if lk in info:
+                reason[ck] = info[lk]["title"]
+
+    # Series table: the same idea for series, from what the series are (there is no audience data to learn from).
+    # It reads every liked and disliked title, films too. As with films, mixing never lowers a series below its TMDB
+    # value, and a series only the table vouches for stays under the best TMDB-backed one.
+    s_scores, s_lead, s_cover = series_scores(pos_all, neg_all, can_lead=[k for k, s in pos_all if has_seen(s)])
+    s_norm, series_used = {}, 0
+    if s_scores and max(s_scores.values()) > 0 and s_cover > 0:
+        top3 = sorted((v for v in s_scores.values() if v > 0), reverse=True)[:3]
+        s_ref = sum(top3) / len(top3)
+        s_norm = {sid: min(1.0, v / s_ref) * s_cover for sid, v in s_scores.items() if v > 0}
+        missing = [sid for sid, _ in sorted(s_norm.items(), key=lambda x: -x[1])[:SERIES_FETCH] if ("tv", sid) not in cand]
+        near_tv = [k for k, s in pos if k[0] == "tv" and has_seen(s) and k in info][:4]
+        for k in near_tv:
+            model_near[k] = [("tv", sid) for sid in series_neighbours(k[1], 30)]
+        missing += [k[1] for k2 in near_tv for k in model_near[k2] if k not in cand and k[1] not in missing]
+        for d in await asyncio.gather(*[tmdb.details("tv", sid) for sid in missing]):
+            if d.get("id"):
+                cand.setdefault(("tv", d["id"]), tmdb.compact(d, "tv"))
+        st_max = max((v for k, v in tmdb_collab.items() if k[0] == "tv"), default=0) or 1.0
+        s_leads = {}
+        for ck in [k for k in cand if k[0] == "tv" and k[1] in s_norm]:
+            t, m = tmdb_collab.get(ck, 0.0), s_norm[ck[1]]
+            collab[ck] = max(collab[ck], min(st_max, SERIES_TRUST * st_max * m + (0.25 + 0.75 * m) * t))
+            if m >= 0.25 and SERIES_TRUST * st_max * m > t and s_lead.get(ck[1]):
+                s_leads[ck] = s_lead[ck[1]]
+            series_used += 1
+        need = list({k for k in s_leads.values() if k not in info})
+        for k, d in zip(need, await asyncio.gather(*[tmdb.details(k[0], k[1]) for k in need])):
+            if d.get("id"):
+                info.setdefault(k, tmdb.compact(d, k[0]))
+        for ck, lk in s_leads.items():
             if lk in info:
                 reason[ck] = info[lk]["title"]
 
@@ -512,28 +819,41 @@ async def build(user_id, force=False):
     kw_w, kw_n, kw_name = Counter(), Counter(), {}
     dir_w, dir_n, act_w, act_n, person_name = Counter(), Counter(), Counter(), Counter(), {}
     pair_w, pair_n = Counter(), Counter()
-    for k, sg in pos:
+    def said(k, sg, name):
+        """(weight, how many titles it counts as) for one part of a seed; (0, 0) when that part says nothing. A part
+        the person singled out as good counts double, so one clear statement is enough to act on."""
+        told = asp.get(k, {}).get(name)
+        if k not in pos_keys and told is None:
+            return 0.0, 0
+        v = part(k, sg, name)
+        return v, (2 if told and told > 0 else 1) if v > 0 else 0
+
+    for k, sg in seeds:
         d = det_by_key.get(k) or {}
         kws = d.get("keywords") or {}
-        for kw in (kws.get("keywords") or kws.get("results") or []):
+        w, n = said(k, sg, "story")
+        for kw in (kws.get("keywords") or kws.get("results") or []) if w else []:
             if kw["name"].lower() not in DULL_KEYWORDS:
-                kw_w[kw["id"]] += sg["eff"]
-                kw_n[kw["id"]] += 1
+                kw_w[kw["id"]] += w
+                kw_n[kw["id"]] += n
                 kw_name[kw["id"]] = kw["name"]
         credits = d.get("credits") or {}
-        for person in (credits.get("cast") or [])[:4]:
-            act_w[person["id"]] += sg["eff"]
-            act_n[person["id"]] += 1
+        w, n = said(k, sg, "cast")
+        for person in (credits.get("cast") or [])[:4] if w else []:
+            act_w[person["id"]] += w
+            act_n[person["id"]] += n
             person_name[person["id"]] = person["name"]
-        for person in credits.get("crew") or []:
+        w, n = said(k, sg, "style")
+        for person in (credits.get("crew") or []) if w else []:
             if person.get("job") == "Director":
-                dir_w[person["id"]] += sg["eff"]
-                dir_n[person["id"]] += 1
+                dir_w[person["id"]] += w
+                dir_n[person["id"]] += n
                 person_name[person["id"]] = person["name"]
-        gs = sorted(set(fold(info.get(k, {}).get("genres"))))
+        w, n = said(k, sg, "genre")
+        gs = sorted(set(fold(info.get(k, {}).get("genres")))) if w > 0 else []
         for i in range(len(gs)):
             for j in range(i + 1, len(gs)):
-                pair_w[(gs[i], gs[j])] += sg["eff"]
+                pair_w[(gs[i], gs[j])] += w
                 pair_n[(gs[i], gs[j])] += 1
     need = 3 if len(pos) >= 12 else 2
     themes = [kid for kid, _ in kw_w.most_common(15) if kw_n[kid] >= need][:2]
@@ -609,7 +929,7 @@ async def build(user_id, force=False):
         lt, watch_lang[k] = lang_term(it, lang_share, dub_langs, avail.get(k))
         if anime_on and is_anime(it):
             lt = max(lt, 0.12)
-        scores[k] = taste_score(cnorm(k), content, it, lt)
+        scores[k] = taste_score(cnorm(k), content, it, lt) + feel_term(feel_pref, k[0], k[1])
 
     # --- franchise order -------------------------------------------------------
     # Recommend the film this person should watch next in a series, not whichever part happens to score highest:
@@ -749,12 +1069,23 @@ async def build(user_id, force=False):
     movies = [k for k in cand if k[0] == "movie"]
     shows = [k for k in cand if k[0] == "tv"]
     if has_taste:
-        add("top-movies", "Top movie picks for you", rerank(movies, 30))
-        add("top-tv", "Top series picks for you", rerank(shows, 30))
-
         def fit_of(k):   # how well a title's genres match the person's taste, -1..1
             gs = fold(cand[k]["genres"])
             return sum(genre_aff.get(g, 0) for g in gs) / len(gs) if gs else 0
+
+        # Titles from genres or languages they rarely pick that feel like their favourites (pacing, tone, tension...).
+        near = {k: feel_near(feel_vec, k[0], k[1]) for k in cand} if feel_vec else {}
+        familiar = sorted([k for k in cand if near.get(k, -1) >= 0 and scores[k] > -0.4 and passes_floor(cand[k])
+                           and ((lang_share and cand[k]["lang"] not in lang_share) or fit_of(k) < 0.05)], key=lambda k: -near[k])
+        for mt, row_id, label, keys in (("movie", "top-movies", "Top movie picks for you", movies),
+                                        ("tv", "top-tv", "Top series picks for you", shows)):
+            top = rerank(keys, 30)
+            # One stretch pick in each top row, said to be one: well reviewed, outside their usual, familiar in feel.
+            stretch = next((k for k in familiar if k[0] == mt and k not in top and quality(cand[k]) >= 7.0), None)
+            add(row_id, label, top)
+            if stretch and len(top) >= 12 and rows and rows[-1]["id"] == row_id:
+                rows[-1]["items"].insert(7, {**out(stretch, "A stretch: outside your usual, but it feels like your favourites"), "stretch": True})
+                used.add(stretch)
 
         def extra(row_id, title, keys, subtitle, why, floor=0.0, n=24, order=None):
             """A row built from its own candidate source, still ordered by the person's score and never repeating
@@ -831,6 +1162,9 @@ async def build(user_id, force=False):
                    ((lang_share and cand[k]["lang"] not in lang_share) or fit_of(k) < 0.05)]
         extra("different", "Something different", outside, "Outside your usual, but liked by people with your taste",
               "A step outside your usual picks", floor=-0.4, n=16, order=lambda k: -tnorm(k))
+        extra("different-feel", "Outside your usual, familiar in feel", familiar,
+              "Outside your usual genres and languages, with the pacing and tone of your favourites",
+              "Feels like your favourites", floor=-0.4, n=16, order=lambda k: -near[k])
         # Worth a rewatch: things they rated highly, not watched lately, that fit what they are into now.
         now = time.time()
         again = []
@@ -884,13 +1218,19 @@ async def build(user_id, force=False):
     m_scale = (t_max / cmax["movie"]) if m_norm else 0.0
     mcollab = sorted(((fid, min(1.0, v * m_scale)) for fid, v in m_norm.items() if ("movie", fid) not in hidden),
                      key=lambda x: -x[1])[:MODEL_CACHE_FILMS]
+    s_scale = (SERIES_TRUST * (max((v for k, v in tmdb_collab.items() if k[0] == "tv"), default=0) or 1.0) / cmax["tv"]) if s_norm else 0.0
+    scollab = sorted(((sid, min(1.0, v * s_scale)) for sid, v in s_norm.items() if ("tv", sid) not in hidden),
+                     key=lambda x: -x[1])[:MODEL_CACHE_FILMS]
     model = {"genre_aff": {str(g): round(v, 3) for g, v in genre_aff.items()}, "lang_share": lang_share, "dub": bool(dub_langs), "dub_langs": dub_langs,
              "note_langs": note_langs, "anime": anime_on, "trained": model_used,
              "collab": {f"{k[0]}:{k[1]}": round(c, 3) for k, c in top_c if c > 0.02},
-             "mcollab": {str(fid): round(c, 3) for fid, c in mcollab if c >= 0.005}}
+             "mcollab": {str(fid): round(c, 3) for fid, c in mcollab if c >= 0.005},
+             "scollab": {str(sid): round(c, 3) for sid, c in scollab if c >= 0.005}, "series": series_used,
+             "feel": {n: round(v, 3) for n, v in feel_pref.items()}}
     result = {"rows": rows, "profile": profile, "built_at": time.time(), "model": model}
     if DEBUG is not None:   # scripts/test_engine.py looks inside
-        DEBUG.update(collab=dict(collab), tmdb_collab=tmdb_collab, hidden=hidden, cover=cover, m_norm=m_norm)
+        DEBUG.update(collab=dict(collab), tmdb_collab=tmdb_collab, hidden=hidden, cover=cover, m_norm=m_norm,
+                     s_norm=s_norm, cand=set(cand), cmax=cmax, feel=feel_pref, near=near if has_taste else {}, scores=dict(scores))
     db.run("INSERT OR REPLACE INTO rec_cache(user_id, sigver, body, ts) VALUES(?,?,?,?)",
            (user_id, user["sigver"], json.dumps(result), time.time()))
     return result
@@ -990,8 +1330,8 @@ def personal_score(model, it, avail=None):
     # cached before 0.3.2 have no "mcollab" and simply score without it).
     c = (model.get("collab") or {}).get(f"{it['type']}:{it['id']}")
     if c is None:
-        c = (model.get("mcollab") or {}).get(str(it["id"]), 0.0) if it.get("type") == "movie" else 0.0
-    return taste_score(c, content, it, lt)
+        c = (model.get("mcollab" if it.get("type") == "movie" else "scollab") or {}).get(str(it["id"]), 0.0)
+    return taste_score(c, content, it, lt) + feel_term(model.get("feel") or {}, it.get("type"), it["id"])
 
 
 def hidden_keys(user_id):

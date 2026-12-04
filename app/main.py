@@ -230,6 +230,24 @@ async def rate(body: dict = Body(...), me=Depends(current)):
     return {"ok": True}
 
 
+@app.post("/api/aspects")
+async def aspects(body: dict = Body(...), me=Depends(current)):
+    """Which parts of a title the person liked or did not: `type`, `id`, `aspect` (story, cast, style, genre or
+    language, or how it felt: pace, tone, tension, humour, emotion, complexity or violence) and `value` (1 liked,
+    -1 did not, 0 clears it). Picks then carry forward only the parts they liked."""
+    mt, tid = key_of(body)
+    aspect, value = body.get("aspect"), body.get("value")
+    if (aspect not in engine.ASPECTS and aspect not in engine.FEEL_KEYS) or isinstance(value, bool) or value not in (1, -1, 0):
+        raise HTTPException(400, "Bad aspect or value")
+    if value:
+        db.run("INSERT OR REPLACE INTO aspects(user_id, media_type, tmdb_id, aspect, value, ts) VALUES(?,?,?,?,?,?)",
+               (me["user_id"], mt, tid, aspect, value, time.time()))
+    else:
+        db.run("DELETE FROM aspects WHERE user_id=? AND media_type=? AND tmdb_id=? AND aspect=?", (me["user_id"], mt, tid, aspect))
+    db.bump(me["user_id"])
+    return {"ok": True}
+
+
 @app.post("/api/onboarding/done")
 async def onboarding_done(me=Depends(current)):
     db.run("UPDATE users SET onboarded=1 WHERE id=?", (me["user_id"],))
@@ -271,7 +289,12 @@ async def title(media_type: str, tmdb_id: int, me=Depends(current)):
     crew = (d.get("credits") or {}).get("crew") or []
     mine = db.q("SELECT source, weight FROM signals WHERE user_id=? AND media_type=? AND tmdb_id=?",
                 (me["user_id"], media_type, tmdb_id))
+    feel, feel_est = engine.feel_of(media_type, tmdb_id)
     c.update({
+        # How the title feels, for the "Which parts?" panel: the word for where it sits on each scale.
+        "feel": [{"key": key, "label": label, "word": words[min(2, int(feel[key] * 3))]}
+                 for key, label, words in engine.FEEL_PARTS if key in feel],
+        "feel_estimated": feel_est,
         "genre_names": [g["name"] for g in d.get("genres") or []],
         "runtime": d.get("runtime") or (d.get("episode_run_time") or [None])[0],
         "seasons": d.get("number_of_seasons"),
@@ -279,6 +302,8 @@ async def title(media_type: str, tmdb_id: int, me=Depends(current)):
         "directors": [p["name"] for p in crew if p.get("job") == "Director"][:2] or [p["name"] for p in d.get("created_by") or []][:2],
         "tagline": d.get("tagline") or "",
         "mine": {r["source"]: r["weight"] for r in mine},
+        "aspects": {r["aspect"]: r["value"] for r in db.q(
+            "SELECT aspect, value FROM aspects WHERE user_id=? AND media_type=? AND tmdb_id=?", (me["user_id"], media_type, tmdb_id))},
     })
     return c
 

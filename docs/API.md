@@ -67,7 +67,8 @@ versions. The automatic FastAPI docs pages are switched off.
 
 | Method | Path | Access | Purpose |
 | --- | --- | --- | --- |
-| GET | `/api/title/{type}/{id}` | User | Title details plus the person's own ratings for it. |
+| GET | `/api/title/{type}/{id}` | User | Title details plus the person's own ratings for it, the parts they singled out (`aspects`: aspect to `1` or `-1`), and how the title feels (`feel`: list of `key`, `label`, `word`; empty when unknown; `feel_estimated` is true when it was estimated from the description). |
+| POST | `/api/aspects` | User | Body: `type`, `id`, `aspect` (`story`, `cast`, `style`, `genre`, `language`, or a feel scale: `pace`, `tone`, `tension`, `humour`, `emotion`, `complexity`, `violence`) and `value` (`1` liked, `-1` not for me, `0` clears it). `400` for anything else. The person's picks rebuild. |
 | GET | `/api/title/{type}/{id}/extra` | User | Trailer, cast, the person's activity and play log, similar titles (`similar`: for a film the trained model knows, its closest films first, then TMDB's list), franchise links, season list and saved episode progress (series), status and networks, confirmed audio languages (`audio`), `audio_note` and `scores`. `404` for an unknown title. |
 | GET | `/api/person/{id}` | User | A person's biography and filmography, with seen flags and personal scores. |
 | GET | `/api/universes` | User | The built-in shared universes (`id`, `name`). |
@@ -146,7 +147,7 @@ acts as the person who made it, on these routes only.
 | POST | `/api/admin/sync` | Admin | Reads history from Remux for all users now. |
 | POST | `/api/admin/rebuild` | Admin | Clears cached recommendations for everyone. |
 | POST | `/api/admin/reset-user` | Admin | Body: `user_id`. Clears that person's languages, taste groups, dub choice, every signal (ratings, feedback, watchlist, seen marks, episode progress, Netflix import, history read from Remux), every logged viewing (hand-logged, Netflix and Remux) and their playback events. Kept: the account, admin rights, sign-ins, import settings and added lists. Remux history is read again on the next sync, but only each title's latest play date comes back. `404` for an unknown person. |
-| POST | `/api/admin/film-model` | Admin | Body: `on`. Switches the bundled trained film model on or off for everyone and clears everyone's cached picks. Returns `on`. The overview's `film_model` gives `on` and `info` (file, films, size in MB, source, citation; `null` without a usable model file). |
+| POST | `/api/admin/film-model` | Admin | Body: `on`. Switches the bundled trained film model, series table and feel table on or off for everyone and clears everyone's cached picks. Returns `on`. The overview's `film_model` gives `on` and `info` (file, films, size in MB, source, citation; `null` without a usable model file). |
 | POST | `/api/admin/buttons` | Admin | Body: any of `jellyfin`, `remux`, `moonfin` (true/false). Which "Open in ..." buttons title pages show. Returns `buttons`. |
 | POST | `/api/admin/omdb` | Admin | Body: `key`. Tests and saves the OMDb key (IMDb and Metacritic scores); an empty key removes it. Returns `has_key` and a sample score. |
 | POST | `/api/admin/mdblist` | Admin | Body: `key`. Tests and saves the MDBList key (Rotten Tomatoes critics and audience scores); an empty key removes it. Returns `has_key`, a sample and the rating sources it offers. |

@@ -205,6 +205,59 @@ async def main():
         print(f"     cached film-model scores: {len(mc)}  ({len(str(mc)) // 1024} KB)")
         assert len(str(mc)) < 120_000, "cached film-model scores too large"
         ok("film-model scores cached for Discover")
+    # ---- 10. "Which parts?": a part singled out on a title changes what that title says about that part only
+    uid = users[0]
+    sig = engine.load_signals(uid)
+    liked = sorted([k for k, s in sig.items() if s["eff"] > 0.5], key=lambda k: -sig[k]["eff"])
+    if liked:
+        before, _ = await build(uid)
+        k = liked[0]
+        det = tmdb.compact(await tmdb.details(k[0], k[1]), k[0])
+        gs = [str(g) for g in engine.fold(det.get("genres"))]
+        db.run("INSERT OR REPLACE INTO aspects(user_id, media_type, tmdb_id, aspect, value, ts) VALUES(?,?,?,?,?,?)",
+               (uid, k[0], k[1], "genre", -1, time.time()))
+        db.bump(uid)
+        after, _ = await build(uid)
+        raw = lambda r: sum(r["model"]["genre_aff"].get(g, 0) for g in gs)
+        others = [g for g in before["model"]["genre_aff"] if g not in gs]
+        # genre fit is scaled so the strongest genre is 1: compare this title's genres against the rest
+        rel = lambda r: raw(r) - sum(r["model"]["genre_aff"].get(g, 0) for g in others) / max(1, len(others))
+        assert rel(after) < rel(before) + 1e-9, "disliking a title's genre did not lower those genres"
+        assert (k[0], k[1]) not in {key for key, _, _ in row_keys(after)}, "a watched title came back"
+        db.run("DELETE FROM aspects WHERE user_id=?", (uid,))
+        db.bump(uid)
+        again, _ = await build(uid)
+        assert abs(raw(again) - raw(before)) < 1e-6, "clearing the part did not restore the picks"
+        ok("a disliked part of a liked title counts against that part only, and clears cleanly")
+    # ---- 11. feel: liking or disliking how a title felt leans the picks that way, and only while it is set
+    if liked and engine._load_feel():
+        far = [(k, n, v) for k in liked for n, v in engine.feel_of(*k)[0].items() if n in engine.FEEL_KEYS and abs(v - 0.5) > 0.3]
+        if far:
+            k, name, v = far[0]
+            side = 1 if v > 0.5 else -1
+            _, d0 = await build(uid, debug=True)
+            for value in (1, -1):
+                db.run("INSERT OR REPLACE INTO aspects(user_id, media_type, tmdb_id, aspect, value, ts) VALUES(?,?,?,?,?,?)",
+                       (uid, k[0], k[1], name, value, time.time()))
+                db.bump(uid)
+                _, d1 = await build(uid, debug=True)
+                moved = d1["feel"].get(name, 0) - d0["feel"].get(name, 0)
+                assert moved * side * value > 0.05, f"saying {value} about {name} did not lean the picks ({moved})"
+                same = [c for c in d1["scores"] if c in d0["scores"] and engine.feel_of(*c)[0].get(name) is not None]
+                lean = [(engine.feel_of(*c)[0][name] - 0.5) * side * value * (d1["scores"][c] - d0["scores"][c]) for c in same]
+                assert not lean or sum(lean) > 0, "scores did not follow the feel that was singled out"
+                assert all(abs(d1["scores"][c] - d0["scores"][c]) <= 2 * engine.FEEL_CAP + 0.5 for c in same)
+            db.run("DELETE FROM aspects WHERE user_id=?", (uid,))
+            db.bump(uid)
+            _, d2 = await build(uid, debug=True)
+            assert abs(d2["feel"].get(name, 0) - d0["feel"].get(name, 0)) < 1e-9, "clearing it did not restore the picks"
+            engine.USE_FEEL = False
+            engine._feel.clear()
+            res, d3 = await build(uid, debug=True)
+            engine.USE_FEEL = True
+            engine._feel.clear()
+            assert not d3["feel"] and not any(it.get("stretch") for _, _, it in row_keys(res)), "feel used with the table off"
+            ok("feel: a part singled out leans the picks, clears cleanly, and a missing table changes nothing else")
     print(f"\n{len(PASSED)} checks passed")
 
 
