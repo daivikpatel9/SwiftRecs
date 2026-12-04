@@ -105,6 +105,7 @@ main { padding-bottom: 72px; } .pad { padding: 0 var(--gutter); }
 .tabs { display: flex; gap: 26px; padding: 0 var(--gutter); border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
 .tabs a { padding: 14px 0 12px; color: var(--dim); font-weight: 500; border-bottom: 2px solid transparent; white-space: nowrap; }
 .tabs a:hover { color: var(--text); } .tabs a.on { color: var(--text); border-color: var(--accent); }
+.tabs .rebuild { margin-left: auto; align-self: center; flex: none; padding: 6px 14px; font-size: 13px; white-space: nowrap; position: sticky; right: 0; } .tabs .rebuild[hidden] { display: none; }
 .segmented { display: inline-flex; margin: 14px 0 18px; padding: 3px; gap: 2px; border: 1px solid #2a2a2a; border-radius: 999px; background: #151515; }
 .segmented a, .segmented button { padding: 7px 16px; border: 0; border-radius: 999px; background: none; box-shadow: none; color: var(--dim); font-weight: 500; font-size: 15px; white-space: nowrap; }
 .segmented a:hover, .segmented button:hover { color: var(--text); background: none; }

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.2 - 2026-12-04
+
+### Added
+- **Rebuild list.** A button at the right of the Home tab row appears once something that shapes your picks changes
+  while the list is on screen (a rating, a "Which parts?" choice, episode progress, a watch count, languages or an
+  import). Pressing it rebuilds the picks in place.
+
+### Changed
+- **My taste is back in the top bar**, after Watchlist. It stays in the profile menu too, and under "Me" on phones.
+
 ## 0.5.1 - 2026-12-04
 
 ### Fixed

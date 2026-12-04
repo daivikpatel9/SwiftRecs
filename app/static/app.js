@@ -26,8 +26,13 @@ async function api(path, body) {
   // The server explains failures in `detail`: a sentence, or (for invalid input) a list of problems.
   const detail = typeof data.detail === 'string' ? data.detail : Array.isArray(data.detail) && data.detail[0]?.msg ? `Invalid request: ${data.detail[0].msg}` : '';
   if (!r.ok) throw new Error(detail || 'Something went wrong');
+  // Anything that changes what the picks are built from (a rating, a part singled out, progress, a viewing, languages,
+  // an import) makes the list on screen out of date: the home page then offers to rebuild it.
+  if (body !== undefined && /^\/api\/(rate|aspects|progress|plays|profile\/|import\/)/.test(path)) { STALE = true; onStale?.(); }
   return data;
 }
+let STALE = false;     // taste changed since the picks on screen were built
+let onStale = null;    // the home page's "Rebuild list" button, while that page is showing
 function toast(msg, ms = 3200, action) {
   $toast.replaceChildren(msg, ...(action ? [h('button', { onclick: () => { $toast.hidden = true; action[1](); } }, action[0])] : []));
   $toast.hidden = false;
@@ -273,7 +278,8 @@ const NAV = [['#/home', 'Home', 'home', 'M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6
   ['#/discover', 'Discover', 'discover', 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM21 21l-4.3-4.3'],
   ['#/releases', 'Releases', 'releases', 'M4 6h16v14H4zM4 10h16M8 3v5M16 3v5'],
   ['#/catalogs', 'Catalogs', 'catalogs', 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z'],
-  ['#/watchlist', 'Watchlist', 'watchlist', 'M6 3h12v18l-6-4-6 4z']];
+  ['#/watchlist', 'Watchlist', 'watchlist', 'M6 3h12v18l-6-4-6 4z'],
+  ['#/taste', 'My taste', 'taste', 'M12 21s-7-4.6-9.3-9A5.4 5.4 0 0 1 12 6.3 5.4 5.4 0 0 1 21.3 12C19 16.4 12 21 12 21z']];
 // The bottom bar has room for five: Watchlist moves under "Me" there.
 const TABBAR = [...NAV.slice(0, 4), ['#/profile', 'Me', 'me', 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0']];
 // Everything personal lives in the profile menu (the avatar), so the top bar never runs out of room.
@@ -281,9 +287,9 @@ const MENU = [['#/profile', 'Profile'], ['#/taste', 'My taste'], ['#/history', '
 // Which top-level section a page belongs to. Title, person and search pages belong to none, everywhere.
 function navSection(cur) {
   const p = cur.split('/')[1] || 'home';
-  if (['home', 'discover', 'releases', 'catalogs', 'watchlist'].includes(p)) return p;
+  if (['home', 'discover', 'releases', 'catalogs', 'watchlist', 'taste'].includes(p)) return p;
   if (p === 'franchise') return 'catalogs';
-  if (['profile', 'taste', 'history', 'preferences', 'import', 'admin', 'tvs', 'remote'].includes(p)) return 'me';
+  if (['profile', 'history', 'preferences', 'import', 'admin', 'tvs', 'remote'].includes(p)) return 'me';
   return '';
 }
 let HEAD = null;
@@ -326,8 +332,8 @@ function shell(...content) {
   const sec = navSection(cur);
   const here = (key) => (key === sec ? { class: 'on', 'aria-current': 'page' } : {});
   put(HEAD.nav, NAV.map(([href, label, key]) => h('a', { href, ...here(key) }, label)));
-  put(HEAD.tabbar, TABBAR.map(([href, label, key, d]) => h('a', { href, ...here(key === 'me' && sec === 'watchlist' ? 'watchlist' : key) }, h('i', { class: 'tabicon', style: `--m:url(/static/tabs/${key}.png)`, 'aria-hidden': 'true' }), h('span', {}, label))));
-  HEAD.user.classList.toggle('on', sec === 'me');
+  put(HEAD.tabbar, TABBAR.map(([href, label, key, d]) => h('a', { href, ...here(key === 'me' && ['watchlist', 'taste'].includes(sec) ? sec : key) }, h('i', { class: 'tabicon', style: `--m:url(/static/tabs/${key}.png)`, 'aria-hidden': 'true' }), h('span', {}, label))));
+  HEAD.user.classList.toggle('on', sec === 'me');   // My taste has its own place in the top bar
   HEAD.setMenu(false);
   const page = '#/' + (cur.split('/')[1] || '');
   put(HEAD.menu, [...MENU, ...(ME?.is_admin ? [['#/admin', 'Admin']] : [])].map(([href, label]) =>
@@ -532,10 +538,17 @@ function viewRateMore() {
 const TABS = [['foryou', 'For you'], ['new', "What's new"], ['following', 'Your stuff'], ['trailers', 'Trailers'], ['stats', 'Stats']];
 async function viewHome(tab = 'foryou', refresh = false) {
   const body = h('div', {}, spinner());
-  shell(h('div', { class: 'tabs' }, TABS.map(([k, label]) => h('a', { href: '#/home/' + k, class: k === tab ? 'on' : '', 'aria-current': k === tab ? 'page' : null }, label))), body);
+  // "Rebuild list": shown once something that shapes the picks has changed while this list was on screen.
+  const rebuild = h('button', { class: 'primary rebuild', hidden: true, title: 'Your ratings or preferences changed since this list was built',
+    onclick: () => viewHome('foryou', true) }, 'Rebuild list');
+  onStale = null;
+  shell(h('div', { class: 'tabs' }, TABS.map(([k, label]) => h('a', { href: '#/home/' + k, class: k === tab ? 'on' : '', 'aria-current': k === tab ? 'page' : null }, label)),
+    tab === 'foryou' ? rebuild : null), body);
   try {
     if (tab === 'foryou') {
       const { rows } = await api('/api/recs' + (refresh ? '?refresh=1' : ''));
+      STALE = false;   // the server rebuilds by itself when taste changed, so a list just fetched is current
+      onStale = () => { if (rebuild.isConnected) rebuild.hidden = false; };
       if (!rows.length) return body.replaceChildren(empty('No picks yet', 'Open My taste and rate a few titles.'));
       const hero = rows[0].items.find((i) => i.backdrop) || rows[0].items[0];
       body.replaceChildren(h('section', { class: 'hero', style: hero.backdrop ? `background-image:url(${IMG}w1280${hero.backdrop})` : '' },
