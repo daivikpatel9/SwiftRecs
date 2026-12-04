@@ -20,7 +20,12 @@
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/person.jpg</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/title.jpg</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/your-stuff.jpg</Screenshot>
-  <Changes>### 0.5.2
+  <Changes>### 0.5.3
+- Marvel, DC and superhero titles get rows of their own instead of crowding your top picks
+- Feel tags (Slow-burn, Dark, Tense...) on each title's page
+- Watchlist page fixed: shows everything on your Remux watchlist and what you added here
+
+### 0.5.2
 - A "Rebuild list" button on Home after you rate or change something; My taste is back in the top bar
 
 ### 0.5.1

@@ -305,6 +305,7 @@ async def title(media_type: str, tmdb_id: int, me=Depends(current)):
         "feel": [{"key": key, "label": label, "word": words[min(2, int(feel[key] * 3))]}
                  for key, label, words in engine.FEEL_PARTS if key in feel],
         "feel_estimated": feel_est,
+        "feel_tags": engine.feel_tags(media_type, tmdb_id),
         "genre_names": [g["name"] for g in d.get("genres") or []],
         "runtime": d.get("runtime") or (d.get("episode_run_time") or [None])[0],
         "seasons": d.get("number_of_seasons"),

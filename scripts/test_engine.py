@@ -258,6 +258,23 @@ async def main():
             engine._feel.clear()
             assert not d3["feel"] and not any(it.get("stretch") for _, _, it in row_keys(res)), "feel used with the table off"
             ok("feel: a part singled out leans the picks, clears cleanly, and a missing table changes nothing else")
+
+    # 12. superheroes: someone whose best picks they crowd gets them in rows of their own; nobody else sees a change
+    fans = 0
+    for uid in users_with_signals():
+        res, d = await build(uid, debug=True)
+        hero = d["hero"]
+        rows = {r["id"]: [(it["type"], it["id"]) for it in r["items"]] for r in res["rows"]}
+        for mt, top in (("movie", "top-movies"), ("tv", "top-tv")):
+            mine = {k for k in hero if k[0] == mt}
+            if not mine:
+                assert f"hero-{mt}" not in rows, "superhero row shown to someone they do not crowd"
+                continue
+            fans += 1
+            assert sum(k in mine for k in rows.get(top, [])) <= engine.HERO_PER_ROW, f"superheroes crowd {top}"
+            assert all(k in mine for k in rows.get(f"hero-{mt}", [])), "another title in the superhero row"
+    print(f"     superheroes set apart for {fans} film or series lists")
+    ok("superheroes: a few in the top rows, the rest in rows of their own, and only where they would crowd")
     print(f"\n{len(PASSED)} checks passed")
 
 

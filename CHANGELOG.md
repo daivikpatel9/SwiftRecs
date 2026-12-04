@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.5.3 - 2026-12-04
+
+### Added
+- **Marvel, DC and superheroes get rows of their own.** If superhero titles would take up a large part of your best
+  picks, "Top series picks for you" and "Top movie picks for you" now keep only the three that fit you best, and the
+  rest move to "Marvel, DC and superhero series for you" and "... films for you" just below. Most other rows hold at
+  most three as well; rows about one title or person ("Because you liked", "Starring") are left alone. Films and
+  series are judged separately, and nothing changes for someone whose picks they do not crowd.
+- **Feel tags on a title's page.** Next to the genres, up to four dashed tags say how a title feels ("Slow-burn",
+  "Dark", "Tense", "Funny", "Visually striking" and so on), most marked first. Only the scales where it stands out
+  are shown.
+
+### Fixed
+- **Watchlist showed the wrong titles.** The page left out anything you had started or finished. It now lists
+  everything on your Remux watchlist plus what you added in SwiftRecs, and says which is which and whether you have
+  started or watched it. Remux is still only read, never written.
+
 ## 0.5.2 - 2026-12-04
 
 ### Added

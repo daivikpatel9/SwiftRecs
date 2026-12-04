@@ -805,7 +805,7 @@ async function viewTitle(type, id) {
     if ('watch' in t.mine) return toast('This comes from your Remux history');
     const snap = { mine, seen };
     seen = !seen; await rate(it, seen ? 'seen' : 'unseen');
-    if (seen) { wanted = false; delete t.mine.want; }
+    if (seen) { delete t.mine.want; wanted = 'watchlist' in t.mine; }   // a Remux watchlist entry stays until removed there
     if (!seen && 'onboard' in t.mine) {   // un-watching a title rated during setup: keep the rating, drop the "seen" it implied
       await rate(it, 'clear'); delete t.mine.onboard;
       if (mine) await rate(it, mine);
@@ -816,7 +816,7 @@ async function viewTitle(type, id) {
     const snap = { mine, seen };
     mine = mine === value ? null : value;
     await rate(it, mine || 'clear');
-    if (mine) { wanted = false; delete t.mine.want; }
+    if (mine) { delete t.mine.want; wanted = 'watchlist' in t.mine; }
     let extra = '';
     if (mine && mine !== 'no' && !seen) { seen = true; await rate(it, 'seen'); extra = ' Also marked as watched.'; }   // you can only love or like what you have watched
     paint(); toast((mine ? msg + '.' : 'Rating removed.') + extra, 7000, ['Undo', () => restore(snap)]);
@@ -920,7 +920,9 @@ async function viewTitle(type, id) {
         h('h1', {}, t.title), t.tagline ? h('p', { class: 'tagline' }, t.tagline) : null,
         unreleased(t) ? h('p', { class: 'soon' }, `Not released yet. Expected ${day(t.date)}.`) : null,
         h('div', { class: 'facts' }, facts.map((f) => h('span', {}, String(f)))), scores,
-        h('div', { class: 'chips small' }, t.genre_names.map((g) => h('span', { class: 'chip' }, g))),
+        // Genres, then how it feels: tags for the scales where this title sits near one end.
+        h('div', { class: 'chips small' }, t.genre_names.map((g) => h('span', { class: 'chip' }, g)),
+          (t.feel_tags || []).map((f) => h('span', { class: 'chip feel', title: t.feel_estimated ? 'How it feels, estimated from its description' : 'How it feels' }, f))),
         (x.audio || []).length ? h('div', { class: 'understood audio' }, h('span', {}, 'Audio known:'),
           x.audio.map((a) => h('span', { class: 'chip' }, a.name + (a.original ? ' (original)' : ''), h('small', {}, a.sources.join(', '))))) : null,
         universes,
@@ -1404,9 +1406,9 @@ async function viewTaste() {
 async function viewWatchlist() {
   const main = shell(spinner());
   const { items } = await api('/api/watchlist');
-  const count = h('p', { class: 'dim' }, items.length ? `${items.length} title${items.length === 1 ? '' : 's'} saved for later. They leave this list when you watch or rate them.` : '');
+  const count = h('p', { class: 'dim' }, items.length ? `${items.length} title${items.length === 1 ? '' : 's'} saved for later. Titles you added here leave the list when you rate them or mark them watched; titles from your Remux watchlist stay until you remove them in Remux.` : '');
   main.replaceChildren(h('div', { class: 'pad' }, h('h1', { class: 'pagetitle' }, 'Watchlist'), count,
-    items.length ? byType(items, (it) => ({ wanted: it.from === 'SwiftRecs', note: [it.year, it.from === 'Remux' ? 'from Remux' : `added ${monthYear(it.added)}`].filter(Boolean).join(' · ') }))
+    items.length ? byType(items, (it) => ({ wanted: it.own || it.from === 'SwiftRecs', note: [it.year, it.from === 'Remux' ? 'from Remux' : `added ${monthYear(it.added)}`, it.state].filter(Boolean).join(' · ') }))
       : empty('Your watchlist is empty', 'Use the bookmark on any poster, or "Add to watchlist" on a title page.')));
 }
 

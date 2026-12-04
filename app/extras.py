@@ -1671,20 +1671,28 @@ async def admin_mdblist(body: dict = Body(...), me=Depends(admin)):
 # ---------------------------------------------------------------- watchlist
 @router.get("/api/watchlist")
 async def watchlist(me=Depends(current)):
-    """Titles saved for later: added here, or on the Remux watchlist."""
-    rows = db.q("SELECT media_type, tmdb_id, source, ts FROM signals WHERE user_id=? AND source IN ('want','watchlist') ORDER BY ts DESC",
-                (me["user_id"],))
-    hidden = engine.hidden_keys(me["user_id"])
-    seen, keys = set(), []
+    """Titles saved for later: added here, or on the Remux watchlist. Everything on either list is returned, also what
+    has since been started or watched (`state`), so this list always agrees with "On watchlist" on a title page.
+    `from` is Remux when Remux lists it (it can only be removed there); `own` says it was also added here."""
+    uid = me["user_id"]
+    rows = db.q("SELECT media_type, tmdb_id, source, ts FROM signals WHERE user_id=? AND source IN ('want','watchlist') ORDER BY ts DESC", (uid,))
+    order, info = [], {}
     for r in rows:
         k = (r["media_type"], r["tmdb_id"])
-        if k in seen or k in hidden:
-            continue
-        seen.add(k)
-        keys.append((k, r["source"], r["ts"]))
-    dets = await asyncio.gather(*[tmdb.details(k[0], k[1]) for k, _, _ in keys])
-    return {"items": [{**tmdb.compact(d, k[0]), "from": "Remux" if src == "watchlist" else "SwiftRecs", "added": ts}
-                      for (k, src, ts), d in zip(keys, dets) if d.get("id")]}
+        if k not in info:
+            order.append(k)
+            info[k] = {"ts": r["ts"], "sources": set()}
+        info[k]["sources"].add(r["source"])
+    started = ("progress", "manual_progress", "abandon")
+    state = {}
+    for r in db.q("SELECT media_type, tmdb_id, source FROM signals WHERE user_id=? AND source NOT IN ('want','watchlist')", (uid,)):
+        k = (r["media_type"], r["tmdb_id"])
+        if k in info and r["source"] in engine.HIDE_SOURCES:
+            state[k] = "Started" if r["source"] in started and state.get(k) != "Watched" else "Watched"
+    dets = await asyncio.gather(*[tmdb.details(k[0], k[1]) for k in order])
+    return {"items": [{**tmdb.compact(d, k[0]), "from": "Remux" if "watchlist" in info[k]["sources"] else "SwiftRecs",
+                       "own": "want" in info[k]["sources"], "added": info[k]["ts"], "state": state.get(k, "")}
+                      for k, d in zip(order, dets) if d.get("id")]}
 
 
 # ---------------------------------------------------------------- what was imported from the server, and each person's settings

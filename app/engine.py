@@ -115,6 +115,12 @@ MODEL_CACHE_FILMS = 4000  # film-model scores kept with the cached picks for sco
 
 EXPLICIT = ("thumb", "onboard", "rating")          # what the person told us directly
 LEGACY_LIKE, LIKE = 0.6, 0.75   # "like" was stored as 0.6 before 0.3.2: read it as today's 0.75
+# Superhero titles (TMDB keywords: superhero, superhero team, Marvel Cinematic Universe, DC Extended Universe,
+# Arrowverse). There are so many, so alike, that a fan's rows fill up with them: they get rows of their own, and every
+# other row carries only a few.
+HERO_KEYWORDS = "9715|155030|180547|229266|375211"
+HERO_PER_ROW = 3          # superhero titles a general row may hold once they have their own row
+HERO_CROWD = (40, 6)      # they are set apart once this many of a person's best N films (or series) are superhero titles
 HIDE_SOURCES = ("watch", "thumb", "onboard", "favorite", "rating", "abandon", "rewatch", "progress", "seen", "manual_progress", "netflix")
 YEAR = 365 * 86400
 
@@ -449,6 +455,13 @@ FEEL_PARTS = (("pace", "Pacing", ("slow", "steady", "fast")), ("tone", "Tone", (
               ("emotion", "Emotion", ("detached", "moderate", "moving")), ("complexity", "Plot", ("simple", "moderate", "intricate")),
               ("violence", "Violence", ("gentle", "moderate", "violent")))
 FEEL_KEYS = tuple(p[0] for p in FEEL_PARTS)
+# Short tags for a title that sits near one end of a scale: scale -> (tag at the low end, tag at the high end).
+FEEL_TAGS = {"pace": ("Slow-burn", "Fast-paced"), "tone": ("Light-hearted", "Dark"), "tension": ("Relaxed", "Tense"),
+             "humour": ("Serious", "Funny"), "complexity": ("Easy to follow", "Intricate plot"), "emotion": (None, "Moving"),
+             "violence": ("Gentle", "Violent"), "visual": (None, "Visually striking"), "realism": ("Fantastical", "Grounded"),
+             "dialogue": ("Action-driven", "Dialogue-driven")}
+FEEL_TAG_EDGE = 0.2       # a tag is shown for a scale within this distance of either end
+FEEL_TAG_MAX = 4
 FEEL_W = 0.25             # how far feel can move a score: FEEL_W x (preference x where the title sits), summed over scales
 FEEL_CAP = 0.2            # ... and never by more than this either way
 FEEL_IMPLICIT = 0.3       # what the liked titles have in common counts this much; a part singled out counts in full
@@ -501,6 +514,14 @@ def feel_of(media_type, tmdb_id):
     if not row:
         return {}, False
     return {n: row[0][i] / 254 for i, n in enumerate(m["order"]) if row[0][i] != 255}, bool(row[2])
+
+
+def feel_tags(media_type, tmdb_id):
+    """Up to four short tags for what stands out about how a title feels ("Fast-paced", "Dark"), most marked first."""
+    vals, _ = feel_of(media_type, tmdb_id)
+    marked = sorted(((abs(v - 0.5), FEEL_TAGS[n][v > 0.5]) for n, v in vals.items()
+                     if n in FEEL_TAGS and min(v, 1 - v) <= FEEL_TAG_EDGE and FEEL_TAGS[n][v > 0.5]), reverse=True)
+    return [tag for _, tag in marked[:FEEL_TAG_MAX]]
 
 
 def _feel_vec(row):
@@ -1035,7 +1056,7 @@ async def build(user_id, force=False):
     def rerank(keys, n):
         """Greedy pick that keeps the language mix close to the person's own and avoids genre runs."""
         pool = sorted(keys, key=lambda k: -scores[k])[: n * 6]
-        picked, lang_n, recent = [], Counter(), []
+        picked, lang_n, recent, hero_n = [], Counter(), [], 0
         while pool and len(picked) < n:
             def adj(k):
                 it = cand[k]
@@ -1048,14 +1069,29 @@ async def build(user_id, force=False):
                     pen += 1.5 * max(0.0, over) if len(picked) >= 3 else 0
                 g = (fold(it["genres"]) or [0])[0]
                 pen += 0.07 * recent[-4:].count(g)
+                if k in hero and hero_n >= HERO_PER_ROW:
+                    pen += 9.0   # superhero titles beyond a few wait for their own row
                 return scores[k] - pen
             k = max(pool, key=adj)
+            if k in hero and hero_n >= HERO_PER_ROW:
+                break            # only superhero titles are left in the pool
             pool.remove(k)
             picked.append(k)
+            hero_n += k in hero
             lang_n[wl(k)] += 1
             recent.append((fold(cand[k]["genres"]) or [0])[0])
         return picked
 
+    hero_lists = await asyncio.gather(
+        tmdb.discover("tv", pages=8, with_keywords=HERO_KEYWORDS, sort_by="vote_count.desc"),
+        tmdb.discover("movie", pages=10, with_keywords=HERO_KEYWORDS, sort_by="vote_count.desc"))
+    hero_all = {(x["type"], x["id"]) for lst in hero_lists for x in lst} & set(cand)
+    # Set apart only for someone whose best picks they would otherwise crowd (films and series judged separately).
+    hero = set()
+    for mt in ("movie", "tv"):
+        best = sorted((k for k in cand if k[0] == mt), key=lambda k: -scores[k])[:HERO_CROWD[0]]
+        if sum(k in hero_all for k in best) >= HERO_CROWD[1]:
+            hero |= {k for k in hero_all if k[0] == mt}
     rows, used = [], set()
 
     def add(row_id, title, keys, subtitle="", why=None, mark=True):
@@ -1081,7 +1117,7 @@ async def build(user_id, force=False):
                                         ("tv", "top-tv", "Top series picks for you", shows)):
             top = rerank(keys, 30)
             # One stretch pick in each top row, said to be one: well reviewed, outside their usual, familiar in feel.
-            stretch = next((k for k in familiar if k[0] == mt and k not in top and quality(cand[k]) >= 7.0), None)
+            stretch = next((k for k in familiar if k[0] == mt and k not in top and k not in hero and quality(cand[k]) >= 7.0), None)
             add(row_id, label, top)
             if stretch and len(top) >= 12 and rows and rows[-1]["id"] == row_id:
                 rows[-1]["items"].insert(7, {**out(stretch, "A stretch: outside your usual, but it feels like your favourites"), "stretch": True})
@@ -1091,9 +1127,18 @@ async def build(user_id, force=False):
             """A row built from its own candidate source, still ordered by the person's score and never repeating
             what the rows above already show."""
             keys = sorted({k for k in keys if k in cand and k not in used and scores[k] > floor},
-                          key=order or (lambda k: -scores[k]))[:n]
+                          key=order or (lambda k: -scores[k]))
+            if not row_id.startswith(("hero-", "because-", "person-")):   # those rows are about the title or person
+                few = [k for k in keys if k in hero][:HERO_PER_ROW]
+                keys = [k for k in keys if k not in hero or k in few]
+            keys = keys[:n]
             if len(keys) >= 6:
                 add(row_id, title, keys, subtitle, why=why)
+
+        # Superheroes get their own rows, straight after the top picks.
+        for mt, label in (("tv", "Marvel, DC and superhero series for you"), ("movie", "Marvel, DC and superhero films for you")):
+            extra(f"hero-{mt}", label, [k for k in hero if k[0] == mt],
+                  "Kept in a row of their own, so they do not crowd your other picks", None, n=30)
 
         # "Dubbed in Hindi for you": titles from other languages that have (or very likely have) audio in a language
         # they chose for dubs. "More in <language>" rows below stay about the original language.
@@ -1230,7 +1275,7 @@ async def build(user_id, force=False):
     result = {"rows": rows, "profile": profile, "built_at": time.time(), "model": model}
     if DEBUG is not None:   # scripts/test_engine.py looks inside
         DEBUG.update(collab=dict(collab), tmdb_collab=tmdb_collab, hidden=hidden, cover=cover, m_norm=m_norm,
-                     s_norm=s_norm, cand=set(cand), cmax=cmax, feel=feel_pref, near=near if has_taste else {}, scores=dict(scores))
+                     s_norm=s_norm, cand=set(cand), cmax=cmax, feel=feel_pref, near=near if has_taste else {}, scores=dict(scores), hero=hero)
     db.run("INSERT OR REPLACE INTO rec_cache(user_id, sigver, body, ts) VALUES(?,?,?,?)",
            (user_id, user["sigver"], json.dumps(result), time.time()))
     return result

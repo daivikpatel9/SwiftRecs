@@ -224,6 +224,7 @@ a.person { display: block; } a.person:hover .name { color: var(--accent-text); }
 span.chip { color: var(--dim); }
 .chip.s1 { border-color: var(--accent); color: var(--accent-text); } .chip.s2 { background: var(--red-fill); border-color: var(--accent); color: #fff; }
 .chip small { opacity: .8; font-weight: 400; }
+.chip.feel { background: none; border-style: dashed; color: var(--dim); }
 .chip:disabled { opacity: .35; cursor: not-allowed; }
 .chip.withglyph { padding-left: 4px; } .chip.withglyph small { color: var(--dim); }
 @media (pointer: coarse) { .chip { min-height: 40px; } .chips.small .chip { min-height: 34px; } }
