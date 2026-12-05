@@ -8,7 +8,7 @@ from . import config
 
 _lock = threading.RLock()
 # Bump this whenever the tables below change. On start-up an older database is backed up first, then upgraded.
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 _path = config.DATA_DIR / "swiftrecs.db"
 _existing = _path.exists() and _path.stat().st_size > 0
 _conn = sqlite3.connect(_path, check_same_thread=False, isolation_level=None)
@@ -94,6 +94,54 @@ if "app_admin" not in [r["name"] for r in _conn.execute("PRAGMA table_info(users
     _conn.execute("UPDATE users SET app_admin=1 WHERE is_admin=1 AND (onboarded=1 OR id IN (SELECT user_id FROM sessions))")
 if "prefs" not in [r["name"] for r in _conn.execute("PRAGMA table_info(users)")]:
     _conn.execute("ALTER TABLE users ADD COLUMN prefs TEXT DEFAULT '{}'")
+
+
+def canon_uid(value):
+    """A Remux user id in one fixed form (lower case, with dashes). Remux 0.43 began sending ids without dashes;
+    it accepts both, and without this every person would appear twice."""
+    s = str(value or "").replace("-", "").lower()
+    if len(s) == 32 and all(ch in "0123456789abcdef" for ch in s):
+        return f"{s[:8]}-{s[8:12]}-{s[12:16]}-{s[16:20]}-{s[20:]}"
+    return str(value or "")
+
+
+def _merge_duplicate_users():
+    """Fold people saved under an id without dashes into the same person's dashed id, keeping everything of both."""
+    odd = [r["id"] for r in _conn.execute("SELECT id FROM users") if canon_uid(r["id"]) != r["id"]]
+    refs = [(t, c) for t, c in (("sessions", "user_id"), ("signals", "user_id"), ("events", "user_id"), ("user_lists", "user_id"),
+                                ("plays", "user_id"), ("tv_access", "user_id"), ("aspects", "user_id"),
+                                ("api_tokens", "user_id"), ("tvs", "owner"))]
+    stray = {r[0] for t, c in refs for r in _conn.execute(f"SELECT DISTINCT {c} FROM {t}") if r[0] and canon_uid(r[0]) != r[0]}
+    if not odd and not stray:
+        return
+    _conn.execute("BEGIN")
+    try:
+        for old in sorted(set(odd) | stray):
+            new = canon_uid(old)
+            for t, c in refs:
+                _conn.execute(f"UPDATE OR IGNORE {t} SET {c}=? WHERE {c}=?", (new, old))
+                _conn.execute(f"DELETE FROM {t} WHERE {c}=?", (old,))   # the same row already existed under the dashed id
+            dup = _conn.execute("SELECT * FROM users WHERE id=?", (old,)).fetchone()
+            if not dup:
+                continue
+            keep = _conn.execute("SELECT * FROM users WHERE id=?", (new,)).fetchone()
+            if not keep:
+                _conn.execute("UPDATE users SET id=? WHERE id=?", (new, old))
+                continue
+            if dup["onboarded"] and not keep["onboarded"]:   # the setup was done under the newer id
+                _conn.execute("UPDATE users SET onboarded=1, langs=?, groups=?, dub=?, prefs=? WHERE id=?",
+                              (dup["langs"], dup["groups"], dup["dub"], dup["prefs"], new))
+            _conn.execute("UPDATE users SET app_admin=MAX(app_admin, ?), sigver=sigver+?+1, synced_at=0 WHERE id=?",
+                          (dup["app_admin"], dup["sigver"], new))
+            _conn.execute("DELETE FROM users WHERE id=?", (old,))
+        _conn.execute("COMMIT")
+        print(f"[db] merged {len(odd)} duplicate profile(s) saved under a second form of the same Remux id")
+    except Exception:
+        _conn.execute("ROLLBACK")
+        raise
+
+
+_merge_duplicate_users()
 _conn.execute("DELETE FROM rec_cache")  # recommendations are rebuilt after every upgrade/restart
 _conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 

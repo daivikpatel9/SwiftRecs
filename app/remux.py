@@ -11,7 +11,7 @@ import secrets
 
 import httpx
 
-from . import settings
+from . import db, settings
 
 _client = httpx.AsyncClient(timeout=60)
 
@@ -53,7 +53,7 @@ async def login(username, password):
     if status != 200 or not body or not body.get("AccessToken"):
         return None
     u = body["User"]
-    return {"token": body["AccessToken"], "id": u["Id"], "name": u["Name"],
+    return {"token": body["AccessToken"], "id": db.canon_uid(u["Id"]), "name": u["Name"],
             "is_admin": bool((u.get("Policy") or {}).get("IsAdministrator"))}
 
 
@@ -63,7 +63,7 @@ async def logout(token):
 
 async def users():
     _, body = await call("GET", "/Users", settings.get("remux_api_key"))
-    return body or []
+    return [{**u, "Id": db.canon_uid(u.get("Id"))} for u in (body or []) if isinstance(u, dict)]
 
 
 async def items(user_id, token=None, **params):

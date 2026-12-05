@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.4 - 2026-12-04
+
+### Fixed
+- **Everyone appeared twice under Admin, and signing in asked for the setup again.** Remux 0.43 began sending user
+  ids in a second form (without dashes), so SwiftRecs took each person for someone new. Ids are now read in one
+  form, and on the first start the duplicates are folded back into the original profiles: ratings, watch history,
+  sign-ins and settings of both are kept. A backup of the database is written first (version 9 to 10).
+
 ## 0.5.3 - 2026-12-04
 
 ### Added
