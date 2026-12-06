@@ -82,6 +82,8 @@ CREATE TABLE IF NOT EXISTS aspects(
   PRIMARY KEY(user_id, media_type, tmdb_id, aspect));
 CREATE TABLE IF NOT EXISTS api_tokens(
   id TEXT PRIMARY KEY, hash TEXT UNIQUE, user_id TEXT, name TEXT, created REAL, last_used REAL DEFAULT 0);
+-- A person's private catalog link (see addon.py). No row: the link is switched off.
+CREATE TABLE IF NOT EXISTS addon_feeds(user_id TEXT PRIMARY KEY, token TEXT UNIQUE, created REAL);
 """)
 
 
@@ -118,6 +120,13 @@ def _merge_duplicate_users():
     try:
         for old in sorted(set(odd) | stray):
             new = canon_uid(old)
+            # Where both ids hold an answer about the same thing, the later one is what the person last said.
+            for t, part in (("signals", "source"), ("aspects", "aspect")):
+                _conn.execute(f"DELETE FROM {t} WHERE user_id=? AND EXISTS (SELECT 1 FROM {t} o WHERE o.user_id=? AND "
+                              f"o.media_type={t}.media_type AND o.tmdb_id={t}.tmdb_id AND o.{part}={t}.{part} AND o.ts>{t}.ts)",
+                              (new, old))
+            _conn.execute("UPDATE tv_access SET enabled=1 WHERE user_id=? AND tv_id IN "
+                          "(SELECT tv_id FROM tv_access WHERE user_id=? AND enabled=1)", (new, old))
             for t, c in refs:
                 _conn.execute(f"UPDATE OR IGNORE {t} SET {c}=? WHERE {c}=?", (new, old))
                 _conn.execute(f"DELETE FROM {t} WHERE {c}=?", (old,))   # the same row already existed under the dashed id
@@ -142,6 +151,9 @@ def _merge_duplicate_users():
 
 
 _merge_duplicate_users()
+# Answers remembered from TMDB and the other sources are only ever read while fresh (a month at most), yet were kept
+# for ever: on a busy server that grew to gigabytes. Anything two months old goes.
+_conn.execute("DELETE FROM tmdb_cache WHERE ts < ?", (time.time() - 60 * 86400,))
 _conn.execute("DELETE FROM rec_cache")  # recommendations are rebuilt after every upgrade/restart
 _conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 

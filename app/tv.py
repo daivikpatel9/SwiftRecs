@@ -177,6 +177,9 @@ _live = {}        # (kind, host) -> open connection, kept between requests so co
 _locks = {}
 
 
+_power_sent = {}      # host -> when the power button was last pressed from here
+
+
 def _lock(key):
     return _locks.setdefault(key, asyncio.Lock())
 
@@ -342,9 +345,12 @@ async def _android_do(tv, command):
         raise TVError("That app is not installed on this TV. Choose another app in your TV settings.")
     r = await _android(tv)
     if command in ("power", "power_on", "power_off"):
-        on = bool(r.is_on)
-        if command == "power" or (command == "power_on") != on:
-            r.send_key_command("POWER")
+        async with _lock("power:" + tv["host"]):
+            on = bool(r.is_on)
+            just = time.time() - _power_sent.get(tv["host"], 0) < 8       # the TV may not report the last press yet
+            if command == "power" or ((command == "power_on") != on and not just):
+                r.send_key_command("POWER")
+                _power_sent[tv["host"]] = time.time()
         return {"was_on": on}
     if command == "open_app":
         link = APP_LINKS.get(tv["app"])
@@ -1104,9 +1110,9 @@ def _session_of(tv, sessions):
     """The Remux session that is this TV: the device it was learned to be the first time something was played on it.
     Never matched by address here, or pointing a TV at someone's phone would hand over control of that phone."""
     if tv["device_id"]:
-        for s in sessions:
-            if _norm(s.get("DeviceId") or s.get("Id")) == _norm(tv["device_id"]):
-                return s
+        same = [s for s in sessions if _norm(s.get("DeviceId") or s.get("Id")) == _norm(tv["device_id"])]
+        if same:      # a device signed in again can be listed twice for a while: take the one that is alive
+            return max(same, key=lambda s: (bool(s.get("SupportsRemoteControl")), str(s.get("LastActivityDate") or "")))
     return None
 
 
@@ -1489,6 +1495,12 @@ async def _play_job(job, me, tv, mt, tid, item=None, start=None, other=None, res
         steps.append(f"{name} {time.time() - began:.1f}s")
         if name in ("done", "failed"):        # where the time went, for when a play feels slow
             print(f"[tv] play on {tv['kind']}: " + " > ".join(steps) + ("" if name == "done" else f" ({message})"), flush=True)
+    def said(result, session):
+        msg = _playing_msg(tv, session, me)
+        if result.get("other"):
+            msg += ". Remux lists a different title than the one you chose; if it is the wrong one, press play again"
+        return msg
+
     try:
         stage("finding")
         if item or mt is None:
@@ -1513,7 +1525,7 @@ async def _play_job(job, me, tv, mt, tid, item=None, start=None, other=None, res
             stage("starting")
             result = await remux.play_on(key, other["Id"], play_id, start_seconds=start)
             if result["confirmed"]:
-                return stage("done", _playing_msg(tv, other, me))
+                return stage("done", said(result, other))
             app = other.get("Client") or "That app"
             return stage("failed", f"Remux refused the play command for {app}." if not result["sent"] else
                          f"The play command was sent, but {app} did not start playing. Start it on the TV, or use "
@@ -1531,14 +1543,16 @@ async def _play_job(job, me, tv, mt, tid, item=None, start=None, other=None, res
             except TVError:
                 pass
 
-        def signed_in(live):
+        def signed_in(live, known=None):
             """Whether the TV's app has shown a sign of life in Remux since this play began: a device that looks
             like it has appeared or reported in. It is then past any "who is watching" screen and on its own pages,
             where a blind OK would open whatever title happens to be highlighted (the first one on its home page)."""
             hint = CLIENT_HINTS.get(tv["app"])
+            ids = {_norm(tv["device_id"]), _norm((known or {}).get("DeviceId") or (known or {}).get("Id"))} - {""}
             for s in live:
-                if _norm(s.get("DeviceId") or s.get("Id")) != _norm(tv["device_id"] or "-") and not (
-                        hint and hint in (s.get("Client") or "").lower() and _looks_like(tv, s)):
+                # An Apple TV's app is listed under the room's name, so there the app's own name has to do.
+                named = hint and hint in (s.get("Client") or "").lower() and (tv["kind"] == "appletv" or _looks_like(tv, s))
+                if _norm(s.get("DeviceId") or s.get("Id")) not in ids and not named:
                     continue
                 # An Apple TV picks its own profile (see _apple_user), so an app listed there at all is signed in.
                 if tv["kind"] == "appletv" or s.get("Id") not in before or seen_at.get(s.get("Id")) != s.get("LastActivityDate"):
@@ -1556,10 +1570,11 @@ async def _play_job(job, me, tv, mt, tid, item=None, start=None, other=None, res
                 stage("starting")
                 if start is None and not item:
                     start = await resume(ready)
-                if (await remux.play_on(key, ready["Id"], play_id, start_seconds=start, wait=7))["confirmed"]:
+                result = await remux.play_on(key, ready["Id"], play_id, start_seconds=start, wait=7)
+                if result["confirmed"]:
                     if not item:          # a reopen already has its record; Remux may still say 0:00 here
                         await _remember_after_play(tv, ready["Id"])
-                    return stage("done", _playing_msg(tv, ready, me))
+                    return stage("done", said(result, ready))
         # Only wake a TV that is off, and only say "Switching the TV on" when that is what is happening.
         try:
             was_on = bool((await tv_state(tv)).get("on"))
@@ -1629,7 +1644,8 @@ async def _play_job(job, me, tv, mt, tid, item=None, start=None, other=None, res
             stale = session and turn < 10 and seen_at.get(session.get("Id")) and seen_at[session["Id"]] == session.get("LastActivityDate")
             if session and not stale:
                 break
-            if turn in (8, 14, 20) and not picker and not signed_in(live):
+            # Never when the app was already open and signed in before this began: it is on its own pages.
+            if turn in (8, 14, 20) and not picker and not (ready and not restart) and not signed_in(live):
                 await press_ok()
         if not session:
             if tv["app"] not in {a["id"] for a in APPS[tv["kind"]]}:
@@ -1653,7 +1669,7 @@ async def _play_job(job, me, tv, mt, tid, item=None, start=None, other=None, res
             if result["confirmed"]:
                 if not item:
                     await _remember_after_play(tv, session["Id"])
-                return stage("done", _playing_msg(tv, session, me))
+                return stage("done", said(result, session))
             if not result["sent"]:
                 return stage("failed", "Remux refused the play command for this TV.")
             if not attempt and await _app_alive(tv) is False:
@@ -1661,7 +1677,7 @@ async def _play_job(job, me, tv, mt, tid, item=None, start=None, other=None, res
                 await tv_do(tv, "open_app")      # it crashed: open it again and leave it longer this time
                 await asyncio.sleep(13)
                 continue
-            if not attempt and not picker and not signed_in(await _sessions()):
+            if not attempt and not picker and not (ready and not restart) and not signed_in(await _sessions(), session):
                 await press_ok()                 # it may be sitting on its "who is watching" screen
             await asyncio.sleep(3)               # the app may still be loading: give it one more go
         who = session.get("UserName")
@@ -1709,10 +1725,12 @@ def _start_job(me, tv, mt, tid, item=None, start=None, other=None, restart=False
     for running_id, running in _jobs.items():      # one at a time per TV: two would fight over the power button
         if running["tv"] == tv["id"] and running["stage"] not in ("done", "failed"):
             if running["user"] == me["user_id"]:
+                if running.get("what") != (mt, tid, item):
+                    raise HTTPException(409, "This TV is still starting the last title. Try again in a moment.")
                 return {"ok": True, "job": running_id, "type": mt, "id": tid, "already": True}
             raise HTTPException(409, "Someone else is starting something on this TV right now")
     job_id = secrets.token_urlsafe(9)
-    _jobs[job_id] = job = {"user": me["user_id"], "tv": tv["id"], "stage": "finding", "label": STAGES["finding"],
+    _jobs[job_id] = job = {"user": me["user_id"], "tv": tv["id"], "what": (mt, tid, item), "stage": "finding", "label": STAGES["finding"],
                            "message": "", "ts": time.time()}
     job["task"] = asyncio.create_task(_play_job(job, me, tv, mt, tid, item, start, other, restart))
     return {"ok": True, "job": job_id, "type": mt, "id": tid}

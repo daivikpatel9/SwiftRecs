@@ -86,6 +86,29 @@ try:
     r = expect("GET", "/api/no-such-thing", None, (404,))
     assert r.headers["content-type"].startswith("application/json"), "unknown API path served the page"
     expect("GET", "/", None, (200,))
+    # The catalog link: off until switched on, readable without a session, dead once renewed or switched off.
+    assert expect("GET", "/api/addon", None, (200,)).json() == {"enabled": False, "url": "", "catalogs": [c[3] for c in main.addon.CATALOGS]}
+    expect("POST", "/api/addon", {"enabled": "maybe"}, BAD)
+    url = expect("POST", "/api/addon", {"enabled": True}, (200,)).json()["url"]
+    path = url.split("testserver", 1)[1]
+    assert expect("POST", "/api/addon", {"enabled": True}, (200,)).json()["url"] == url, "switching on twice changed the link"
+    client.cookies.clear()
+    m = expect("GET", path, None, (200,))
+    assert m.headers["access-control-allow-origin"] == "*" and len(m.json()["catalogs"]) == 4
+    base = path.rsplit("/", 1)[0]
+    assert expect("GET", base + "/catalog/movie/swiftrecs-watchlist.json", None, (200,)).json() == {"metas": []}
+    assert expect("GET", base + "/catalog/series/swiftrecs-watchlist/skip=100.json", None, (200,)).json() == {"metas": []}
+    expect("GET", base + "/catalog/movie/nope.json", None, (404,))
+    r = expect("GET", "/addon/not-a-real-link-at-all/manifest.json", None, (404,))
+    assert r.headers["content-type"].startswith("application/json")
+    expect("GET", "/api/addon", None, (401,))
+    client.cookies.set(main.COOKIE, "sid1")
+    new = expect("POST", "/api/addon", {"renew": True}, (200,)).json()["url"]
+    assert new != url
+    expect("GET", path, None, (404,), "old link after renew")
+    assert expect("POST", "/api/addon", {"enabled": False}, (200,)).json()["enabled"] is False
+    expect("GET", new.split("testserver", 1)[1], None, (404,), "link after switching off")
+    assert expect("POST", "/api/addon", {"renew": True}, (200,)).json()["enabled"] is False, "renew switched it on"
 finally:
     client.close()
     db._conn.close()

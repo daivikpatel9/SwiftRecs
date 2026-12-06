@@ -42,7 +42,7 @@ versions. The automatic FastAPI docs pages are switched off.
 | GET | `/api/onboarding/groups` | User | The mood groups, each with three example posters in the person's languages. |
 | POST | `/api/profile/groups` | User | Body: `groups`, a list of mood group keys. |
 | GET | `/api/onboarding/titles` | User | Up to 60 titles to rate, adapted to what the person has already liked; also the number already rated. |
-| POST | `/api/rate` | User | Body: `type`, `id`, `value`, optional `source` (`onboard` or `thumb`). `value` is `love`, `like`, `ok`, `no`, `clear` (remove rating), `seen` or `unseen` (mark or unmark as watched), `want` or `unwant` (add to or remove from the watchlist). |
+| POST | `/api/rate` | User | Body: `type`, `id`, `value`, optional `source` (`onboard` or `thumb`). `value` is `love`, `like`, `ok`, `no`, `clear` (remove rating), `seen` or `unseen` (mark or unmark as watched), `want` or `unwant` (add to or remove from the watchlist). `seen` and `no` also take the title off the SwiftRecs watchlist (`seen` not when `keep_want` is true); a like leaves it there. |
 | POST | `/api/onboarding/done` | User | Marks the taste setup as finished. |
 | GET | `/api/profile` | User | Language mix, genre scores, counts, the person's rated titles and the list of mood groups. |
 
@@ -69,7 +69,7 @@ versions. The automatic FastAPI docs pages are switched off.
 | --- | --- | --- | --- |
 | GET | `/api/title/{type}/{id}` | User | Title details plus the person's own ratings for it, the parts they singled out (`aspects`: aspect to `1` or `-1`), and how the title feels (`feel`: list of `key`, `label`, `word`; empty when unknown; `feel_estimated` is true when it was estimated from the description; `feel_tags`: up to four short tags such as "Fast-paced" for the scales where the title sits near one end). |
 | POST | `/api/aspects` | User | Body: `type`, `id`, `aspect` (`story`, `cast`, `style`, `genre`, `language`, or a feel scale: `pace`, `tone`, `tension`, `humour`, `emotion`, `complexity`, `violence`) and `value` (`1` liked, `-1` not for me, `0` clears it). `400` for anything else. The person's picks rebuild. |
-| GET | `/api/title/{type}/{id}/extra` | User | Trailer, cast, the person's activity and play log, similar titles (`similar`: for a film the trained model knows, its closest films first, then TMDB's list), franchise links, season list and saved episode progress (series), status and networks, confirmed audio languages (`audio`), `audio_note` and `scores`. `404` for an unknown title. |
+| GET | `/api/title/{type}/{id}/extra` | User | Trailer, cast, the person's activity and play log, similar titles (`similar`: for a film the trained model knows, its closest films first, then TMDB's list), franchise links, season list and saved episode progress (series), status and networks, confirmed audio languages (`audio`), `audio_note`, `scores`, up to four shortened viewer reviews from TMDB (`reviews`: `author`, `text`, `cut`, `rating`, `date`, `url`) and `reviews_more` (links to all reviews on TMDB and to the title's Rotten Tomatoes search). `404` for an unknown title. |
 | GET | `/api/person/{id}` | User | A person's biography and filmography, with seen flags and personal scores. |
 | GET | `/api/universes` | User | The built-in shared universes (`id`, `name`). |
 | GET | `/api/franchise/{kind}/{id}` | User | Every title of a franchise in release order with seen flags and the next one to watch. `kind` is `collection` (TMDB collection id) or `universe` (a key from `/api/universes`). `?tv=1` includes series for universes, `?tv=0` leaves them out; without it, series-first universes include them. Returns `name`, `has_tv`, `tv` (whether series are included), `tv_only` (the universe is (nearly) all series: series are always included and a series switch should be hidden), `total`, `seen`, `next`, `upcoming`, `release` (groups in release order, by phase or era) and `series` (groups by film series, larger universes only). |
@@ -162,6 +162,18 @@ acts as the person who made it, on these routes only.
 | POST | `/api/import/netflix/preview` | User | Body: `csv` (the text of a Netflix viewing-history file, up to 12 MB), optional `profile`. Returns `profiles` when the file covers several and none was chosen; otherwise `matched` (TMDB matches with `netflix` name, `n` viewings, `last`, `dates`, `sure`, `known`), `unmatched`, `viewings`, `first`, `latest`. Stores nothing. |
 | POST | `/api/import/netflix/save` | User | Body: `items` (the reviewed matches: `type`, `id`, `n`, `last`, `dates`). Saves them as watched on Netflix. Every item is checked first; one bad item saves nothing (`400`). Returns `saved`. |
 | POST | `/api/import/netflix/remove` | User | Forgets everything imported from Netflix (the person's own ratings are kept). Returns `removed`. |
+
+## Catalog link (add-on format)
+
+A person's picks and watchlist as catalogs, in the add-on format used by Stremio and read by Remux and other apps.
+Off until the person switches it on. The link is the key: anyone holding it can read these lists and nothing else.
+
+| Method | Path | Access | Purpose |
+|---|---|---|---|
+| GET | `/api/addon` | User | `enabled`, `url` (the manifest link, empty when off) and the `catalogs` names. |
+| POST | `/api/addon` | User | Body: `enabled` (switch) and/or `renew` (switch; replaces the link, the old one stops working). |
+| GET | `/addon/<key>/manifest.json` | Link | The add-on manifest: four catalogs. |
+| GET | `/addon/<key>/catalog/<movie\|series>/<id>.json` | Link | `id` is `swiftrecs-top` or `swiftrecs-watchlist`. Returns `metas` with IMDb ids; titles without one are left out, watched titles are left off the watchlist. |
 
 ## Webhook
 

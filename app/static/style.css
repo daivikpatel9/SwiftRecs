@@ -585,3 +585,16 @@ body.hasnp .savebar { bottom: 90px; }
 /* title page: which parts of a title worked */
 .whichparts { margin-top: 14px; } .whichparts .lead { display: block; color: var(--dim); font-size: 13px; margin-bottom: 6px; }
 .whichparts[hidden] { display: none; } .whichparts .lead.feel { margin-top: 10px; }
+
+/* Rows dragged sideways with a mouse (see app.js): no snapping or text selection while the hand is down. */
+@media (hover: hover) and (pointer: fine) { .strip { cursor: grab; } }
+.strip.dragging { cursor: grabbing; scroll-snap-type: none; user-select: none; -webkit-user-select: none; }
+.strip.dragging * { cursor: grabbing; }
+/* Viewer reviews on a title page. */
+.reviews { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 14px; max-width: 1100px; }
+.review { border: 1px solid var(--card-line); border-radius: var(--r-card); background: var(--card-bg); padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.review header { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; font-size: 14px; }
+.review header b { font-weight: 500; } .review .mark { color: var(--gold); } .review time { margin-left: auto; color: var(--faint); font-size: 13px; }
+.review p { margin: 0; color: var(--dim); font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.review a { margin-top: auto; color: var(--accent-text); font-size: 14px; text-decoration: none; } .review a:hover { text-decoration: underline; }
+.morelinks { margin-top: 14px; } .morelinks a.chip { text-decoration: none; color: var(--text); }

@@ -1,5 +1,53 @@
 # Changelog
 
+## 0.5.6 - 2026-12-05
+
+### Added
+- **Reviews on a title's page.** Up to four viewer reviews from TMDB, shortened, each with a link to the full text,
+  and two links to read more: all reviews on TMDB, and the title on Rotten Tomatoes. Rotten Tomatoes does not offer
+  its reviews to other software, so its reviews are linked to, not copied.
+- **Catalogs for other apps (optional).** Under Preferences, each person can switch on a private add-on link, in
+  the format Stremio uses. Added in Remux or Stremio, it gives four catalogs: top film picks, top series picks, and
+  the film and series watchlist. It is off by default, the link can be replaced or switched off, and SwiftRecs adds
+  nothing to the other app itself.
+- **Drag rows sideways with a mouse.** Hold the mouse button on any row of posters and drag. The wheel is left
+  alone, so it always scrolls the page.
+- **"Partly watched" for series.** A button on a series' page takes you to "Which episode are you up to?", and shows
+  "Up to S2 E5" once that is set. The watchlist shows the same for series you are part way through.
+- **The stretch pick is labelled.** The one pick in each top row from outside your usual taste now carries a
+  "Stretch pick" badge. It was meant to since 0.5.0, but the page never showed it.
+
+### Changed
+- **Liking a title no longer takes it off your watchlist.** Only marking it watched or "not for me" does.
+- On the watchlist, a title you only rated says "Rated", not "Watched".
+
+### Fixed
+Found in a review of the whole code base:
+- **A Remux hiccup could wipe everyone's synced history.** If Remux answered with an error while SwiftRecs read
+  watch history (for example while Remux was restarting), SwiftRecs took that as "nothing watched" and removed the
+  synced history until the next good read. A failed read is now skipped.
+- **Picks built while TMDB was not answering were kept for 12 hours**, which could leave an empty or thin home page.
+  They are now rebuilt on the next visit.
+- **The saved Remux key could be sent to a different address** by an admin changing the Remux address without
+  entering the key again. The saved key is now only used for the address it was saved for.
+- **Play on TV** only reports success straight away when the TV shows the title that was asked for; if something
+  else started it says so. The OK press that could open the wrong title is skipped in more cases, a second play
+  request for a different title no longer answers with the first one's progress, two "switch on" requests at once can
+  no longer switch an Android TV on and off again, and a TV listed twice in Remux is matched to its live entry.
+- **Webhook**: user ids are read in one form (plays were filed under an id nobody had), a burst of events now causes
+  one history read, not one per event, and a badly formed request gets a refusal, not an error.
+- **Rebuild list** could stop appearing after "Rebuild my picks", and could be pressed twice.
+- **Remux watchlist titles looked removable** from the Home row and the watchlist page. They now say to remove them
+  in Remux.
+- Pages whose first request fails now say so (they showed a spinner for ever). "Add list" cannot be sent twice.
+  Saving episode progress reports errors. A series whose seasons changed on TMDB no longer breaks its page.
+- **Superheroes**: the limit of three per row now also holds in "More in <language>" and "Dubbed in" rows.
+- The "feel" of your taste is now learned only from titles you have seen, not from ones saved for later.
+- Opening Home, My taste and Discover together no longer builds your picks three times at once.
+- Merging duplicate profiles (0.5.4) keeps the newer of two answers about the same title.
+- Resetting a person as admin also clears their "Which parts?" answers.
+- Remembered answers from TMDB older than two months are removed at start; they were kept for ever.
+
 ## 0.5.5 - 2026-12-05
 
 ### Fixed

@@ -273,6 +273,9 @@ async def main():
             fans += 1
             assert sum(k in mine for k in rows.get(top, [])) <= engine.HERO_PER_ROW, f"superheroes crowd {top}"
             assert all(k in mine for k in rows.get(f"hero-{mt}", [])), "another title in the superhero row"
+        for rid, keys in rows.items():
+            if rid.startswith(("lang-", "dub-")):
+                assert sum(k in hero for k in keys) <= engine.HERO_PER_ROW, f"superheroes crowd {rid}"
     print(f"     superheroes set apart for {fans} film or series lists")
     ok("superheroes: a few in the top rows, the rest in rows of their own, and only where they would crowd")
     print(f"\n{len(PASSED)} checks passed")

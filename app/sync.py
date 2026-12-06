@@ -96,9 +96,11 @@ async def sync_user(user):
                                                          int(_ts(ep["UserData"]["LastPlayedDate"]))))
         ids = list(by_series)
         for i in range(0, len(ids), 50):
-            _, body = await remux.call("GET", "/Items", settings.get("remux_api_key"),
-                                       {"userId": uid, "Ids": ",".join(ids[i:i + 50]), "Fields": "ProviderIds"})
-            for s in (body or {}).get("Items") or []:
+            status, body = await remux.call("GET", "/Items", settings.get("remux_api_key"),
+                                            {"userId": uid, "Ids": ",".join(ids[i:i + 50]), "Fields": "ProviderIds"})
+            if status != 200 or not isinstance(body, dict):   # stop here: half a history must not replace a whole one
+                raise remux.RemuxError(f"Remux did not list the series (status {status})")
+            for s in body.get("Items") or []:
                 mt, tid = await _tmdb_key(s, "tv")
                 if tid:
                     remux_ids.append(("remux:" + str(s["Id"]), mt, tid))
@@ -173,9 +175,25 @@ async def loop():
         await asyncio.sleep(config.SYNC_MINUTES * 60)
 
 
+_tasks = set()      # background work in flight: kept here so it is not dropped half way, and its errors are logged
+_queued = set()     # people whose history is about to be read again because of a webhook
+
+
+def spawn(coro):
+    task = asyncio.create_task(coro)
+    _tasks.add(task)
+
+    def done(t):
+        _tasks.discard(t)
+        if not t.cancelled() and t.exception():
+            print(f"[sync] background task failed: {type(t.exception()).__name__}: {t.exception()}", flush=True)
+    task.add_done_callback(done)
+    return task
+
+
 async def on_webhook(payload):
     """Record a Remux webhook event and refresh that user straight away."""
-    uid = (payload.get("UserId") or "").replace("-", "")
+    uid = db.canon_uid(payload.get("UserId"))
     if not uid:
         return
     kind = payload.get("NotificationType") or ""
@@ -196,6 +214,13 @@ async def on_webhook(payload):
             db.set_signal(uid, mt, tid, "rewatch", 0.5, f"{n} plays")
             db.bump(uid)
     if kind in ("PlaybackStop", "UserDataSaved"):
+        if uid in _queued:          # a burst (a whole series marked as played) becomes one read, not a hundred
+            return
+        _queued.add(uid)
+        try:
+            await asyncio.sleep(3)
+        finally:
+            _queued.discard(uid)
         for u in await remux.users():
-            if u["Id"].replace("-", "") == uid:
+            if u["Id"] == uid:
                 await sync_user(u)

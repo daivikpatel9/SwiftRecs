@@ -20,7 +20,13 @@
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/person.jpg</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/title.jpg</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/your-stuff.jpg</Screenshot>
-  <Changes>### 0.5.5
+  <Changes>### 0.5.6
+- Reviews on title pages, with links to read more on TMDB and Rotten Tomatoes
+- Optional private add-on link (Stremio format): your picks and watchlist as catalogs in Remux or Stremio
+- Drag rows sideways with a mouse; "Partly watched" for series; liking keeps a title on your watchlist
+- Many fixes from a full code review: sync safety, Play on TV, webhook, watchlist, picks
+
+### 0.5.5
 - Playing on an Apple TV no longer opens the first title on the app's home page instead of yours
 
 ### 0.5.4

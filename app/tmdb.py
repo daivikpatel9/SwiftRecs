@@ -11,7 +11,11 @@ DAY = 86400
 IMG = "https://image.tmdb.org/t/p/"
 
 
+failures = 0     # requests that got no usable answer; engine.build compares it before and after (see there)
+
+
 async def get(path, params=None, ttl=7 * DAY):
+    global failures
     params = {k: str(v) for k, v in (params or {}).items()}
     key = path + "?" + "&".join(f"{k}={params[k]}" for k in sorted(params))
     hit = db.cache_get(key, ttl)
@@ -31,10 +35,14 @@ async def get(path, params=None, ttl=7 * DAY):
                 db.cache_put(key, {})
                 return {}
             if r.status_code == 200:
-                body = r.json()
+                try:
+                    body = r.json()
+                except ValueError:       # a proxy's error page sent as "200 OK"
+                    break
                 db.cache_put(key, body)
                 return body
             break
+    failures += 1
     return {}
 
 

@@ -71,8 +71,10 @@ async def items(user_id, token=None, **params):
     out, start = [], 0
     base = {"userId": user_id, "Recursive": "true", "Fields": "ProviderIds", "Limit": 500, **params}
     while True:
-        _, body = await call("GET", "/Items", token or settings.get("remux_api_key"), {**base, "StartIndex": start})
-        batch = (body or {}).get("Items") or []
+        status, body = await call("GET", "/Items", token or settings.get("remux_api_key"), {**base, "StartIndex": start})
+        if status != 200 or not isinstance(body, dict):
+            raise RemuxError(f"Remux did not list the items (status {status})")
+        batch = body.get("Items") or []
         out += batch
         start += len(batch)
         if len(batch) < 500:
@@ -181,16 +183,21 @@ async def play_on(token, session_id, item_id, start_seconds=None, wait=12):
     status, _ = await call("POST", f"/Sessions/{session_id}/Playing", token, params=params)
     if status not in (200, 204):
         return {"sent": False, "confirmed": False, "status": status}
+    other = 0
     for _ in range(wait * 2):                     # `wait` seconds for the device to show it started
         await asyncio.sleep(0.5)
         now, at, seen = look(await sessions(token))
-        # Confirmed when the device moved on to something else, or shows this title and has reported since the
-        # command (the same title, untouched, may be a leftover of an app that is no longer listening).
+        # Confirmed when the device shows this title and has reported since the command (the same title, untouched,
+        # may be a leftover of an app that is no longer listening).
+        if now and same(now, str(item_id)) and (not same(now, was) or seen != was_seen or at != was_at):
+            return {"sent": True, "confirmed": True}
+        # Something else started. That may be this title under another id (a series opens on an episode) or the
+        # wrong title: give the right one a few seconds to take over, then report it as started, and say so.
         if now and not same(now, was):
-            return {"sent": True, "confirmed": True}
-        if now and same(now, str(item_id)) and (seen != was_seen or at != was_at):
-            return {"sent": True, "confirmed": True}
-    return {"sent": True, "confirmed": False}
+            other += 1
+            if other >= 8:
+                break
+    return {"sent": True, "confirmed": bool(other), "other": bool(other)}
 
 
 async def resume_seconds(token, user_id, item_id):

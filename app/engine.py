@@ -541,7 +541,7 @@ def feel_profile(sig, asp):
         row = m["rows"].get(k)
         if not row:
             continue
-        w = s.get("base", s["eff"])
+        w = s.get("base", s["eff"]) if has_seen(s) else 0.0      # saved for later says nothing about how it felt
         trust = FEEL_EST_TRUST if row[2] else 1.0
         a = asp.get(k, {})
         for i, name in enumerate(m["order"]):
@@ -589,7 +589,20 @@ def feel_near(vec, media_type, tmdb_id):
     return (sum(a * b for a, b in zip(vec, v)) / norm - (FEEL_NEAR_EST if row[2] else FEEL_NEAR)) if norm else -1.0
 
 
+_building = {}
+
+
 async def build(user_id, force=False):
+    """A person's picks. Only one build per person runs at a time: Home, My taste and Discover opened together would
+    otherwise each run the whole thing and ask TMDB for the same pages at once."""
+    lock = _building.setdefault(user_id, asyncio.Lock())
+    waited = lock.locked()
+    async with lock:
+        return await _build(user_id, force and not waited)      # after a wait the list is seconds old
+
+
+async def _build(user_id, force=False):
+    tmdb_failed = tmdb.failures
     user = db.one("SELECT * FROM users WHERE id=?", (user_id,))
     if not user:
         return {"rows": [], "profile": {}}
@@ -1094,6 +1107,11 @@ async def build(user_id, force=False):
             hero |= {k for k in hero_all if k[0] == mt}
     rows, used = [], set()
 
+    def few_heroes(keys):
+        """An ordered list with only its first few superhero titles left in."""
+        few = [k for k in keys if k in hero][:HERO_PER_ROW]
+        return [k for k in keys if k not in hero or k in few]
+
     def add(row_id, title, keys, subtitle="", why=None, mark=True):
         keys = [k for k in keys if k in cand]
         if len(keys) >= 4:
@@ -1129,8 +1147,7 @@ async def build(user_id, force=False):
             keys = sorted({k for k in keys if k in cand and k not in used and scores[k] > floor},
                           key=order or (lambda k: -scores[k]))
             if not row_id.startswith(("hero-", "because-", "person-")):   # those rows are about the title or person
-                few = [k for k in keys if k in hero][:HERO_PER_ROW]
-                keys = [k for k in keys if k not in hero or k in few]
+                keys = few_heroes(keys)
             keys = keys[:n]
             if len(keys) >= 6:
                 add(row_id, title, keys, subtitle, why=why)
@@ -1145,7 +1162,8 @@ async def build(user_id, force=False):
         for l in dub_langs:
             name = LANG_NAMES.get(l, l.upper())
             dkeys = sorted({k for k in cand if cand[k]["lang"] != l and k not in used and scores[k] > 0.0
-                            and (av(k).get(l, (0, False))[1] or av(k).get(l, (0, False))[0] >= 0.7)}, key=lambda k: -scores[k])[:24]
+                            and (av(k).get(l, (0, False))[1] or av(k).get(l, (0, False))[0] >= 0.7)}, key=lambda k: -scores[k])
+            dkeys = few_heroes(dkeys)[:24]
             if len(dkeys) >= 6:
                 add(f"dub-{l}", f"Dubbed in {name} for you", dkeys,
                     f"From other languages, with {name} audio where it is known and usually dubbed into {name} otherwise")
@@ -1242,7 +1260,7 @@ async def build(user_id, force=False):
         if len([l for l, v in lang_share.items() if v >= 0.12]) >= 2:
             for l, v in sorted(lang_share.items(), key=lambda x: -x[1]):
                 if v >= 0.12:
-                    keys = sorted([k for k in cand if cand[k]["lang"] == l and k not in used], key=lambda k: -scores[k])[:24]
+                    keys = few_heroes(sorted([k for k in cand if cand[k]["lang"] == l and k not in used], key=lambda k: -scores[k]))[:24]
                     add(f"lang-{l}", f"More in {LANG_NAMES.get(l, l.upper())}", keys, mark=False)
     else:
         pop = sorted(cand, key=lambda k: -cand[k]["votes"])
@@ -1276,6 +1294,10 @@ async def build(user_id, force=False):
     if DEBUG is not None:   # scripts/test_engine.py looks inside
         DEBUG.update(collab=dict(collab), tmdb_collab=tmdb_collab, hidden=hidden, cover=cover, m_norm=m_norm,
                      s_norm=s_norm, cand=set(cand), cmax=cmax, feel=feel_pref, near=near if has_taste else {}, scores=dict(scores), hero=hero)
+    if tmdb.failures - tmdb_failed > 5 or (not rows and sig):
+        # TMDB was not answering: these picks are thin or empty. Hand them back, but build again next time.
+        print(f"[engine] picks not kept: {tmdb.failures - tmdb_failed} TMDB requests failed during the build", flush=True)
+        return result
     db.run("INSERT OR REPLACE INTO rec_cache(user_id, sigver, body, ts) VALUES(?,?,?,?)",
            (user_id, user["sigver"], json.dumps(result), time.time()))
     return result

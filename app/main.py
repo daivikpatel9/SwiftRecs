@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 
 import httpx
 
-from . import audio, config, db, engine, extras, importers, remux, settings, sync, tmdb, tv
+from . import addon, audio, config, db, engine, extras, importers, remux, settings, sync, tmdb, tv
 
 STATIC = Path(__file__).parent / "static"
 COOKIE = "swiftrecs_session"
@@ -93,7 +93,9 @@ async def setup(request: Request, body: dict = Body(...)):
     url = str(body.get("remux_url") or "").strip().rstrip("/")
     if url and not url.startswith(("http://", "https://")):
         url = "http://" + url
-    key = str(body.get("remux_api_key") or "").strip() or settings.get("remux_api_key")
+    key = str(body.get("remux_api_key") or "").strip()
+    if not key and url == settings.get("remux_url"):
+        key = settings.get("remux_api_key")      # the saved key is only ever sent to the address it was saved for
     tm = str(body.get("tmdb_api_key") or "").strip() or settings.get("tmdb_api_key")
     if not (url and key and tm):
         raise HTTPException(400, "Remux address, Remux API key and TMDB key are all needed")
@@ -220,8 +222,10 @@ async def rate(body: dict = Body(...), me=Depends(current)):
             db.del_signal(me["user_id"], mt, tid, "want")
         db.bump(me["user_id"])
         return {"ok": True}
-    if value in ("seen", "love", "like", "ok", "no"):
-        db.del_signal(me["user_id"], mt, tid, "want")   # watched or judged: it has left the watchlist
+    if value == "no" or (value == "seen" and not extras.as_bool(body.get("keep_want", False), "keep_want")):
+        # Watched, or not wanted after all: it has left the watchlist. A like does not take it off (a series half
+        # watched and liked so far is still one to get back to).
+        db.del_signal(me["user_id"], mt, tid, "want")
     if value in ("seen", "unseen"):  # "I have already watched this": hide it without calling it a favourite
         if value == "seen":
             db.set_signal(me["user_id"], mt, tid, "seen", 0.3)
@@ -421,13 +425,15 @@ async def play(body: dict = Body(...), me=Depends(current)):
 # ---------------------------------------------------------------- webhook + pages
 @app.post("/webhook/remux")
 async def webhook(request: Request, secret: str = ""):
-    if not secrets.compare_digest(secret, config.WEBHOOK_SECRET):
+    if not secrets.compare_digest(secret.encode(), config.WEBHOOK_SECRET.encode()):
         raise HTTPException(403)
     try:
         payload = json.loads(await request.body())
     except ValueError:
         raise HTTPException(400)
-    asyncio.create_task(sync.on_webhook(payload))
+    if not isinstance(payload, dict):
+        raise HTTPException(400)
+    sync.spawn(sync.on_webhook(payload))
     return {"ok": True}
 
 
@@ -439,11 +445,12 @@ async def health():
 app.include_router(extras.router)
 app.include_router(importers.router)
 app.include_router(tv.router)
+app.include_router(addon.router)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
 @app.get("/{path:path}")
 async def index(path: str):
-    if path == "api" or path.startswith(("api/", "webhook/")):
+    if path == "api" or path.startswith(("api/", "webhook/", "addon/")):
         raise HTTPException(404, "Not found")   # an unknown API address is a JSON 404, not the page
     return FileResponse(STATIC / "index.html")

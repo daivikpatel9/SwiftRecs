@@ -18,7 +18,7 @@ PORT = int(os.environ.get("PORT", "3233"))
 SYNC_MINUTES = int(os.environ.get("SYNC_MINUTES", "15"))
 APP_NAME = os.environ.get("APP_NAME", "SwiftRecs")
 # The version of this build. Keep in step with CHANGELOG.md and the git tag when releasing.
-VERSION = "0.5.5"
+VERSION = "0.5.6"
 
 # Shared secret for the optional Remux webhook; generated once and kept on disk.
 _secret_file = DATA_DIR / "webhook_secret"

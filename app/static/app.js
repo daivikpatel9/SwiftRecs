@@ -32,6 +32,8 @@ async function api(path, body) {
   return data;
 }
 let STALE = false;     // taste changed since the picks on screen were built
+let HOME_REFRESH = false;   // the next time the picks are shown, ask the server to rebuild them first
+let ROUTESEQ = 0;
 let onStale = null;    // the home page's "Rebuild list" button, while that page is showing
 function toast(msg, ms = 3200, action) {
   $toast.replaceChildren(msg, ...(action ? [h('button', { onclick: () => { $toast.hidden = true; action[1](); } }, action[0])] : []));
@@ -180,7 +182,7 @@ function rateEl(it, cls = '') {
 }
 
 // ------------------------------------------------------------------ cards
-async function rate(it, value, source = 'thumb') { await api('/api/rate', { type: it.type, id: it.id, value, source }); }
+async function rate(it, value, source = 'thumb', more = {}) { await api('/api/rate', { type: it.type, id: it.id, value, source, ...more }); }
 
 const TODAY = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();   // local date, not UTC
 const unreleased = (it) => !!it.date && it.date > TODAY;
@@ -215,6 +217,7 @@ function card(it, opts = {}) {
   const quick = opts.quick === false ? null : h('div', { class: 'quick' },
     h('button', { class: opts.wanted ? 'on' : '', title: 'Watchlist', 'aria-label': 'Add to or remove from your watchlist', onclick: async (e) => {
       e.stopPropagation(); const b = e.currentTarget; const now = !b.classList.contains('on');
+      if (!now && opts.locked) return toast('This is on your Remux watchlist. Remove it there.');
       await rate(it, now ? 'want' : 'unwant'); b.classList.toggle('on', now);
       const back = !now && opts.wanted ? putBack(el.parentNode, el.nextSibling) : null; if (back) el.remove();
       toast(now ? `"${it.title}" added to your watchlist` : `"${it.title}" removed from your watchlist`, 6000,
@@ -540,13 +543,15 @@ async function viewHome(tab = 'foryou', refresh = false) {
   const body = h('div', {}, spinner());
   // "Rebuild list": shown once something that shapes the picks has changed while this list was on screen.
   const rebuild = h('button', { class: 'primary rebuild', hidden: true, title: 'Your ratings or preferences changed since this list was built',
-    onclick: () => viewHome('foryou', true) }, 'Rebuild list');
+    onclick: (e) => { e.currentTarget.disabled = true; viewHome('foryou', true); } }, 'Rebuild list');
+  if (HOME_REFRESH && tab === 'foryou') { refresh = true; HOME_REFRESH = false; }
   onStale = null;
   shell(h('div', { class: 'tabs' }, TABS.map(([k, label]) => h('a', { href: '#/home/' + k, class: k === tab ? 'on' : '', 'aria-current': k === tab ? 'page' : null }, label)),
     tab === 'foryou' ? rebuild : null), body);
   try {
     if (tab === 'foryou') {
       const { rows } = await api('/api/recs' + (refresh ? '?refresh=1' : ''));
+      if (!body.isConnected) return;   // another page (or a newer copy of this one) took over while it loaded
       STALE = false;   // the server rebuilds by itself when taste changed, so a list just fetched is current
       onStale = () => { if (rebuild.isConnected) rebuild.hidden = false; };
       if (!rows.length) return body.replaceChildren(empty('No picks yet', 'Open My taste and rate a few titles.'));
@@ -556,7 +561,8 @@ async function viewHome(tab = 'foryou', refresh = false) {
           h('p', {}, (hero.overview || '').slice(0, 210) + ((hero.overview || '').length > 210 ? '…' : '')),
           h('div', { class: 'actions' }, h('button', { class: 'primary', onclick: () => go(`#/title/${hero.type}/${hero.id}`) }, 'View details'),
             h('span', { class: 'why' }, hero.why || '')))),
-        ...rows.map((r) => rowEl(r, r.id === 'rewatch' ? (it) => ({ quick: false, note: it.why }) : undefined)));
+        ...rows.map((r) => rowEl(r, r.id === 'rewatch' ? (it) => ({ quick: false, note: it.why })
+          : (it) => (it.stretch ? { badge: 'Stretch pick', note: 'Outside your usual, feels like your favourites' } : {}))));
       // Continue watching always comes first, read live from Remux.
       api('/api/continue').then(({ items }) => {
         if (!items.length || !body.isConnected) return;
@@ -566,7 +572,7 @@ async function viewHome(tab = 'foryou', refresh = false) {
       api('/api/watchlist').then(({ items }) => {
         if (!items.length || !body.isConnected) return;
         (body.querySelector('[data-row="continue"]') || body.querySelector('.hero')).after(
-          rowEl({ id: 'watchlist', title: 'Your watchlist', subtitle: 'Saved for later', items: items.slice(0, 30) }, { wanted: true }));
+          rowEl({ id: 'watchlist', title: 'Your watchlist', subtitle: 'Saved for later', items: items.slice(0, 30) }, (it) => ({ wanted: true, locked: it.from === 'Remux' })));
       }).catch(() => {});
       api('/api/onboarding/titles').then(({ items }) => {
         if (items.length < 6 || !body.isConnected) return;
@@ -760,8 +766,11 @@ async function viewTitle(type, id) {
   let wanted = 'want' in t.mine || 'watchlist' in t.mine;
   const bWant = h('button', { onclick: async () => {
     if (wanted && !('want' in t.mine) && 'watchlist' in t.mine) return toast('This is on your Remux watchlist. Remove it there.');
-    wanted = !wanted; await rate(it, wanted ? 'want' : 'unwant'); wanted ? (t.mine.want = 0.4) : delete t.mine.want; paint();
-    toast(wanted ? 'Added to your watchlist' : 'Removed from your watchlist', 6000, ['Undo', async () => { wanted = !wanted; await rate(it, wanted ? 'want' : 'unwant'); wanted ? (t.mine.want = 0.4) : delete t.mine.want; paint(); }]); } });
+    const on = !('want' in t.mine);
+    const setWant = async (yes) => { await rate(it, yes ? 'want' : 'unwant'); yes ? (t.mine.want = 0.4) : delete t.mine.want;
+      wanted = 'want' in t.mine || 'watchlist' in t.mine; paint(); };
+    await setWant(on);
+    toast(on ? 'Added to your watchlist' : wanted ? 'Removed here. It is still on your Remux watchlist.' : 'Removed from your watchlist', 6000, ['Undo', () => setWant(!on)]); } });
   // "Which parts?": single out what worked and what did not, so picks follow only the parts you liked.
   const parts = { ...(t.aspects || {}) };
   const PARTS = [['story', 'Story'], ['cast', 'Cast'], ['style', t.type === 'tv' ? 'Writing and direction' : 'Direction'], ['genre', 'Genre'], ['language', 'Language']];
@@ -816,9 +825,9 @@ async function viewTitle(type, id) {
     const snap = { mine, seen };
     mine = mine === value ? null : value;
     await rate(it, mine || 'clear');
-    if (mine) { delete t.mine.want; wanted = 'watchlist' in t.mine; }
+    if (mine === 'no') { delete t.mine.want; wanted = 'watchlist' in t.mine; }   // a like keeps it on the watchlist
     let extra = '';
-    if (mine && mine !== 'no' && !seen) { seen = true; await rate(it, 'seen'); extra = ' Also marked as watched.'; }   // you can only love or like what you have watched
+    if (mine && mine !== 'no' && !seen) { seen = true; await rate(it, 'seen', 'thumb', { keep_want: true }); extra = ' Also marked as watched.'; }   // you can only love or like what you have watched
     paint(); toast((mine ? msg + '.' : 'Rating removed.') + extra, 7000, ['Undo', () => restore(snap)]);
   };
   bLove.onclick = vote('love', 'Your picks will lean this way');
@@ -889,24 +898,31 @@ async function viewTitle(type, id) {
   // How far they got in Remux: filled in once the page is up, so it never holds the page back.
   const progLine = h('div', { class: 'titleprog', hidden: true });
   // Series: "which episode are you up to?" - sets where Play starts and counts as watching it.
-  let upto = null;
+  let upto = null, bPart = null;
   if (t.type === 'tv' && x.season_list.length) {
     let cur = x.progress;
     const status = h('span', { class: 'dim' });
     const season = h('select', {}, x.season_list.map((s) => h('option', { value: s.n }, `Season ${s.n}`)));
     const episode = h('select', {});
-    const fill = () => { const s = x.season_list.find((v) => String(v.n) === season.value);
+    const fill = () => { const s = x.season_list.find((v) => String(v.n) === season.value) || x.season_list[0];
+      if (String(s.n) !== season.value) season.value = s.n;
       episode.replaceChildren(...Array.from({ length: s.episodes }, (_, i) => h('option', { value: i + 1 }, `Episode ${i + 1}`))); };
     const paintUp = (next) => { status.textContent = cur ? `You are up to S${cur.season} E${cur.episode}` + (next ? `. Play starts at S${next.season} E${next.episode}.` : next === null ? '. That is the last episode.' : '')
-      : 'Not set'; clear.hidden = !cur; };
-    const save = h('button', { onclick: async () => {
-      const r = await api('/api/progress', { id: t.id, season: +season.value, episode: +episode.value });
-      cur = { season: +season.value, episode: +episode.value }; paintUp(r.next); toast('Saved. This series now shows in Continue watching.'); } }, 'Save');
-    const clear = h('button', { class: 'ghost', onclick: async () => { await api('/api/progress', { id: t.id, season: 0, episode: 0 }); cur = null; paintUp(); toast('Cleared'); } }, 'Clear');
+      : 'Not set'; clear.hidden = !cur;
+      if (bPart) { bPart.textContent = cur ? `Up to S${cur.season} E${cur.episode}` : 'Partly watched'; bPart.className = cur ? 'on' : ''; } };
+    const busy = async (b, work) => { b.disabled = true; try { await work(); } catch (ex) { toast(ex.message, 5000); } finally { b.disabled = false; } };
+    const save = h('button', { onclick: (e) => busy(e.currentTarget, async () => {
+      const at = { season: +season.value, episode: +episode.value || 1 };
+      const r = await api('/api/progress', { id: t.id, ...at });
+      cur = at; paintUp(r.next); toast('Saved. This series now shows in Continue watching.'); }) }, 'Save');
+    const clear = h('button', { class: 'ghost', onclick: (e) => busy(e.currentTarget, async () => {
+      await api('/api/progress', { id: t.id, season: 0, episode: 0 }); cur = null; paintUp(); toast('Cleared'); }) }, 'Clear');
     season.onchange = fill;
     if (cur) season.value = cur.season;
     fill();
     if (cur) episode.value = cur.episode;
+    // "Partly watched": a series you are part way through. It takes you to the episode picker below.
+    bPart = h('button', { title: 'Say which episode you are up to', onclick: () => { upto.scrollIntoView({ behavior: 'smooth', block: 'center' }); season.focus({ preventScroll: true }); } });
     paintUp(undefined);
     upto = h('div', { class: 'upto' }, h('b', {}, 'Which episode are you up to?'), h('div', { class: 'inline' }, season, episode, save, clear), status);
   }
@@ -931,7 +947,7 @@ async function viewTitle(type, id) {
           CFG.buttons?.jellyfin ? h('button', { onclick: (e) => openInWeb(t, e.currentTarget, 'url', 'Open in Jellyfin') }, 'Open in Jellyfin') : null,
           CFG.buttons?.remux ? h('button', { onclick: (e) => openInWeb(t, e.currentTarget, 'remux_url', 'Open in Remux') }, 'Open in Remux') : null,
           CFG.buttons?.moonfin ? h('button', { onclick: (e) => openInMoonfin(t, e.currentTarget) }, 'Open in Moonfin') : null,
-          bWant, bSeen, bLove, bLike, bDown),
+          bWant, bSeen, bPart, bLove, bLike, bDown),
         partsBox, progLine, panel, upto, h('p', { class: 'overview' }, t.overview || 'No description available.'),
         h('dl', { class: 'credits' }, x.makers.length ? [h('dt', {}, t.type === 'tv' ? 'Created by' : 'Director'),
           h('dd', {}, x.makers.map((m, i) => [i ? ', ' : '', h('a', { class: 'link', href: `#/person/${m.id}` }, m.name)]))] : null,
@@ -947,6 +963,16 @@ async function viewTitle(type, id) {
       h('div', { class: 'strip' }, x.cast.map((p) => h('a', { class: 'person', href: `#/person/${p.id}` },
         p.photo ? h('img', { src: IMG + 'w185' + p.photo, alt: '', loading: 'lazy' }) : h('div', { class: 'nophoto' }, p.name[0]),
         h('div', { class: 'name' }, p.name), h('div', { class: 'sub' }, p.role))))) : null,
+    (x.reviews || []).length || (x.reviews_more || {}).rt ? h('section', { class: 'row' }, h('div', { class: 'rowhead' }, h('h2', {}, 'Reviews'),
+        (x.reviews || []).length ? h('span', {}, 'From viewers on TMDB') : null),
+      h('div', { class: 'pad rowbody' },
+        (x.reviews || []).length ? h('div', { class: 'reviews' }, x.reviews.map((r) => h('article', { class: 'review' },
+          h('header', {}, h('b', {}, r.author), r.rating != null ? h('span', { class: 'mark' }, `${r.rating}/10`) : null, r.date ? h('time', {}, r.date) : null),
+          h('p', {}, r.text),
+          h('a', { href: r.url, target: '_blank', rel: 'noopener noreferrer' }, r.cut ? 'Read the full review' : 'Open on TMDB')))) : null,
+        h('div', { class: 'actions morelinks' },
+          x.reviews_more.tmdb ? h('a', { class: 'chip', href: x.reviews_more.tmdb, target: '_blank', rel: 'noopener noreferrer' }, 'See more reviews on TMDB') : null,
+          x.reviews_more.rt ? h('a', { class: 'chip', href: x.reviews_more.rt, target: '_blank', rel: 'noopener noreferrer' }, 'See reviews on Rotten Tomatoes') : null))) : null,
     x.similar.length ? rowEl({ title: 'More like this', items: x.similar }) : null);
   progressMap().then((map) => {
     const p = map[`${t.type}:${t.id}`];
@@ -1261,8 +1287,12 @@ async function viewCatalogs(kind, id, skip = []) {
   const url = h('input', { type: 'text', placeholder: 'https://mdblist.com/lists/user/list-name' });
   const add = h('form', { class: 'addlist', onsubmit: async (e) => {
     e.preventDefault();
+    const send = e.currentTarget.querySelector('button');
+    if (send.disabled) return;
+    send.disabled = true;
     try { const r = await api('/api/catalogs/lists', { url: url.value }); toast(`List added with ${r.count} titles`); route(true); }
     catch (ex) { toast(ex.message, 5000); }
+    finally { send.disabled = false; }
   } }, url, h('button', { type: 'submit' }, 'Add list'));
   main.replaceChildren(h('div', { class: 'catalogs pad' },
     h('aside', { class: 'side' }, h('h3', {}, 'Remux libraries'),
@@ -1391,7 +1421,7 @@ async function viewTaste() {
       (ME.dub?.langs?.length ? ` You also watch titles dubbed into ${ME.dub.langs.map(langName).join(' and ')}.` : '')),
     h('div', { class: 'actions' }, h('button', { class: 'primary', onclick: () => go('#/taste/rate') }, 'Rate more titles'),
       h('button', { onclick: () => go('#/taste/history') }, 'Rate from my history'),
-      h('button', { onclick: () => go('#/preferences') }, 'Edit preferences'), h('button', { onclick: () => { location.hash = '#/home'; viewHome('foryou', true); } }, 'Rebuild my picks')),
+      h('button', { onclick: () => go('#/preferences') }, 'Edit preferences'), h('button', { onclick: () => { HOME_REFRESH = true; go('#/home'); } }, 'Rebuild my picks')),
     h('div', { class: 'cols' },
       cardBox('Language mix', null, p.profile.languages?.length ? p.profile.languages.map((l) => meter(l.name, l.share)) : h('p', { class: 'dim' }, 'Not set yet')),
       cardBox('Genres', null, liked.length ? liked.map((g) => meter(g.name, g.score)) : h('p', { class: 'dim' }, 'Not enough data yet'),
@@ -1406,9 +1436,9 @@ async function viewTaste() {
 async function viewWatchlist() {
   const main = shell(spinner());
   const { items } = await api('/api/watchlist');
-  const count = h('p', { class: 'dim' }, items.length ? `${items.length} title${items.length === 1 ? '' : 's'} saved for later. Titles you added here leave the list when you rate them or mark them watched; titles from your Remux watchlist stay until you remove them in Remux.` : '');
+  const count = h('p', { class: 'dim' }, items.length ? `${items.length} title${items.length === 1 ? '' : 's'} saved for later. Titles you added here leave the list when you mark them watched or not for you; titles from your Remux watchlist stay until you remove them in Remux.` : '');
   main.replaceChildren(h('div', { class: 'pad' }, h('h1', { class: 'pagetitle' }, 'Watchlist'), count,
-    items.length ? byType(items, (it) => ({ wanted: it.own || it.from === 'SwiftRecs', note: [it.year, it.from === 'Remux' ? 'from Remux' : `added ${monthYear(it.added)}`, it.state].filter(Boolean).join(' · ') }))
+    items.length ? byType(items, (it) => ({ wanted: true, locked: it.from === 'Remux', note: [it.year, it.from === 'Remux' ? 'from Remux' : `added ${monthYear(it.added)}`, it.state].filter(Boolean).join(' · ') }))
       : empty('Your watchlist is empty', 'Use the bookmark on any poster, or "Add to watchlist" on a title page.')));
 }
 
@@ -1535,7 +1565,36 @@ async function viewPreferences() {
     section('Titles you have rated', `${p.profile.liked || 0} liked and ${p.profile.disliked || 0} disliked titles also shape your picks.`,
       h('div', { class: 'actions' }, h('button', { onclick: () => go('#/taste/rate') }, 'Rate more titles'), h('button', { onclick: () => go('#/taste/history') }, 'Rate from my history'),
         h('button', { onclick: () => go('#/taste') }, 'See my taste'))),
+    catalogCard(),
     h('div', { class: 'savebar' }, status, save)));
+}
+
+// Your picks and watchlist as catalogs in Remux, Stremio or any app that reads add-on links. Off until switched on.
+function catalogCard() {
+  const body = h('div', {});
+  const box = h('input', { type: 'checkbox' });
+  const draw = (d) => {
+    box.checked = d.enabled;
+    if (!d.enabled) return put(body);
+    const link = h('input', { type: 'text', readonly: true, value: d.url, 'aria-label': 'Your catalog link', onclick: (ev) => ev.target.select() });
+    const copy = h('button', { type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(d.url); toast('Link copied'); } catch { link.select(); } } }, 'Copy');
+    const renew = h('button', { class: 'ghost', onclick: async () => {
+      if (!await confirmBox('Make a new link?', 'The current link stops working. Anywhere you added it, you will need to add the new one.', 'Make a new link')) return;
+      try { draw(await api('/api/addon', { enabled: true, renew: true })); toast('New link made'); } catch (ex) { toast(ex.message, 5000); } } }, 'Make a new link');
+    put(body, h('div', { class: 'copyline' }, link, copy),
+      h('p', { class: 'hint' }, `Adds ${d.catalogs.length} catalogs: your top film and series picks, and your film and series watchlist. In Remux or Stremio, add this link where add-ons are added. SwiftRecs changes nothing there itself.`),
+      h('p', { class: 'hint' }, 'Anyone with this link can see these lists, so keep it to yourself. The app you add it to must be able to reach this address.'),
+      h('div', { class: 'actions' }, renew));
+  };
+  box.onchange = async () => {
+    box.disabled = true;
+    try { draw(await api('/api/addon', { enabled: box.checked })); toast(box.checked ? 'Catalog link switched on' : 'Catalog link switched off'); }
+    catch (ex) { box.checked = !box.checked; toast(ex.message, 5000); }
+    box.disabled = false;
+  };
+  api('/api/addon').then(draw).catch(() => {});
+  return cardBox('Catalogs for other apps', 'Show your picks and watchlist as catalogs in Remux, Stremio and other apps that read add-on links.',
+    h('div', { class: 'switches' }, switchEl(box, 'Catalog link', 'A private link to your lists. Switch it off and the link stops working.')), body);
 }
 
 // ------------------------------------------------------------------ profile
@@ -2328,6 +2387,16 @@ async function remoteTVs(root, current) {
 
 // ------------------------------------------------------------------ router + boot
 function route(force) {
+  const seq = ++ROUTESEQ;
+  let opened;
+  try { opened = routeTo(force); } catch (ex) { opened = Promise.reject(ex); }
+  if (opened && typeof opened.catch === 'function') opened.catch((ex) => {
+    console.error(ex);
+    if (seq !== ROUTESEQ || !ME || !document.querySelector('.spinner')) return;   // only a page still waiting to appear
+    shell(empty('Could not load this page', (ex && ex.message) || 'Try again in a moment.'));
+  });
+}
+function routeTo(force) {
   if (!ME) return;
   SEARCHSEQ++;
   const [, page = 'home', a, b] = (location.hash || '#/home').split('/');
@@ -2348,10 +2417,34 @@ function route(force) {
   if (page === 'tvs') return viewTVs();
   if (page === 'remote') { let s = null; try { s = a ? decodeURIComponent(a) : null; } catch { s = a; } return viewRemote(s); }
   if (page === 'title' && a && b) return viewTitle(a, b);
-  if (page === 'search' && a) return viewSearch(decodeURIComponent(a));
+  if (page === 'search' && a) { let q = a; try { q = decodeURIComponent(a); } catch { /* shown as typed */ } return viewSearch(q); }
   viewHome('foryou');
 }
 window.addEventListener('hashchange', () => route());
+// Rows of posters can be dragged sideways with a mouse. The wheel is left alone, so it always scrolls the page.
+(() => {
+  let strip = null, x0 = 0, left0 = 0, moved = false;
+  document.addEventListener('pointerdown', (e) => {
+    moved = false;
+    if (e.pointerType !== 'mouse' || e.button !== 0) return;
+    const s = e.target.closest && e.target.closest('.strip');
+    if (!s || s.scrollWidth <= s.clientWidth) return;
+    strip = s; x0 = e.clientX; left0 = s.scrollLeft;
+  });
+  document.addEventListener('pointermove', (e) => {
+    if (!strip) return;
+    const dx = e.clientX - x0;
+    if (!moved && Math.abs(dx) < 6) return;       // a click with a slightly unsteady hand is still a click
+    if (!moved) { moved = true; strip.classList.add('dragging'); const sel = window.getSelection(); if (sel) sel.removeAllRanges(); }
+    strip.scrollLeft = left0 - dx;
+  });
+  const end = () => { if (!strip) return; strip.classList.remove('dragging'); strip = null; };
+  document.addEventListener('pointerup', end);
+  document.addEventListener('pointercancel', end);
+  // The click that ends a drag must not open the poster it happened to end on.
+  document.addEventListener('click', (e) => { if (!moved) return; moved = false; e.stopPropagation(); e.preventDefault(); }, true);
+  document.addEventListener('dragstart', (e) => { if (e.target.closest && e.target.closest('.strip')) e.preventDefault(); });
+})();
 async function start() {
   try { ME = await api('/api/me'); } catch { return; }
   npStart();

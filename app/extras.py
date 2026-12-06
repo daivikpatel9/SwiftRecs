@@ -528,6 +528,28 @@ async def trailers(me=Depends(current)):
     return {"items": out}
 
 
+def title_reviews(media_type, tmdb_id, d, body):
+    """A few viewer reviews for a title page, shortened, each with a link to the whole text, plus where to read more.
+    The reviews are TMDB's (Rotten Tomatoes offers no way to read its reviews, so that site is only linked to)."""
+    from urllib.parse import quote
+    out = []
+    for r in (body or {}).get("results") or []:
+        text = " ".join(str(r.get("content") or "").split())
+        url = str(r.get("url") or "")
+        if len(text) < 40 or not url.startswith("https://"):
+            continue
+        cut = len(text) > 420
+        rating = (r.get("author_details") or {}).get("rating")
+        out.append({"author": str(r.get("author") or "A viewer")[:60], "text": text[:420].rsplit(" ", 1)[0] + "…" if cut else text,
+                    "cut": cut, "rating": rating if isinstance(rating, (int, float)) else None,
+                    "date": str(r.get("created_at") or "")[:10], "url": url})
+    out.sort(key=lambda r: (r["rating"] is None, -len(r["text"])))      # ones that give a mark first, fuller ones first
+    title = d.get("title") or d.get("name") or ""
+    return {"reviews": out[:4],
+            "reviews_more": {"tmdb": f"https://www.themoviedb.org/{media_type}/{tmdb_id}/reviews" if out else "",
+                             "rt": f"https://www.rottentomatoes.com/search?search={quote(title)}" if title else ""}}
+
+
 @router.get("/api/title/{media_type}/{tmdb_id}/extra")
 async def title_extra(media_type: str, tmdb_id: int, me=Depends(current)):
     if media_type not in ("movie", "tv") or not 0 < tmdb_id <= MAX_ID:
@@ -535,8 +557,9 @@ async def title_extra(media_type: str, tmdb_id: int, me=Depends(current)):
     d = await tmdb.details(media_type, tmdb_id)
     if not d.get("id"):
         raise HTTPException(404)
-    vids, similar = await asyncio.gather(tmdb.get(f"/{media_type}/{tmdb_id}/videos", {}, ttl=3 * tmdb.DAY),
-                                         tmdb.recommendations(media_type, tmdb_id))
+    vids, similar, revs = await asyncio.gather(tmdb.get(f"/{media_type}/{tmdb_id}/videos", {}, ttl=3 * tmdb.DAY),
+                                               tmdb.recommendations(media_type, tmdb_id),
+                                               tmdb.get(f"/{media_type}/{tmdb_id}/reviews", {}, ttl=3 * tmdb.DAY))
     if media_type == "movie":
         # A film the trained model knows: its closest films first (details cached for a month), then TMDB's list.
         near = engine.model_neighbours(tmdb_id, 10)
@@ -561,7 +584,7 @@ async def title_extra(media_type: str, tmdb_id: int, me=Depends(current)):
     mine_langs = list(dict.fromkeys(audio.dub_langs(me["dub"], me["langs"]) + user_langs(me)))
     audio_note = next((f"{engine.LANG_NAMES.get(a['lang'], a['lang'].upper())} audio available" for l in mine_langs
                        for a in known if a["lang"] == l and l != orig), "")
-    return {"trailer": pick_trailer(vids), "cast": cast, "activity": mine, "plays": plays,
+    return {"trailer": pick_trailer(vids), "cast": cast, "activity": mine, "plays": plays, **title_reviews(media_type, tmdb_id, d, revs),
             "audio": [{**a, "name": audio.lang_name(a["lang"]), "original": a["lang"] == orig} for a in known],
             "audio_note": audio_note,
             "similar": await ranked(me, similar, hide=False, limit=14, by_score=False),
@@ -814,6 +837,7 @@ async def admin_reset(body: dict = Body(...), me=Depends(admin)):
     db.run("DELETE FROM signals WHERE user_id=?", (uid,))
     db.run("DELETE FROM plays WHERE user_id=?", (uid,))
     db.run("DELETE FROM events WHERE user_id=?", (uid,))
+    db.run("DELETE FROM aspects WHERE user_id=?", (uid,))
     db.run("UPDATE users SET onboarded=0, langs='{}', groups='[]', dub='{}', synced_at=0 WHERE id=?", (uid,))
     db.run("DELETE FROM rec_cache WHERE user_id=?", (uid,))
     db.bump(uid)
@@ -991,7 +1015,10 @@ async def continue_watching(me=Depends(current)):
     series = {}
     ids = list(seen_series)
     for i in range(0, len(ids), 50):
-        _, body = await remux.call("GET", "/Items", tok, {"userId": uid, "Ids": ",".join(ids[i:i + 50]), "Fields": "ProviderIds"})
+        try:
+            _, body = await remux.call("GET", "/Items", tok, {"userId": uid, "Ids": ",".join(ids[i:i + 50]), "Fields": "ProviderIds"})
+        except remux.RemuxError:
+            body = None
         for s in (body or {}).get("Items") or []:
             series[s["Id"]] = s
     out = []
@@ -1518,7 +1545,7 @@ async def poster_scores(body: dict = Body(...), me=Depends(current)):
     keys = []
     for item in items[:40]:
         mt, _, tid = str(item).partition(":")
-        if mt in ("movie", "tv") and tid.isdigit() and 0 < int(tid) <= MAX_ID:
+        if mt in ("movie", "tv") and tid.isascii() and tid.isdigit() and len(tid) <= 10 and 0 < int(tid) <= MAX_ID:
             keys.append((mt, int(tid)))
     found = await asyncio.gather(*[_mdblist_ratings(mt, tid, budget=800) for mt, tid in keys])
     return {"scores": {f"{mt}:{tid}": sc for (mt, tid), sc in zip(keys, found) if sc and (sc.get("rt") or sc.get("rt_audience"))}}
@@ -1685,10 +1712,18 @@ async def watchlist(me=Depends(current)):
         info[k]["sources"].add(r["source"])
     started = ("progress", "manual_progress", "abandon")
     state = {}
-    for r in db.q("SELECT media_type, tmdb_id, source FROM signals WHERE user_id=? AND source NOT IN ('want','watchlist')", (uid,)):
+    for r in db.q("SELECT media_type, tmdb_id, source, detail FROM signals WHERE user_id=? AND source NOT IN ('want','watchlist')", (uid,)):
         k = (r["media_type"], r["tmdb_id"])
-        if k in info and r["source"] in engine.HIDE_SOURCES:
-            state[k] = "Started" if r["source"] in started and state.get(k) != "Watched" else "Watched"
+        if k not in info or r["source"] not in engine.HIDE_SOURCES:
+            continue
+        if r["source"] in ("watch", "rewatch", "seen", "netflix", "onboard"):
+            state[k] = "Watched"
+        elif r["source"] == "manual_progress" and re.fullmatch(r"S\d+ E\d+", r["detail"] or ""):
+            state[k] = state[k] if state.get(k) == "Watched" else "Up to " + r["detail"]      # a series part way through
+        elif r["source"] in started:
+            state[k] = state[k] if state.get(k, "").startswith(("Watched", "Up to")) else "Started"
+        else:                       # a rating or a "not for me": it says nothing about having watched it
+            state.setdefault(k, "Rated")
     dets = await asyncio.gather(*[tmdb.details(k[0], k[1]) for k in order])
     return {"items": [{**tmdb.compact(d, k[0]), "from": "Remux" if "watchlist" in info[k]["sources"] else "SwiftRecs",
                        "own": "want" in info[k]["sources"], "added": info[k]["ts"], "state": state.get(k, "")}
@@ -1742,8 +1777,8 @@ async def set_import_prefs(body: dict = Body(...), me=Depends(current)):
         for u in await remux.users():
             if u["Id"].replace("-", "") == me["user_id"].replace("-", ""):
                 await sync.sync_user(u)
-    except remux.RemuxError:
-        pass   # the setting is saved; it takes effect at the next history read
+    except Exception as e:   # the setting is saved; it takes effect at the next history read
+        print(f"[sync] history read after a settings change failed: {type(e).__name__}: {e}", flush=True)
     db.bump(me["user_id"])
     return {"ok": True, "prefs": p}
 
