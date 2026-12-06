@@ -9,3 +9,5 @@ srptools>=1.0,<2
 adb-shell[async]>=0.4,<1
 # Samsung TVs (app/tv_samsung.py) talk plain HTTP and WebSocket.
 aiohttp>=3.9,<4
+# Trailers as plain video (app/trailers.py). YouTube changes often, so this one is not capped: rebuild to get fixes.
+yt-dlp>=2026.12.6

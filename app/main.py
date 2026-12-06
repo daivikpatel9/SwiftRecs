@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 
 import httpx
 
-from . import addon, audio, config, db, engine, extras, importers, remux, settings, sync, tmdb, tv
+from . import addon, audio, config, db, engine, extras, importers, remux, settings, sync, tmdb, trailers, tv
 
 STATIC = Path(__file__).parent / "static"
 COOKIE = "swiftrecs_session"
@@ -64,7 +64,7 @@ key_of = extras.key_of   # checked (media_type, tmdb_id) from a request body
 # ---------------------------------------------------------------- session
 @app.get("/api/config")
 async def app_config():
-    return {"name": config.APP_NAME, "languages": engine.LANG_NAMES, "configured": settings.configured(), "buttons": settings.buttons(),
+    return {"name": config.APP_NAME, "languages": engine.LANG_NAMES, "configured": settings.configured(), "buttons": settings.buttons(), "ratings": settings.ratings(), "direct_trailers": trailers.available(),
             "rt": bool(settings.get("mdblist_api_key")), "scores": bool(settings.get("mdblist_api_key") or settings.get("omdb_api_key"))}
 
 
@@ -165,7 +165,8 @@ async def logout(response: Response, me=Depends(current)):
 async def me_(me=Depends(current)):
     n = db.one("SELECT COUNT(*) c FROM signals WHERE user_id=?", (me["user_id"],))["c"]
     return {"id": me["user_id"], "name": me["name"], "is_admin": bool(me["app_admin"]), "onboarded": bool(me["onboarded"]),
-            "langs": json.loads(me["langs"] or "{}"), "groups": json.loads(me["groups"] or "[]"), "dub": (lambda d: {"enabled": bool(d), "langs": d})(audio.dub_langs(me["dub"], me["langs"])), "signals": n}
+            "langs": json.loads(me["langs"] or "{}"), "groups": json.loads(me["groups"] or "[]"), "dub": (lambda d: {"enabled": bool(d), "langs": d})(audio.dub_langs(me["dub"], me["langs"])), "signals": n,
+            "ratings": extras.own_ratings(me["user_id"])}
 
 
 # ---------------------------------------------------------------- taste profile
@@ -446,6 +447,7 @@ app.include_router(extras.router)
 app.include_router(importers.router)
 app.include_router(tv.router)
 app.include_router(addon.router)
+app.include_router(trailers.router)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 

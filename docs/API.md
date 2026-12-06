@@ -175,6 +175,21 @@ Off until the person switches it on. The link is the key: anyone holding it can 
 | GET | `/addon/<key>/manifest.json` | Link | The add-on manifest: four catalogs. |
 | GET | `/addon/<key>/catalog/<movie\|series>/<id>.json` | Link | `id` is `swiftrecs-top` or `swiftrecs-watchlist`. Returns `metas` with IMDb ids; titles without one are left out, watched titles are left off the watchlist. |
 
+## Ratings shown and trailers
+
+| Method | Path | Access | Purpose |
+|---|---|---|---|
+| POST | `/api/prefs/ratings` | User | Body: `ratings`, a list of `tmdb`, `rt`, `rt_audience`, `imdb`, `metacritic`, or `null` to follow the server. `/api/me` returns the choice as `ratings`. |
+| POST | `/api/admin/ratings` | Admin | Body: `ratings` (same list). What everyone sees unless they chose their own; `/api/config` returns it as `ratings`. |
+| GET | `/api/title/<type>/<id>/trailer` | User | `youtube` (the trailer's key or null) and `logo` (a TMDB image path or null). The title `extra` answer also carries `logo`. |
+
+## Plain-video trailers
+
+| Method | Path | Access | Purpose |
+|---|---|---|---|
+| GET | `/api/trailer/<youtube key>/<video\|audio>` | User | The trailer's H.264 video (up to 1080p, no sound) or its AAC sound, passed on from YouTube. Honours `Range`. 404 when switched off, when yt-dlp is missing, or when the trailer cannot be had. |
+| POST | `/api/admin/direct-trailers` | Admin | Body: `on` (switch). `/api/config` returns the result as `direct_trailers`. |
+
 ## Webhook
 
 | Method | Path | Access | Purpose |

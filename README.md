@@ -769,6 +769,7 @@ SwiftRecs stands on other people's work:
 - **YouTube**: trailers are embedded from YouTube and belong to their publishers.
 - **[Jellyfin](https://jellyfin.org/)**: the API design Remux implements, which makes companions like this possible.
 - **[FastAPI](https://fastapi.tiangolo.com/)**, **[Uvicorn](https://www.uvicorn.org/)**, **[HTTPX](https://www.python-httpx.org/)**
+- **[yt-dlp](https://github.com/yt-dlp/yt-dlp)** (Unlicense): finds a trailer's video files, for the optional plain-video trailers
   and **SQLite**: the software it is built with.
 
 Film, series and franchise names and artwork are the property of their respective owners.

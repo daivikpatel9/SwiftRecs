@@ -56,7 +56,10 @@ const dayTime = (ts) => new Date(ts * 1000).toLocaleString(undefined, { day: 'nu
 const langName = (c) => CFG.languages[c] || (c || '').toUpperCase();
 const icon = (d) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true');
   s.innerHTML = `<path d="${d}" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`; return s; };
-const IC = { check: 'M5 12.5l4.5 4.5L19 7.5', x: 'M6 6l12 12M18 6L6 18', play: 'M8 5.5v13l11-6.5z', search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM21 21l-4.3-4.3',
+const IC = { bookmark: 'M6 3h12v18l-6-4-6 4z', heart: 'M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z',
+  thumb: 'M7 11v9H4v-9zM7 11l4-7a2 2 0 0 1 2 2v4h5a2 2 0 0 1 2 2.3l-1 6a2 2 0 0 1-2 1.7H7', left: 'M15 5l-7 7 7 7', right: 'M9 5l7 7-7 7',
+  muted: 'M4 9v6h4l5 4V5L8 9zM17 9.5l4 5M21 9.5l-4 5', sound: 'M4 9v6h4l5 4V5L8 9zM16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12',
+  check: 'M5 12.5l4.5 4.5L19 7.5', x: 'M6 6l12 12M18 6L6 18', play: 'M8 5.5v13l11-6.5z', search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM21 21l-4.3-4.3',
   chevron: 'M6 9l6 6 6-6', filter: 'M4 6h16M7 12h10M10 18h4',
   // TVs and the remote
   tv: 'M3 5h18v12H3zM8 21h8M12 17v4', power: 'M12 3v8M6.3 6.8a8 8 0 1 0 11.4 0', pause: 'M9 5.5v13M15 5.5v13', stop: 'M6.5 6.5h11v11h-11z',
@@ -151,10 +154,13 @@ const RATE = { pending: new Set(), els: new Map(), cache: {}, timer: null };
 const rateObserver = 'IntersectionObserver' in window ? new IntersectionObserver((entries) => {
   for (const e of entries) if (e.isIntersecting) { rateObserver.unobserve(e.target); wantScore(e.target); }
 }, { rootMargin: '250px' }) : null;
+// Which ratings to show: the person's own choice (Preferences), or else what the admin set for everyone.
+const RATINGS = [['tmdb', 'TMDB'], ['rt', 'Rotten Tomatoes critics'], ['rt_audience', 'Rotten Tomatoes audience'], ['imdb', 'IMDb'], ['metacritic', 'Metacritic']];
+const shows = (k) => ((ME && ME.ratings) || CFG.ratings || RATINGS.map((r) => r[0])).includes(k);
 function fillScore(el, sc) {
   if (!sc || el.querySelector('.rt')) return;
-  if (sc.rt) el.append(h('span', { class: 'rt', title: 'Rotten Tomatoes critics' }, tomato(sc.rt), sc.rt));
-  if (sc.rt_audience) el.append(h('span', { class: 'rt', title: 'Rotten Tomatoes audience' }, popcorn(sc.rt_audience), sc.rt_audience));
+  if (sc.rt && shows('rt')) el.append(h('span', { class: 'rt', title: 'Rotten Tomatoes critics' }, tomato(sc.rt), sc.rt));
+  if (sc.rt_audience && shows('rt_audience')) el.append(h('span', { class: 'rt', title: 'Rotten Tomatoes audience' }, popcorn(sc.rt_audience), sc.rt_audience));
 }
 function wantScore(el) {
   const k = el.dataset.rate;
@@ -176,8 +182,10 @@ async function flushScores() {
 // The rating badge for a poster or banner: star and TMDB score now, tomato and score when it arrives.
 function rateEl(it, cls = '') {
   if (!(it.vote > 0) || !it.id || (it.votes !== undefined && it.votes < 5)) return null;
-  const el = h('span', { class: 'rate ' + cls, 'data-rate': `${it.type}:${it.id}` }, h('span', { class: 'st', title: 'TMDB rating' }, pic(STAR), it.vote.toFixed(1)));
-  if (CFG.rt && rateObserver) rateObserver.observe(el);
+  const wantRt = CFG.rt && (shows('rt') || shows('rt_audience'));
+  if (!shows('tmdb') && !wantRt) return null;
+  const el = h('span', { class: 'rate ' + cls, 'data-rate': `${it.type}:${it.id}` }, shows('tmdb') ? h('span', { class: 'st', title: 'TMDB rating' }, pic(STAR), it.vote.toFixed(1)) : null);
+  if (wantRt && rateObserver) rateObserver.observe(el);
   return el;
 }
 
@@ -212,6 +220,8 @@ const resumeOf = (t, map) => { const p = (map || {})[`${t.type}:${t.id}`]; retur
 const resumeAt = (p) => (p.season != null && p.episode != null ? `S${p.season} E${p.episode} at ` : '') + clock(p.position);
 function card(it, opts = {}) {
   const el = h('article', { class: 'card' });
+  el._it = it; el._opts = opts;                 // read by the hover preview
+  if (opts.onclick) el.dataset.plain = '1';     // a poster with a job of its own (rating): no preview, title stays
   if (unreleased(it)) opts = { ...opts, badge: 'Coming ' + new Date(it.date + 'T00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short' }), badgeCls: 'b-soon', quick: false };
   const putBack = (parent, next) => () => { (next && next.parentNode === parent) ? parent.insertBefore(el, next) : parent.append(el); };
   const quick = opts.quick === false ? null : h('div', { class: 'quick' },
@@ -555,12 +565,11 @@ async function viewHome(tab = 'foryou', refresh = false) {
       STALE = false;   // the server rebuilds by itself when taste changed, so a list just fetched is current
       onStale = () => { if (rebuild.isConnected) rebuild.hidden = false; };
       if (!rows.length) return body.replaceChildren(empty('No picks yet', 'Open My taste and rate a few titles.'));
-      const hero = rows[0].items.find((i) => i.backdrop) || rows[0].items[0];
-      body.replaceChildren(h('section', { class: 'hero', style: hero.backdrop ? `background-image:url(${IMG}w1280${hero.backdrop})` : '' },
-        h('div', { class: 'heroin' }, h('span', { class: 'kicker' }, 'Top pick for you'), h('h1', {}, hero.title), rateEl(hero, 'inline'),
-          h('p', {}, (hero.overview || '').slice(0, 210) + ((hero.overview || '').length > 210 ? '…' : '')),
-          h('div', { class: 'actions' }, h('button', { class: 'primary', onclick: () => go(`#/title/${hero.type}/${hero.id}`) }, 'View details'),
-            h('span', { class: 'why' }, hero.why || '')))),
+      // The banner: the best few film and series picks, taking turns.
+      const tops = ['top-movies', 'top-tv'].map((id) => ((rows.find((r) => r.id === id) || {}).items || []).filter((i) => i.backdrop).slice(0, 4));
+      let heroes = tops[0].flatMap((m, i) => [m, tops[1][i]]).concat(tops[1].slice(tops[0].length)).filter(Boolean);
+      if (!heroes.length) heroes = [rows[0].items.find((i) => i.backdrop) || rows[0].items[0]];
+      body.replaceChildren(heroBanner(heroes),
         ...rows.map((r) => rowEl(r, r.id === 'rewatch' ? (it) => ({ quick: false, note: it.why })
           : (it) => (it.stretch ? { badge: 'Stretch pick', note: 'Outside your usual, feels like your favourites' } : {}))));
       // Continue watching always comes first, read live from Remux.
@@ -709,9 +718,312 @@ function closeModal() {
   $modal.hidden = true; $modal.replaceChildren();
   const cb = MODAL_CLOSE; MODAL_CLOSE = null; if (cb) cb();
 }
-function playTrailer(key, title) {
+// The glow under a big picture: the lower part of whatever is showing there (the trailer, or the still picture),
+// drawn very small and blurred very wide, laid over the picture's lower edge and on down the page. The picture's own
+// colours run out into the page, so there is no line where it ends. `source()` gives the picture or video to copy.
+function heroGlow() {
+  // Watches the trailer playing in a big picture for the black band many trailers carry under the film, and tells the
+  // page how tall it is (--lift), so the picture's fade into the page ends where the film does and no edge shows.
+  const c = h('span', { class: 'heroglow', hidden: true });
+  const probe = document.createElement('canvas'), px = probe.getContext('2d', { willReadFrequently: true });
+  probe.width = 8; probe.height = 100;
+  let seen = false, last = null, bar = 0.16, n = 0;
+  // The band's share of the height (0 to 0.16): the smallest seen, since a dark scene can look like a taller band, never a shorter one.
+  const band = (s) => {
+    try {
+      px.drawImage(s, 0, 0, 8, 100);
+      const d = px.getImageData(0, 0, 8, 100).data;
+      for (let y = 99; y >= 84; y--) for (let i = y * 32; i < y * 32 + 32; i += 4) if (d[i] > 22 || d[i + 1] > 22 || d[i + 2] > 22) return (99 - y) / 100;
+    } catch { return 0; }
+    return 0.16;
+  };
+  const tick = () => {
+    if (c.isConnected) seen = true; else if (seen) return clearInterval(timer); else return;
+    if (document.hidden) return;
+    const box = c.parentNode, s = box.querySelector('video.bgvid');
+    if (s !== last) { last = s; bar = 0.16; n = 0; }
+    if (s && s.videoWidth && s.readyState >= 2 && (bar >= 0.16 || n++ % 8 === 0)) bar = Math.min(bar, band(s));
+    const r = box.getBoundingClientRect(), shown = s && s.videoWidth ? Math.max(r.height, r.width * s.videoHeight / s.videoWidth) : 0;
+    // The video covers its box from the middle, so some of the band may already be out of sight.
+    const lift = s && bar < 0.16 ? Math.max(0, Math.round(bar * shown - (shown - r.height) / 2)) : 0;
+    box.style.setProperty('--lift', lift + 'px');
+  };
+  const timer = setInterval(tick, 110);
+  return c;
+}
+const glowImg = (path) => { const i = new Image(); if (path) i.src = IMG + 'w300' + path; return i; };
+// The banner at the top of Home: a few picks that take turns, fading into each other. Resting the mouse on it holds
+// the current one and plays its trailer silently behind it.
+function heroBanner(items) {
+  const slides = items.map((it) => h('div', { class: 'slide', style: it.backdrop ? `background-image:url(${IMG}w1280${it.backdrop})` : '' }));
+  const wrap = h('div', { class: 'bgwrap' }), inner = h('div', { class: 'heroin' }), dots = h('div', { class: 'herodots' });
+  const stills = items.map((it) => glowImg(it.backdrop));
+  const el = h('section', { class: 'hero' }, h('div', { class: 'heroslides' }, slides), wrap,
+    heroGlow(), inner, items.length > 1 ? dots : null);
+  const extra = {};
+  const more = (it) => extra[it.type + it.id] || (extra[it.type + it.id] = api(`/api/title/${it.type}/${it.id}/trailer`).catch(() => ({})));
+  let at = -1, timer = null, vid = null, held = false, wait = null;
+  const stopVid = () => { clearTimeout(wait); if (vid) vid.stop(); vid = null; };
+  const startVid = () => { clearTimeout(wait); const it = items[at];
+    wait = setTimeout(() => more(it).then((r) => { if (held && items[at] === it && !vid) vid = bgTrailer(wrap, r.youtube); }), 1200); };
+  const show = (i) => {
+    stopVid(); at = (i + items.length) % items.length;
+    const it = items[at];
+    slides.forEach((s, n) => s.classList.toggle('on', n === at));
+    [...dots.children].forEach((d, n) => { d.classList.toggle('on', n === at); d.setAttribute('aria-current', n === at ? 'true' : 'false'); });
+    const title = h('h1', {}, it.title);
+    more(it).then((r) => { if (r.logo) { title.className = 'logoh'; put(title, h('img', { src: IMG + 'w500' + r.logo, alt: it.title })); } });
+    const bWant = h('button', { class: 'round', title: 'Add to watchlist', 'aria-label': 'Add to watchlist', onclick: async () => {
+      const on = !bWant.classList.contains('on'); await rate(it, on ? 'want' : 'unwant'); bWant.classList.toggle('on', on);
+      toast(on ? `"${it.title}" added to your watchlist` : `"${it.title}" removed from your watchlist`); } }, icon(IC.bookmark));
+    const bSeen = h('button', { class: 'round', title: 'I have already watched this', 'aria-label': 'Mark as watched', onclick: async () => {
+      const on = !bSeen.classList.contains('on'); await rate(it, on ? 'seen' : 'unseen'); bSeen.classList.toggle('on', on);
+      toast(on ? `"${it.title}" marked as watched` : `"${it.title}" marked as not watched`); } }, icon(IC.check));
+    const text = it.overview || '';
+    inner.classList.remove('in');
+    put(inner, h('span', { class: 'kicker' }, it.type === 'tv' ? 'Top series pick for you' : 'Top film pick for you'), title,
+      h('div', { class: 'facts' }, [it.type === 'tv' ? 'Series' : 'Movie', it.year].filter(Boolean).map((f) => h('span', {}, String(f))), rateEl(it, 'inline')),
+      h('p', {}, text.slice(0, 200) + (text.length > 200 ? '…' : '')),
+      h('div', { class: 'actions' }, h('button', { class: 'primary', onclick: () => go(`#/title/${it.type}/${it.id}`) }, 'View details'), bWant, bSeen),
+      it.why ? h('span', { class: 'why' }, it.why) : null);
+    void inner.offsetWidth; inner.classList.add('in');
+    const next = items[(at + 1) % items.length];
+    if (next.backdrop) new Image().src = IMG + 'w1280' + next.backdrop;
+    if (held) startVid();
+  };
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const run = () => { clearInterval(timer); if (items.length < 2 || still) return;
+    timer = setInterval(() => { if (!el.isConnected) return clearInterval(timer); if (!held && !document.hidden) show(at + 1); }, 8000); };
+  put(dots, items.map((it, n) => h('button', { 'aria-label': `Show ${it.title}`, onclick: () => { show(n); run(); } })));
+  inner.addEventListener('mouseenter', () => { held = true; startVid(); });
+  el.addEventListener('mouseleave', () => { held = false; stopVid(); });
+  show(0); run();
+  return el;
+}
+// Rows of posters: two arrows in the row's heading scroll it a screenful. They are added to every row by themselves.
+function rowArrows(head, strip) {
+  const step = (d) => () => strip.scrollBy({ left: d * Math.max(240, strip.clientWidth * 0.85), behavior: 'smooth' });
+  const back = h('button', { class: 'ghost', 'aria-label': 'Scroll back', onclick: step(-1) }, icon(IC.left));
+  const on = h('button', { class: 'ghost', 'aria-label': 'Scroll on', onclick: step(1) }, icon(IC.right));
+  const nav = h('div', { class: 'rownav' }, back, on);
+  const upd = () => { const max = strip.scrollWidth - strip.clientWidth; nav.hidden = max < 8; back.disabled = strip.scrollLeft < 4; on.disabled = strip.scrollLeft > max - 4; };
+  strip.addEventListener('scroll', upd, { passive: true });
+  new ResizeObserver(upd).observe(strip); new MutationObserver(upd).observe(strip, { childList: true });
+  head.append(nav); upd();
+}
+(() => {
+  let queued = false;
+  const wire = () => { queued = false; document.querySelectorAll('.rowhead:not(.wired)').forEach((hd) => { hd.classList.add('wired');
+    const s = hd.nextElementSibling; if (s && s.classList.contains('strip')) rowArrows(hd, s); }); };
+  new MutationObserver(() => { if (!queued) { queued = true; requestAnimationFrame(wire); } }).observe(document.body, { childList: true, subtree: true });
+})();
+// Resting the mouse on a poster in a row widens it, in place, to the shape of a film frame: the picture, fading into
+// the trailer playing silently, with the title and year on it. The poster's own buttons and rating stay where they are.
+// YouTube shows its own buttons for the first seconds of any video, and those must never be seen, so a trailer is
+// started hidden as early as possible: for the poster under the mouse and the one on either side of it. Moving along
+// a row then finds the next trailer already running. Mouse only; touch screens keep the plain poster.
+(() => {
+  if (!matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+  const views = new Map();        // poster -> its hidden frame, with the trailer running in it
+  let timer = null, settle = null, idle = null, from = null;
+  const drop = (el) => { const w = views.get(el); if (!w) return; views.delete(el); w.dead = true; if (w.vid) w.vid.stop(); w.v.remove(); };
+  const tidy = (keep) => { for (const el of [...views.keys()]) if (!keep.includes(el) || !el.isConnected) drop(el); };
+  const warm = (el, wait = 0) => {
+    const it = el._it, art = el.querySelector('.art');
+    if (views.has(el) || !it || !art || el.dataset.plain) return;
+    const pic = it.backdrop ? IMG + 'w780' + it.backdrop : '';
+    const name = h('b', {}, it.title), wrap = h('div', { class: 'bgwrap' });
+    const v = h('div', { class: 'wideview', style: pic ? `background-image:url(${pic})` : '' }, wrap,
+      h('div', { class: 'cap' }, name, h('span', {}, [it.year, it.type === 'tv' ? 'Series' : 'Movie'].filter(Boolean).join(' · '))));
+    const w = { v, vid: null, dead: false, wait };
+    const snd = h('button', { class: 'round snd', onclick: (e) => { e.stopPropagation(); setLoud(!LOUD); paintSoundBtn(snd); if (w.vid) w.vid.sound(LOUD && from === el); } });
+    w.paint = () => paintSoundBtn(snd);
+    v.append(snd);
+    views.set(el, w); art.prepend(v);
+    api(`/api/title/${it.type}/${it.id}/trailer`).then((x) => { if (w.dead) return;
+      if (x.logo) { name.className = 'logoh'; put(name, h('img', { src: IMG + 'w300' + x.logo, alt: it.title })); }
+      w.start = () => { if (!w.vid && !w.dead) w.vid = bgTrailer(wrap, x.youtube, CFG.direct_trailers ? 0 : w.wait, () => LOUD && from === el); };
+      if (!CFG.direct_trailers || from === el) w.start(); }).catch(() => {});
+  };
+  // The posters of a row that are on screen, nearest to a point first, eight at most: those get a hidden trailer.
+  const MAX = 8;
+  const inView = (strip, x) => {
+    const box = strip.getBoundingClientRect();
+    return [...strip.children].filter((c) => c.classList.contains('card') && c._it && !c.dataset.plain)
+      .map((c) => [c, c.getBoundingClientRect()]).filter(([, r]) => r.right > box.left && r.left < box.right)
+      .sort((a, b) => Math.abs((a[1].left + a[1].right) / 2 - x) - Math.abs((b[1].left + b[1].right) / 2 - x)).slice(0, MAX).map(([c]) => c);
+  };
+  const warmRow = (strip, x) => { const k = inView(strip, x); tidy(k); let n = 0; k.forEach((c) => { if (!views.has(c)) warm(c, 150 * n++); }); };
+  let mouseX = innerWidth / 2, lastMove = 0, lastScroll = 0, row = null;
+  document.addEventListener('mousemove', (e) => {
+    mouseX = e.clientX; lastMove = Date.now();
+    // The mouse coming anywhere into a row (its heading included) starts that row's trailers, before any poster is chosen.
+    const sec = e.target.closest && e.target.closest('.row');
+    const strip = sec && sec.querySelector(':scope > .strip');
+    if (strip && strip !== row && !e.buttons) { row = strip; clearTimeout(settle); settle = setTimeout(() => warmRow(strip, mouseX), 80); }
+  }, { passive: true });
+  window.addEventListener('scroll', () => { lastScroll = Date.now(); }, { passive: true, capture: true });
+  // With the page at rest and nothing started yet, the first row on screen gets its trailers ready. After a row was
+  // scrolled sideways, its newly shown posters get theirs. Nothing runs while the tab is hidden or nobody has moved for a minute.
+  setInterval(() => {
+    const now = Date.now();
+    if (document.hidden || now - lastMove > 60000) { if (!from && views.size) { tidy([]); row = null; } return; }
+    if (from || now - lastScroll < 700 || document.querySelector('.strip.dragging')) return;
+    if (row && row.isConnected) return warmRow(row, mouseX);
+    const first = [...document.querySelectorAll('.row > .strip')].find((st) => { const r = st.getBoundingClientRect();
+      return r.top >= 0 && r.bottom <= innerHeight && st.querySelector('.card:not([data-plain])'); });
+    if (first) warmRow(first, mouseX);
+  }, 1200);
+  const close = () => {
+    clearTimeout(timer); timer = null;
+    if (from) { from.classList.remove('wide'); const w = views.get(from);
+      if (w) { w.v.classList.remove('in'); if (w.vid) w.vid.sound(false); if (w.vid && CFG.direct_trailers) { const v = w.vid; w.vid = null; setTimeout(() => v.stop(), 240); } } }
+    from = null;
+  };
+  const open = (el) => {
+    if (!el.isConnected || document.querySelector('.strip.dragging')) return;
+    close(); warm(el);
+    const w = views.get(el); if (!w) return;
+    from = el; w.paint(); if (w.start) w.start(); if (w.vid) w.vid.sound(LOUD);
+    void w.v.offsetWidth; w.v.classList.add('in'); el.classList.add('wide');
+    setTimeout(() => { if (from === el) el.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' }); }, 280);
+  };
+  document.addEventListener('mouseover', (e) => {
+    const art = e.target.closest && e.target.closest('.strip .card .art');
+    const el = art && art.parentNode;
+    if (!el || !el._it || el.dataset.plain || el === from || e.buttons) return;
+    clearTimeout(idle); clearTimeout(settle); clearTimeout(timer);
+    row = el.parentNode;
+    settle = setTimeout(() => { if (!views.has(el)) { const k = inView(row, mouseX); if (!k.includes(el)) k[k.length - 1] = el; tidy(k); warm(el); } }, 60);
+    timer = setTimeout(() => open(el), 280);
+  });
+  document.addEventListener('mouseout', (e) => {
+    const el = e.target.closest && e.target.closest('.strip .card');
+    if (!el || el.contains(e.relatedTarget)) return;
+    if (el === from) close(); else { clearTimeout(timer); clearTimeout(settle); timer = null; }
+  });
+  window.addEventListener('hashchange', () => {
+    const w = from && views.get(from);
+    if (w && w.vid && location.hash === `#/title/${from._it.type}/${from._it.id}` && handOff(w.vid)) w.vid = null;   // it plays on, on the title page
+    close(); clearTimeout(settle); tidy([]); row = null; });
+  document.addEventListener('pointerdown', (e) => { if (from && !from.contains(e.target)) close(); });
+})();
+// A trailer playing silently behind something (the top of a title page, a hovered poster). Only with a mouse, and not
+// for people who asked their device for less motion. The picture underneath shows until the video is running.
+// Where each trailer had got to when it was last stopped, so the title page carries on from the hovered poster.
+const TRAILER_AT = {};
+// A trailer already running in a hovered poster is carried over to the title page it opens, still playing, where the
+// browser can move a frame without restarting it. It waits here, out of sight, for the page to be drawn.
+let HANDOFF = null;
+const moveLive = (to, node) => { if (to.moveBefore) return to.moveBefore(node, null);
+  to.append(node); node.play().catch(() => {}); };
+function handOff(vid) {
+  if (HANDOFF) HANDOFF.stop();
+  HANDOFF = null;
+  if (!vid || !vid.live() || !(document.body.moveBefore || vid.f.tagName === 'VIDEO')) return false;
+  let hold = document.getElementById('vidhold');
+  if (!hold) { hold = h('div', { id: 'vidhold', class: 'bgwrap' }); document.body.append(hold); }
+  try { moveLive(hold, vid.f); } catch { return false; }
+  HANDOFF = vid;
+  setTimeout(() => { if (HANDOFF === vid) { HANDOFF = null; vid.stop(); } }, 8000);     // the page never came
+  return true;
+}
+function takeOver(box, key) {
+  const vid = HANDOFF; HANDOFF = null;
+  if (!vid) return null;
+  if (vid.key !== key || !box.isConnected) { vid.stop(); return null; }
+  vid.f.classList.remove('on');
+  try { moveLive(box, vid.f); } catch { vid.stop(); return null; }
+  setTimeout(() => vid.f.classList.add('on'), 500);       // it fades in over the new page's picture
+  return vid;
+}
+// Whether background trailers play with sound. Chosen with the sound button on a title page or a hovered poster, and
+// remembered on this device.
+let LOUD = false;
+try { LOUD = localStorage.getItem('swiftrecs_sound') === '1'; } catch {}
+const setLoud = (on) => { LOUD = !!on; try { localStorage.setItem('swiftrecs_sound', LOUD ? '1' : '0'); } catch {} };
+const paintSoundBtn = (b) => { put(b, icon(LOUD ? IC.sound : IC.muted)); b.title = LOUD ? 'Turn the trailer sound off' : 'Turn the trailer sound on';
+  b.setAttribute('aria-label', b.title); b.classList.toggle('on', LOUD); };
+// `audible` says, at the moment the video is first shown, whether it should have sound.
+const bgAllowed = () => !matchMedia('(prefers-reduced-motion: reduce)').matches && matchMedia('(hover: hover) and (pointer: fine)').matches;
+function bgTrailer(box, key, wait = 0, audible = null) {
+  if (!key || !bgAllowed()) return null;
+  if (!CFG.direct_trailers) return ytTrailer(box, key, wait, audible);
+  // The plain video first; YouTube's own player if this trailer cannot be had that way.
+  let stopped = false, held = false;
+  let impl = fileTrailer(box, key, wait, audible, () => { if (stopped) return; impl = ytTrailer(box, key, 0, audible); if (held) impl.hold(true); });
+  return { key, get f() { return impl.f; }, live: () => impl.live(), hold: (on) => { held = !!on; impl.hold(on); },
+    stop: () => { stopped = true; impl.stop(); }, sound: (on) => impl.sound(on) };
+}
+// A trailer as a plain video passed on by the server (app/trailers.py): nothing is drawn over it and it starts at
+// once. Picture and sound are separate files, so the sound is a second player kept in step with the picture.
+function fileTrailer(box, key, wait, audible, fail) {
+  const v = h('video', { class: 'bgvid', playsinline: '', preload: 'auto', 'aria-hidden': 'true', tabindex: '-1' });
+  v.muted = true; v.loop = true; v.src = `/api/trailer/${key}/video`;
+  let a = null, live = false, loud = false, held = false, dead = false, shown = null;
+  const start = TRAILER_AT[key] || 0;
+  if (start) v.addEventListener('loadedmetadata', () => { if (start < v.duration - 5) v.currentTime = start; }, { once: true });
+  const sync = () => { if (!a || !loud) return;
+    if (Math.abs(a.currentTime - v.currentTime) > 0.35) a.currentTime = v.currentTime;
+    if (a.paused && !v.paused) a.play().catch(() => {}); };
+  const sound = (on) => { on = !!on; if (!live || on === loud) return; loud = on;
+    if (!on) { if (a) a.pause(); return; }
+    if (!a) { a = new Audio(`/api/trailer/${key}/audio`); a.preload = 'auto'; }
+    sync(); };
+  v.addEventListener('playing', () => { if (held || dead) return; sync();
+    clearTimeout(shown); shown = setTimeout(() => { v.classList.add('on'); if (!live) { live = true; if (audible && audible()) sound(true); } }, 120); });
+  v.addEventListener('waiting', () => { if (a) a.pause(); });
+  v.addEventListener('pause', () => { if (a) a.pause(); });
+  v.addEventListener('seeked', sync);        // the loop coming round
+  v.addEventListener('timeupdate', sync);
+  v.addEventListener('error', () => { if (dead || live) return; dead = true; v.remove(); fail(); });
+  const timer = setTimeout(() => { if (!box.isConnected || dead) return; box.append(v); v.play().catch(() => {}); }, wait);
+  return { key, f: v, live: () => live && v.classList.contains('on'),
+    hold: (on) => { held = !!on; if (on) { clearTimeout(shown); v.classList.remove('on'); v.pause(); } else v.play().catch(() => {}); },
+    stop: () => { dead = true; if (v.currentTime > 3) TRAILER_AT[key] = Math.floor(v.currentTime); clearTimeout(timer); clearTimeout(shown);
+      if (a) { a.pause(); a.removeAttribute('src'); a.load(); } v.pause(); v.removeAttribute('src'); v.load(); v.remove(); },
+    sound };
+}
+// YouTube's own player, for when the plain video is switched off or a trailer cannot be had that way.
+function ytTrailer(box, key, wait = 0, audible = null) {
+  if (!key || !bgAllowed()) return null;
+  const f = h('iframe', { class: 'bgvid', title: 'Trailer', tabindex: '-1', 'aria-hidden': 'true', allow: 'autoplay; encrypted-media',
+    src: `https://www.youtube-nocookie.com/embed/${key}?autoplay=1&mute=1&controls=0&playsinline=1&rel=0&loop=1&playlist=${key}&modestbranding=1&iv_load_policy=3&disablekb=1&fs=0&enablejsapi=1${TRAILER_AT[key] ? '&start=' + TRAILER_AT[key] : ''}` });
+  // The video stays hidden until YouTube says it is really playing, and a little longer: its own play and pause
+  // buttons show for the first seconds, and only the film should ever be seen. If it never plays, the picture stays.
+  let shown = null, at = 0, live = false, loud = false, state = null, held = false;
+  const hear = (e) => {
+    if (!f.isConnected) return window.removeEventListener('message', hear);
+    if (e.source !== f.contentWindow) return;
+    let d = e.data; try { if (typeof d === 'string') d = JSON.parse(d); } catch { return; }
+    if (d && d.info && d.info.currentTime > 0) at = d.info.currentTime;
+    if (!d || !d.info || d.info.playerState === undefined) return;
+    // The player shows its buttons whenever it starts or restarts (a stall, the loop coming round). So the video is
+    // only on screen once it has been playing without a break for a few seconds, and leaves again at any break.
+    if (d.info.playerState === state) return;
+    state = d.info.playerState; clearTimeout(shown);
+    if (state !== 1) return f.classList.remove('on');
+    if (held) return say('pauseVideo');
+    if (!f.classList.contains('on')) shown = setTimeout(() => { f.classList.add('on');
+      if (!live) { live = true; if (audible && audible()) { loud = true; say('unMute'); } } }, 3600);
+  };
+  window.addEventListener('message', hear);
+  // The player only answers once it is ready, so it is asked until it does.
+  let asks = 0, heard = false;
+  window.addEventListener('message', function first(e) { if (e.source === f.contentWindow) { heard = true; window.removeEventListener('message', first); } });
+  const ask = setInterval(() => { if (heard || !f.isConnected || ++asks > 60) return clearInterval(ask);
+    if (f.contentWindow) f.contentWindow.postMessage(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }), '*'); }, 250);
+  f.addEventListener('load', () => { asks = 0; });
+  const timer = setTimeout(() => { if (box.isConnected) box.append(f); }, wait);
+  const say = (func) => { if (f.contentWindow) f.contentWindow.postMessage(JSON.stringify({ event: 'command', func, args: [] }), '*'); };
+  return { key, f, live: () => live && f.classList.contains('on'),
+    // Held: stopped where it is, with the picture showing in its place, until let go.
+    hold: (on) => { held = !!on; say(on ? 'pauseVideo' : 'playVideo'); if (on) { clearTimeout(shown); f.classList.remove('on'); } },
+    stop: () => { if (at > 3) TRAILER_AT[key] = Math.floor(at); clearTimeout(timer); clearTimeout(shown); window.removeEventListener('message', hear); f.remove(); }, sound: (on) => { if (!live || !!on === loud) return; loud = !!on; say(on ? 'unMute' : 'mute'); } };   // a needless command makes the player flash its buttons
+}
+function playTrailer(key, title, onClose) {
   openModal(h('div', { class: 'video' }, h('iframe', { src: `https://www.youtube-nocookie.com/embed/${key}?autoplay=1&rel=0`, title,
-    allow: 'autoplay; encrypted-media; fullscreen', allowfullscreen: true })));
+    allow: 'autoplay; encrypted-media; fullscreen', allowfullscreen: true })), onClose);
 }
 // Asks before an important change. Cancel is the safe default: it has the focus, and Escape or a click outside also cancels.
 function confirmBox(title, text, okLabel = 'Confirm', typed = '') {
@@ -762,7 +1074,9 @@ async function viewTitle(type, id) {
   const cur0 = t.mine.thumb ?? t.mine.onboard;
   let mine = cur0 == null ? null : cur0 >= 0.8 ? 'love' : cur0 >= 0.5 ? 'like' : cur0 < 0 ? 'no' : null;
   let seen = src.some((s) => ['seen', 'watch', 'rewatch', 'onboard'].includes(s));   // rated during taste setup = you have seen it
-  const bSeen = h('button', {}), bLove = h('button', {}, 'Loved it'), bLike = h('button', {}, 'Liked it'), bDown = h('button', {}, 'Not for me');
+  const tip = (b, text) => { b.title = text; b.setAttribute('aria-label', text); return b; };
+  const bSeen = h('button', {}, icon(IC.check)), bLove = tip(h('button', {}, icon(IC.heart)), 'Loved it'), bLike = tip(h('button', {}, icon(IC.thumb)), 'Liked it'),
+    bDown = tip(h('button', {}, icon(IC.x)), 'Not for me');
   let wanted = 'want' in t.mine || 'watchlist' in t.mine;
   const bWant = h('button', { onclick: async () => {
     if (wanted && !('want' in t.mine) && 'watchlist' in t.mine) return toast('This is on your Remux watchlist. Remove it there.');
@@ -770,7 +1084,8 @@ async function viewTitle(type, id) {
     const setWant = async (yes) => { await rate(it, yes ? 'want' : 'unwant'); yes ? (t.mine.want = 0.4) : delete t.mine.want;
       wanted = 'want' in t.mine || 'watchlist' in t.mine; paint(); };
     await setWant(on);
-    toast(on ? 'Added to your watchlist' : wanted ? 'Removed here. It is still on your Remux watchlist.' : 'Removed from your watchlist', 6000, ['Undo', () => setWant(!on)]); } });
+    toast(on ? 'Added to your watchlist' : wanted ? 'Removed here. It is still on your Remux watchlist.' : 'Removed from your watchlist', 6000, ['Undo', () => setWant(!on)]); } },
+    icon(IC.bookmark));
   // "Which parts?": single out what worked and what did not, so picks follow only the parts you liked.
   const parts = { ...(t.aspects || {}) };
   const PARTS = [['story', 'Story'], ['cast', 'Cast'], ['style', t.type === 'tv' ? 'Writing and direction' : 'Direction'], ['genre', 'Genre'], ['language', 'Language']];
@@ -801,9 +1116,9 @@ async function viewTitle(type, id) {
     FEEL.length ? h('div', { class: 'chips small' }, FEEL.map(partChip)) : null);
   const paint = () => {
     partsBox.hidden = !(seen || mine);
-    bSeen.textContent = seen ? 'Watched' : 'Mark as watched'; bSeen.className = seen ? 'on' : '';
-    bWant.textContent = wanted ? 'On watchlist' : 'Add to watchlist'; bWant.className = wanted ? 'on' : '';
-    bLove.className = mine === 'love' ? 'on good' : ''; bLike.className = mine === 'like' ? 'on good' : ''; bDown.className = mine === 'no' ? 'on bad' : '';
+    tip(bSeen, seen ? 'Watched' : 'Mark as watched'); bSeen.className = seen ? 'round on' : 'round';
+    tip(bWant, wanted ? 'On your watchlist' : 'Add to watchlist'); bWant.className = wanted ? 'round on' : 'round';
+    bLove.className = mine === 'love' ? 'round on good' : 'round'; bLike.className = mine === 'like' ? 'round on good' : 'round'; bDown.className = mine === 'no' ? 'round on bad' : 'round';
   };
   const restore = async (snap) => {
     if (snap.mine !== mine) { mine = snap.mine; await rate(it, mine || 'clear'); }
@@ -886,9 +1201,9 @@ async function viewTitle(type, id) {
   };
   paintWatch();
   const sc = x.scores || {};
-  const chip = (label, value, mark = null) => (value ? h('span', { class: 'scorechip', title: label }, mark || h('small', {}, label), h('b', {}, value)) : null);
-  const scores = h('div', { class: 'scores' }, chip('TMDB rating', t.vote ? t.vote.toFixed(1) : null, pic(STAR)),
-    chip('Rotten Tomatoes critics', sc.rt, sc.rt ? tomato(sc.rt) : null), chip('Rotten Tomatoes audience', sc.rt_audience, sc.rt_audience ? popcorn(sc.rt_audience) : null),
+  const chip = (label, value, mark = null, key = label.toLowerCase()) => (value && shows(key) ? h('span', { class: 'scorechip', title: label }, mark || h('small', {}, label), h('b', {}, value)) : null);
+  const scores = h('div', { class: 'scores' }, chip('TMDB rating', t.vote ? t.vote.toFixed(1) : null, pic(STAR), 'tmdb'),
+    chip('Rotten Tomatoes critics', sc.rt, sc.rt ? tomato(sc.rt) : null, 'rt'), chip('Rotten Tomatoes audience', sc.rt_audience, sc.rt_audience ? popcorn(sc.rt_audience) : null, 'rt_audience'),
     chip('IMDb', sc.imdb), chip('Metacritic', sc.metacritic));
   const universes = x.franchises.length ? h('div', { class: 'universes' }, x.franchises.map((f) => h('a', { class: 'universe', href: `#/franchise/${f.kind}/${f.id}` },
     glyph(f.kind, f.id),
@@ -928,33 +1243,49 @@ async function viewTitle(type, id) {
   }
   const label = { watch: 'Watched in Remux', favorite: 'Favourite in Remux', watchlist: 'On your Remux watchlist', progress: 'In progress', abandon: 'Stopped early',
     rating: 'Rated in Remux', rewatch: 'Rewatched', onboard: 'You rated this', thumb: 'Your feedback', seen: 'You marked it as watched', manual_progress: 'You said you are up to' };
+  // The trailer plays silently behind the top of the page; the sound button turns its sound on.
+  const heroBg = h('div', { class: 'bgwrap' }), still = glowImg(t.backdrop);
+  // On a phone the list of devices opens as a sheet over the page; on a wide screen it opens in the page, under the buttons.
+  const playOn = () => {
+    if (!matchMedia('(max-width: 760px)').matches) return showDevices(t, panel);
+    const sheet = h('div', { class: 'devicepanel' });
+    openModal(h('div', { class: 'dialog playsheet', role: 'dialog', 'aria-label': 'Play on' }, h('h2', {}, 'Play on…'), sheet,
+      h('div', { class: 'actions' }, h('button', { onclick: () => closeModal() }, 'Close'))));
+    showDevices(t, sheet);
+  };
+  let vid = null;
+  const bSound = x.trailer && bgAllowed() ? h('button', { class: 'round', onclick: () => { setLoud(!LOUD); if (vid) vid.sound(LOUD); paintSoundBtn(bSound); } }) : null;
+  if (bSound) paintSoundBtn(bSound);
+  const bTrailer = x.trailer ? h('button', { onclick: () => { if (vid) vid.hold(true); playTrailer(x.trailer, t.title, () => { if (vid) vid.hold(false); }); } }, 'Trailer') : null;
   put(main,
-    h('section', { class: 'titlehero', style: t.backdrop ? `background-image:url(${IMG}w1280${t.backdrop})` : '' }),
+   h('section', { class: 'titletop' },
+    h('div', { class: 'titlehero', style: t.backdrop ? `background-image:url(${IMG}w1280${t.backdrop})` : '' }, heroBg),
+    heroGlow(),
     h('div', { class: 'titlebody pad' },
       h('div', { class: 'posterbox' }, t.poster ? h('img', { src: IMG + 'w500' + t.poster, alt: '' }) : null),
       h('div', { class: 'info' },
-        h('h1', {}, t.title), t.tagline ? h('p', { class: 'tagline' }, t.tagline) : null,
+        x.logo ? h('h1', { class: 'logoh' }, h('img', { src: IMG + 'w500' + x.logo, alt: t.title })) : h('h1', {}, t.title),
+        t.tagline ? h('p', { class: 'tagline' }, t.tagline) : null,
         unreleased(t) ? h('p', { class: 'soon' }, `Not released yet. Expected ${day(t.date)}.`) : null,
         h('div', { class: 'facts' }, facts.map((f) => h('span', {}, String(f)))), scores,
         // Genres, then how it feels: tags for the scales where this title sits near one end.
         h('div', { class: 'chips small' }, t.genre_names.map((g) => h('span', { class: 'chip' }, g)),
           (t.feel_tags || []).map((f) => h('span', { class: 'chip feel', title: t.feel_estimated ? 'How it feels, estimated from its description' : 'How it feels' }, f))),
-        (x.audio || []).length ? h('div', { class: 'understood audio' }, h('span', {}, 'Audio known:'),
-          x.audio.map((a) => h('span', { class: 'chip' }, a.name + (a.original ? ' (original)' : ''), h('small', {}, a.sources.join(', '))))) : null,
-        universes,
+        h('p', { class: 'overview' }, t.overview || 'No description available.'),
         h('div', { class: 'actions' },
-          h('button', { class: 'primary', onclick: () => showDevices(t, panel) }, 'Play on…'),
+          h('button', { class: 'primary', onclick: playOn }, 'Play on…'),
           CFG.buttons?.jellyfin ? h('button', { onclick: (e) => openInWeb(t, e.currentTarget, 'url', 'Open in Jellyfin') }, 'Open in Jellyfin') : null,
           CFG.buttons?.remux ? h('button', { onclick: (e) => openInWeb(t, e.currentTarget, 'remux_url', 'Open in Remux') }, 'Open in Remux') : null,
           CFG.buttons?.moonfin ? h('button', { onclick: (e) => openInMoonfin(t, e.currentTarget) }, 'Open in Moonfin') : null,
-          bWant, bSeen, bPart, bLove, bLike, bDown),
-        partsBox, progLine, panel, upto, h('p', { class: 'overview' }, t.overview || 'No description available.'),
+          bTrailer, h('span', { class: 'sep' }), bWant, bSeen, bLove, bLike, bDown, bPart, bSound),
+        partsBox, progLine, panel))),
+    h('div', { class: 'pad titlemore' },
+        (x.audio || []).length ? h('div', { class: 'understood audio' }, h('span', {}, 'Audio known:'),
+          x.audio.map((a) => h('span', { class: 'chip' }, a.name + (a.original ? ' (original)' : ''), h('small', {}, a.sources.join(', '))))) : null,
+        universes, upto,
         h('dl', { class: 'credits' }, x.makers.length ? [h('dt', {}, t.type === 'tv' ? 'Created by' : 'Director'),
           h('dd', {}, x.makers.map((m, i) => [i ? ', ' : '', h('a', { class: 'link', href: `#/person/${m.id}` }, m.name)]))] : null,
-          null))),
-    x.trailer ? h('section', { class: 'row' }, h('div', { class: 'rowhead' }, h('h2', {}, 'Trailer')), h('div', { class: 'pad rowbody' },
-      h('div', { class: 'video inline' }, h('iframe', { src: `https://www.youtube-nocookie.com/embed/${x.trailer}?rel=0`, title: `${t.title} trailer`,
-        loading: 'lazy', allow: 'encrypted-media; fullscreen; picture-in-picture', allowfullscreen: true })))) : null,
+          null)),
     h('section', { class: 'row' }, h('div', { class: 'rowhead' }, h('h2', {}, 'Your activity')), h('div', { class: 'pad rowbody' }, watchBox,
       x.activity.length ? h('ul', { class: 'activity' },
         x.activity.map((a) => h('li', {}, h('b', {}, label[a.source] || a.source), a.detail ? h('span', {}, a.detail) : null, h('time', {}, day(a.ts)))))
@@ -974,6 +1305,7 @@ async function viewTitle(type, id) {
           x.reviews_more.tmdb ? h('a', { class: 'chip', href: x.reviews_more.tmdb, target: '_blank', rel: 'noopener noreferrer' }, 'See more reviews on TMDB') : null,
           x.reviews_more.rt ? h('a', { class: 'chip', href: x.reviews_more.rt, target: '_blank', rel: 'noopener noreferrer' }, 'See reviews on Rotten Tomatoes') : null))) : null,
     x.similar.length ? rowEl({ title: 'More like this', items: x.similar }) : null);
+  if (bSound) { vid = takeOver(heroBg, x.trailer) || bgTrailer(heroBg, x.trailer, CFG.direct_trailers ? 250 : 200, () => LOUD); if (vid) vid.sound(LOUD); }
   progressMap().then((map) => {
     const p = map[`${t.type}:${t.id}`];
     if (!p || !(p.percent > 0)) return;
@@ -1565,8 +1897,33 @@ async function viewPreferences() {
     section('Titles you have rated', `${p.profile.liked || 0} liked and ${p.profile.disliked || 0} disliked titles also shape your picks.`,
       h('div', { class: 'actions' }, h('button', { onclick: () => go('#/taste/rate') }, 'Rate more titles'), h('button', { onclick: () => go('#/taste/history') }, 'Rate from my history'),
         h('button', { onclick: () => go('#/taste') }, 'See my taste'))),
+    ratingsCard(false),
     catalogCard(),
     h('div', { class: 'savebar' }, status, save)));
+}
+
+// Which ratings show on posters and title pages. For a person: their own choice, or the server's. For an admin
+// (forAll): what everyone sees unless they chose their own.
+function ratingsCard(forAll) {
+  const body = h('div', {});
+  const draw = () => {
+    const own = !forAll && ME.ratings;
+    const cur = forAll ? CFG.ratings : (ME.ratings || CFG.ratings);
+    const save = async (list) => {
+      try {
+        if (forAll) CFG.ratings = (await api('/api/admin/ratings', { ratings: list })).ratings;
+        else ME.ratings = (await api('/api/prefs/ratings', { ratings: list })).ratings;
+        draw(); toast(list ? 'Saved. Pages you open from now on use it.' : 'Now following the server setting');
+      } catch (ex) { toast(ex.message, 5000); }
+    };
+    put(body, h('div', { class: 'chips' }, RATINGS.map(([k, label]) => { const on = cur.includes(k);
+        return h('button', { class: 'chip' + (on ? ' s2' : ''), 'aria-pressed': on ? 'true' : 'false', onclick: () => save(RATINGS.map((r) => r[0]).filter((r) => (r === k ? !on : cur.includes(r)))) }, label); })),
+      forAll ? null : h('p', { class: 'hint' }, own ? 'This is your own choice.' : 'You are following the server setting. Press a rating to make your own choice.'),
+      own ? h('div', { class: 'actions' }, h('button', { class: 'ghost', onclick: () => save(null) }, 'Use the server setting')) : null);
+  };
+  draw();
+  return cardBox(forAll ? 'Ratings shown' : 'Ratings', forAll ? 'Which ratings everyone sees on posters and title pages, unless they choose their own under Preferences.'
+    : 'Which ratings you see on posters and title pages. IMDb and Metacritic only appear on a title\'s page.', body);
 }
 
 // Your picks and watchlist as catalogs in Remux, Stremio or any app that reads add-on links. Off until switched on.
@@ -1690,6 +2047,12 @@ async function viewAdmin() {
         h('div', { class: 'actions' }, h('button', { onclick: async () => { if (await confirmBox('Change the connection?', 'A wrong address or key stops sign-in and history for everyone until it is corrected. The new details are tested before they are saved.', 'Continue')) viewSetup(true); } }, 'Change connection'), act('Read history now', '/api/admin/sync', 'History read from Remux'))),
       box('Recommendations', `Picks rebuild on their own whenever someone's taste changes. ${a.cache_entries.toLocaleString()} TMDB lookups are cached.`,
         h('div', { class: 'actions' }, act("Rebuild everyone's picks", '/api/admin/rebuild', 'Picks will rebuild on next visit', {}, '', ['Rebuild everyone\'s picks?', 'Nothing is lost. Each person\'s home page takes a few seconds longer the next time they open it.', 'Rebuild']))),
+      ratingsCard(true),
+      box('Trailers', 'Trailers behind title pages and hovered posters can be fetched by this server and played as plain video: they start at once and nothing is drawn over them. The terms of YouTube do not allow for this, so it is your choice. Switched off, or whenever a trailer cannot be fetched, the YouTube player is used, which takes a few seconds to appear.',
+        h('div', { class: 'switches' }, (() => { const sw = h('input', { type: 'checkbox', checked: !!CFG.direct_trailers, onchange: async () => {
+          try { CFG.direct_trailers = (await api('/api/admin/direct-trailers', { on: sw.checked })).direct_trailers; sw.checked = !!CFG.direct_trailers; toast(`Plain video trailers: ${CFG.direct_trailers ? 'on' : 'off'}`); }
+          catch (ex) { sw.checked = !sw.checked; toast(ex.message, 5000); } } });
+          return switchEl(sw, 'Play trailers as plain video', 'Uses the yt-dlp library on this server'); })())),
       box('Title page buttons', 'Choose which "Open in" buttons everyone sees on a title page. "Play on…" is always shown.',
         h('div', { class: 'switches' }, [['jellyfin', 'Open in Jellyfin', 'The Jellyfin web player on your server'],
           ['remux', 'Open in Remux', "Remux's own web player, if it is installed on your server"],

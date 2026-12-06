@@ -528,6 +528,28 @@ async def trailers(me=Depends(current)):
     return {"items": out}
 
 
+def pick_logo(images):
+    """The title drawn as its logo (a see-through picture), for the title page. English first, then the best rated."""
+    logos = [g for g in (images or {}).get("logos") or [] if str(g.get("file_path") or "").endswith(".png")]
+    logos.sort(key=lambda g: (g.get("iso_639_1") != "en", -(g.get("vote_average") or 0)))
+    return logos[0]["file_path"] if logos else None
+
+
+@router.get("/api/title/{media_type}/{tmdb_id}/trailer")
+async def title_trailer(media_type: str, tmdb_id: int, me=Depends(current)):
+    """Only the trailer's YouTube key and the title's logo: asked for when a poster is hovered and by the banner on
+    Home, so it has to be light."""
+    if media_type not in ("movie", "tv") or not 0 < tmdb_id <= MAX_ID:
+        raise HTTPException(404)
+    vids, imgs = await asyncio.gather(
+        tmdb.get(f"/{media_type}/{tmdb_id}/videos", {}, ttl=3 * tmdb.DAY),
+        tmdb.get(f"/{media_type}/{tmdb_id}/images", {"include_image_language": "en,null"}, ttl=30 * tmdb.DAY))
+    from . import trailers
+    key = pick_trailer(vids)
+    trailers.prepare(key)        # by the time the page asks for the video, it has usually been found
+    return {"youtube": key, "logo": pick_logo(imgs)}
+
+
 def title_reviews(media_type, tmdb_id, d, body):
     """A few viewer reviews for a title page, shortened, each with a link to the whole text, plus where to read more.
     The reviews are TMDB's (Rotten Tomatoes offers no way to read its reviews, so that site is only linked to)."""
@@ -557,8 +579,9 @@ async def title_extra(media_type: str, tmdb_id: int, me=Depends(current)):
     d = await tmdb.details(media_type, tmdb_id)
     if not d.get("id"):
         raise HTTPException(404)
-    vids, similar, revs = await asyncio.gather(tmdb.get(f"/{media_type}/{tmdb_id}/videos", {}, ttl=3 * tmdb.DAY),
+    vids, similar, imgs, revs = await asyncio.gather(tmdb.get(f"/{media_type}/{tmdb_id}/videos", {}, ttl=3 * tmdb.DAY),
                                                tmdb.recommendations(media_type, tmdb_id),
+                                               tmdb.get(f"/{media_type}/{tmdb_id}/images", {"include_image_language": "en,null"}, ttl=30 * tmdb.DAY),
                                                tmdb.get(f"/{media_type}/{tmdb_id}/reviews", {}, ttl=3 * tmdb.DAY))
     if media_type == "movie":
         # A film the trained model knows: its closest films first (details cached for a month), then TMDB's list.
@@ -584,7 +607,9 @@ async def title_extra(media_type: str, tmdb_id: int, me=Depends(current)):
     mine_langs = list(dict.fromkeys(audio.dub_langs(me["dub"], me["langs"]) + user_langs(me)))
     audio_note = next((f"{engine.LANG_NAMES.get(a['lang'], a['lang'].upper())} audio available" for l in mine_langs
                        for a in known if a["lang"] == l and l != orig), "")
-    return {"trailer": pick_trailer(vids), "cast": cast, "activity": mine, "plays": plays, **title_reviews(media_type, tmdb_id, d, revs),
+    from . import trailers
+    trailers.prepare(pick_trailer(vids))
+    return {"trailer": pick_trailer(vids), "logo": pick_logo(imgs), "cast": cast, "activity": mine, "plays": plays, **title_reviews(media_type, tmdb_id, d, revs),
             "audio": [{**a, "name": audio.lang_name(a["lang"]), "original": a["lang"] == orig} for a in known],
             "audio_note": audio_note,
             "similar": await ranked(me, similar, hide=False, limit=14, by_score=False),
@@ -1578,6 +1603,49 @@ async def admin_buttons(body: dict = Body(...), me=Depends(admin)):
     return {"ok": True, "buttons": settings.buttons()}
 
 
+def _rating_list(value):
+    chosen = as_str_list(value, "ratings", max_n=len(settings.RATINGS))
+    if any(k not in settings.RATINGS for k in chosen):
+        raise HTTPException(400, "Bad ratings: use " + ", ".join(settings.RATINGS))
+    return [k for k in settings.RATINGS if k in chosen]
+
+
+def own_ratings(user_id):
+    """The ratings this person chose to see, or None when they follow the server's choice."""
+    row = db.one("SELECT prefs FROM users WHERE id=?", (user_id,))
+    mine = json.loads((row["prefs"] if row else "") or "{}").get("ratings")
+    return [k for k in settings.RATINGS if k in mine] if isinstance(mine, list) else None
+
+
+@router.post("/api/admin/direct-trailers")
+async def admin_direct_trailers(body: dict = Body(...), me=Depends(admin)):
+    """Play trailers as plain video fetched by this server (see trailers.py), or leave them to YouTube's player."""
+    from . import trailers
+    settings.put({"direct_trailers": "1" if as_bool(body.get("on"), "on") else "0"})
+    return {"ok": True, "direct_trailers": trailers.available()}
+
+
+@router.post("/api/admin/ratings")
+async def admin_ratings(body: dict = Body(...), me=Depends(admin)):
+    """Choose which ratings everyone sees unless they picked their own."""
+    chosen = _rating_list(body.get("ratings"))
+    settings.put({"ratings": ",".join(chosen) or "none"})
+    return {"ok": True, "ratings": settings.ratings()}
+
+
+@router.post("/api/prefs/ratings")
+async def set_ratings(body: dict = Body(...), me=Depends(current)):
+    """Per-person: which ratings to show. `ratings: null` goes back to the server's choice."""
+    row = db.one("SELECT prefs FROM users WHERE id=?", (me["user_id"],))
+    p = json.loads((row["prefs"] if row else "") or "{}")
+    if body.get("ratings") is None:
+        p.pop("ratings", None)
+    else:
+        p["ratings"] = _rating_list(body["ratings"])
+    db.run("UPDATE users SET prefs=? WHERE id=?", (json.dumps(p), me["user_id"]))
+    return {"ok": True, "ratings": p.get("ratings"), "default": settings.ratings()}
+
+
 @router.post("/api/admin/omdb")
 async def admin_omdb(body: dict = Body(...), me=Depends(admin)):
     """Save (after testing) or remove the OMDb key that supplies Rotten Tomatoes, IMDb and Metacritic scores."""
@@ -1772,7 +1840,7 @@ async def set_import_prefs(body: dict = Body(...), me=Depends(current)):
     for k in ("fav_import", "fav_watched"):
         if k in body:
             p[k] = as_bool(body[k], k)
-    db.run("UPDATE users SET prefs=? WHERE id=?", (json.dumps(p), me["user_id"]))
+    db.run("UPDATE users SET prefs=? WHERE id=?", (json.dumps({**json.loads(me["prefs"] or "{}"), **p}), me["user_id"]))
     try:
         for u in await remux.users():
             if u["Id"].replace("-", "") == me["user_id"].replace("-", ""):

@@ -9,7 +9,7 @@ from . import db
 
 ENV = {"remux_url": "REMUX_URL", "remux_external_url": "REMUX_EXTERNAL_URL",
        "remux_api_key": "REMUX_API_KEY", "tmdb_api_key": "TMDB_API_KEY", "omdb_api_key": "OMDB_API_KEY", "mdblist_api_key": "MDBLIST_API_KEY",
-       "film_model": "FILM_MODEL", "dub_lists": "DUB_LISTS", "show_jellyfin": "SHOW_OPEN_JELLYFIN", "show_remux": "SHOW_OPEN_REMUX", "show_moonfin": "SHOW_OPEN_MOONFIN"}
+       "film_model": "FILM_MODEL", "dub_lists": "DUB_LISTS", "show_jellyfin": "SHOW_OPEN_JELLYFIN", "show_remux": "SHOW_OPEN_REMUX", "show_moonfin": "SHOW_OPEN_MOONFIN", "ratings": "RATINGS", "direct_trailers": "DIRECT_TRAILERS"}
 
 # Which "Open in ..." buttons appear on title pages, and whether each is on unless an admin says otherwise.
 BUTTON_DEFAULTS = {"jellyfin": True, "remux": False, "moonfin": True}
@@ -36,6 +36,19 @@ def configured():
 def flag(key, default):
     value = get(key).lower()
     return default if value == "" else value in ("1", "true", "on", "yes")
+
+
+# The ratings SwiftRecs can show on posters and title pages. An admin picks the ones everyone sees unless they choose
+# their own (Preferences); until an admin does, all of them show.
+RATINGS = ("tmdb", "rt", "rt_audience", "imdb", "metacritic")
+
+
+def ratings():
+    value = get("ratings")
+    if not value:
+        return list(RATINGS)
+    chosen = value.split(",")
+    return [k for k in RATINGS if k in chosen]
 
 
 def buttons():

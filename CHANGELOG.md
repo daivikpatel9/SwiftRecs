@@ -1,5 +1,47 @@
 # Changelog
 
+## 0.5.7 - 2026-12-06
+
+### Added
+- **A banner of several picks on Home.** The top of Home now takes turns between your best film and series picks,
+  fading from one to the next, with dots to jump between them. Resting the mouse on its text holds the current pick
+  and plays its trailer silently behind it.
+- **Trailers behind title pages.** A title's trailer plays silently behind the top of its page, with a button for
+  its sound. Only the film is shown, never the player's own buttons: a trailer stays hidden until it has played
+  without a break for a few seconds, so the first one on a row takes about five seconds to appear. Mouse only, and not for people whose device
+  asks for less motion. The "Trailer" button still opens the full player.
+- **Posters open up on hover.** Resting the mouse on a poster in a row widens it, in place, to a film frame: the
+  picture fades into the trailer, with the title (as its logo when there is one) and the year on it, the poster's
+  own buttons, and a sound button in the corner. Trailers for the poster under the mouse and the two on either side
+  are started out of sight, so moving along a row finds the next one already running. Opening the title carries the
+  running trailer over to its page (in browsers that can; otherwise it starts again from where it had got to).
+- **Trailers as plain video (optional, on by default).** The server fetches a trailer's video and sound with the
+  yt-dlp library and the page plays them in its own player: nothing is drawn over the picture and it starts in a
+  second or two, not five. Only the hovered poster plays; the rest of its row is only looked up. Whenever a trailer
+  cannot be fetched, YouTube's own player is used as before. YouTube's terms do not allow for fetching its videos
+  this way, so there is a switch under Admin > Trailers (or `DIRECT_TRAILERS=0`).
+- **The Trailer button pauses the trailer behind the page** and shows the still picture until the player is closed.
+- **On phones, "Play on…" opens as a sheet** over the page, not further down it.
+- **Trailer sound is remembered** on the device, for hovered posters and title pages alike.
+- **Posters are a tenth larger.**
+- **Arrows on every row** to scroll it a screenful with a mouse.
+- **Choose which ratings you see** (TMDB, Rotten Tomatoes critics and audience, IMDb, Metacritic) under Preferences.
+  An admin sets what everyone sees by default under Admin.
+
+### Changed
+- **A cleaner look.** Title pages are laid out over the backdrop, with the title as its logo, round icon buttons for
+  watchlist, watched, loved, liked and not for me, and the rest of the page below. Rows no longer show a scroll bar,
+  and with a mouse posters no longer carry a caption (hovering names them). The big pictures keep the film's own
+  shape, so nothing is cut off at the sides, and thin out into the page over a long fade that ends above a trailer's
+  own black band, so there is no line where they end; the trailer behind a title page is shaded less. On Home the
+  first row sits in the foot of the banner. Phones keep captions.
+- The separate "Trailer" section on title pages is gone; the trailer is behind the page and under the Trailer button.
+
+### Fixed
+- **Ratings cut off on phone posters.** The badge shrinks to fit; on the narrowest posters the Rotten Tomatoes scores
+  stay and the star gives way.
+- Saving the favourites switches no longer discards other saved preferences.
+
 ## 0.5.6 - 2026-12-05
 
 ### Added

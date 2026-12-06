@@ -112,24 +112,44 @@ main { padding-bottom: 72px; } .pad { padding: 0 var(--gutter); }
 .segmented .on, .segmented .on:hover { background: #2a2a2a; color: var(--text); }
 
 /* hero */
-.hero { position: relative; min-height: min(56vh, 520px); display: flex; align-items: flex-end; background: var(--surface) center 20% / cover; margin-bottom: 8px; }
-.hero::before { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, rgba(15,15,15,.95) 0%, rgba(15,15,15,.6) 42%, rgba(15,15,15,.08) 76%), linear-gradient(0deg, var(--bg) 0%, rgba(15,15,15,0) 40%); }
-.hero::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse 40% 50% at 96% 0%, rgba(216,30,40,.18), transparent 70%); }
-.heroin { position: relative; z-index: 1; padding: 0 var(--gutter) 34px; max-width: 640px; display: grid; gap: 12px; }
-.heroin h1 { font-size: clamp(28px, 4vw, 44px); color: #fff; } .heroin p { color: #d6d6d6; }
+.hero { position: relative; min-height: min(78vh, 760px); display: flex; align-items: flex-end; background: var(--surface); margin-bottom: 8px; overflow: hidden; }
+.heroslides, .heroslides .slide { position: absolute; inset: 0; }
+.heroslides .slide { background: center 18% / cover no-repeat; opacity: 0; transform: scale(1.05); transition: opacity 1.1s ease, transform 9s linear; }
+.heroslides .slide.on { opacity: 1; transform: none; }
+.hero::before { content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none; background: linear-gradient(90deg, rgba(12,12,12,.9) 0%, rgba(12,12,12,.5) 36%, rgba(12,12,12,0) 68%), linear-gradient(0deg, var(--bg) 0%, rgba(15,15,15,.55) 22%, rgba(15,15,15,0) 52%); }
+.hero::after { content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none; background: radial-gradient(ellipse 40% 50% at 96% 0%, rgba(216,30,40,.14), transparent 70%); }
+.heroin { position: relative; z-index: 2; padding: 0 var(--gutter) 58px; max-width: 600px; display: grid; gap: 12px; opacity: 0; transform: translateY(10px); }
+.heroin.in { opacity: 1; transform: none; transition: opacity .7s ease .15s, transform .7s ease .15s; }
+@media (max-width: 760px) { .hero { min-height: min(68vh, 560px); } .heroin { padding-bottom: 46px; } .herodots { bottom: 16px; } }
+.heroin h1 { font-size: clamp(30px, 4.4vw, 52px); color: #fff; } .heroin p { color: #d6d6d6; max-width: 52ch; } .heroin .facts { align-items: center; color: #d0d0d0; }
+.herodots { position: absolute; z-index: 2; left: 0; right: 0; bottom: 20px; display: flex; justify-content: center; gap: 6px; }
+.herodots button { width: 7px; height: 7px; min-height: 0; padding: 0; border: 0; border-radius: 999px; background: rgba(255,255,255,.35); box-shadow: none; transition: width .3s, background .3s; }
+.herodots button:hover { background: rgba(255,255,255,.7); } .herodots button.on { width: 22px; background: var(--accent); }
+/* a title drawn as its logo */
+h1.logoh { line-height: 0; } h1.logoh img { display: block; max-width: min(380px, 70%); max-height: 150px; object-fit: contain; object-position: left bottom; filter: drop-shadow(0 4px 18px rgba(0,0,0,.6)); }
+/* a trailer playing silently behind something (see bgTrailer in app.js) */
+.bgwrap { position: absolute; inset: 0; overflow: hidden; container-type: size; pointer-events: none; }
+.bgvid { position: absolute; left: 50%; top: 50%; width: max(100cqw, 177.78cqh); height: max(100cqh, 56.25cqw); transform: translate(-50%, -50%) scale(1.2); border: 0; opacity: 0; transition: opacity .9s; }
+.bgvid.on { opacity: 1; }
+/* round icon buttons: the same family as the pills */
+button.round { width: 38px; height: 38px; padding: 0; display: inline-grid; place-items: center; flex: none; background: rgba(24,24,24,.72); border-color: rgba(255,255,255,.16); backdrop-filter: blur(6px); }
+button.round:hover { background: rgba(48,48,48,.9); border-color: rgba(255,255,255,.3); }
+button.round.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.round.on.good { background: #2a2110; border-color: var(--gold); color: var(--gold); } button.round.on.bad { background: #222; border-color: #777; color: #bbb; }
 .kicker { font-size: 12px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; background: var(--gold-shine); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: sheen 7s ease-in-out infinite; }
 .why { color: var(--dim); font-size: 13px; align-self: center; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 4px; }
 
 /* rows and poster cards */
 .row { margin-top: 26px; }
-.rowhead { display: flex; align-items: baseline; gap: 12px; padding: 0 var(--gutter); }
+.rowhead { display: flex; align-items: baseline; gap: 12px; padding: 0 var(--gutter); min-height: 32px; }
 .rowhead span { color: var(--faint); font-size: 13px; }
 .rowbody { padding-top: 12px; }
-.strip { display: flex; gap: 14px; overflow-x: auto; padding: 12px var(--gutter) 6px; scroll-snap-type: x proximity; scroll-padding-inline: var(--gutter); scrollbar-width: thin; }
-.strip > * { flex: 0 0 clamp(124px, 13vw, 168px); width: clamp(124px, 13vw, 168px); min-width: 0; scroll-snap-align: start; }
+.strip { display: flex; gap: 14px; overflow-x: auto; padding: 12px var(--gutter) 6px; scroll-snap-type: x proximity; scroll-padding-inline: var(--gutter); scrollbar-width: none; }
+.strip::-webkit-scrollbar { display: none; }
+.strip > * { flex: 0 0 auto; min-width: 0; scroll-snap-align: start; }
 .card, .person, .trailer { min-width: 0; }
-.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(clamp(110px, 13vw, 160px), 1fr)); gap: 20px 14px; margin-top: 14px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(clamp(121px, 14.3vw, 176px), 1fr)); gap: 20px 14px; margin-top: 14px; }
 .card .art { position: relative; aspect-ratio: 2 / 3; border-radius: var(--r); overflow: hidden; background: #1a1a1a; cursor: pointer; box-shadow: 0 0 0 1px rgba(255,255,255,.04); transition: box-shadow .15s; }
 .card .art:hover { box-shadow: 0 0 0 2px var(--accent), 0 10px 28px rgba(216,30,40,.22); }
 .card .art:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); }
@@ -169,9 +189,23 @@ a.person { display: block; } a.person:hover .name { color: var(--accent-text); }
 .rate .st, .rate .rt { display: inline-flex; align-items: center; gap: 3px; } .rate .rt { gap: 2px; }
 .rate.inline { position: static; align-self: start; width: max-content; font-size: 14px; padding: 5px 12px 5px 9px; gap: 12px; } .rate.inline .pic :is(svg, img) { width: 16px; height: 16px; }
 .card .art:has(.prog) .rate { bottom: 10px; }
+/* Narrow posters (phones): the badge shrinks so every score fits; on the narrowest, Rotten Tomatoes scores stay and the star gives way. */
+.card .art { container-type: inline-size; }
+.card .art > .rate { max-width: calc(100% - 12px); white-space: nowrap; }
+@container (max-width: 150px) { .card .art > .rate { left: 4px; gap: 5px; padding: 2px 6px 2px 5px; font-size: 10.5px; } .card .art > .rate .pic :is(svg, img) { width: 11px; height: 11px; } }
+@container (max-width: 118px) { .card .art > .rate:has(.rt) .st { display: none; } }
 
 /* title page */
-.titlehero { height: min(46vh, 430px); background: var(--surface) center 18% / cover; position: relative; }
+.titlehero { height: min(46vh, 430px); background: var(--surface) center 18% / cover; position: relative; overflow: hidden; }
+.titlemore { display: grid; gap: 14px; margin-top: 18px; } .titlemore:empty { display: none; }
+.actions .sep { width: 1px; height: 22px; background: rgba(255,255,255,.14); margin: 0 4px; }
+@media (min-width: 761px) {
+  .titletop { position: relative; min-height: min(80vh, 760px); display: flex; align-items: center; padding: 56px 0 30px; }
+  .titletop .titlehero { position: absolute; inset: 0; height: auto; }
+  .titletop .titlehero::after { z-index: 1; background: linear-gradient(90deg, rgba(10,10,10,.93) 0%, rgba(10,10,10,.74) 36%, rgba(10,10,10,.3) 72%, rgba(10,10,10,.18)), linear-gradient(0deg, var(--bg) 0%, rgba(15,15,15,0) 34%); }
+  .titletop .titlebody { margin-top: 0; width: 100%; z-index: 2; grid-template-columns: clamp(130px, 13vw, 190px) minmax(0, 720px); align-items: center; }
+  .titletop .info { padding-top: 0; }
+}
 .titlehero::before { content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none; background: radial-gradient(ellipse 40% 55% at 96% 0%, rgba(216,30,40,.14), transparent 70%); }
 .titlehero::after { content: ""; position: absolute; inset: 0; background: linear-gradient(0deg, var(--bg) 2%, rgba(15,15,15,.4) 58%, rgba(15,15,15,.6)); }
 .titlebody { position: relative; display: grid; grid-template-columns: clamp(140px, 19vw, 250px) 1fr; gap: clamp(18px, 3vw, 40px); margin-top: clamp(-170px, -16vw, -90px); }
@@ -434,8 +468,8 @@ i.l1 { background: #4a1418 !important; } i.l2 { background: #7d1a20 !important; 
   .titlehero { height: 30vh; } .titlebody { grid-template-columns: 104px 1fr; gap: 14px; margin-top: -70px; }
   .titlebody .info { display: contents; } .titlebody .info > * { grid-column: 1 / -1; }
   .titlebody .info > h1 { grid-column: 2; align-self: end; font-size: 22px; } .titlebody .posterbox { grid-row: span 1; }
-  .titlebody .actions { display: grid; grid-template-columns: 1fr 1fr; } .titlebody .actions button { padding: 11px 8px; }
-  .titlebody .actions .primary { grid-column: 1 / -1; }
+  .titlebody .actions button:not(.round) { padding: 11px 16px; } .titlebody .actions .round { width: 44px; height: 44px; }
+  .titlebody .actions .primary { flex: 1 0 100%; } .titlebody .actions .sep { display: none; }
   .devices, .upto, .watchlog, .video.inline { max-width: none; }
   .personhead { grid-template-columns: 96px 1fr; gap: 14px; }
   .moodgrid { grid-template-columns: 1fr; }
@@ -598,3 +632,114 @@ body.hasnp .savebar { bottom: 90px; }
 .review p { margin: 0; color: var(--dim); font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
 .review a { margin-top: auto; color: var(--accent-text); font-size: 14px; text-decoration: none; } .review a:hover { text-decoration: underline; }
 .morelinks { margin-top: 14px; } .morelinks a.chip { text-decoration: none; color: var(--text); }
+
+/* Rows: arrows in the heading, and (with a mouse) posters without their captions; the preview on hover names them. */
+.rowhead.wired { align-items: center; }
+.rownav { margin-left: auto; display: flex; gap: 4px; } .rownav[hidden] { display: none; }
+.rownav button { width: 30px; height: 30px; padding: 0; display: grid; place-items: center; border-radius: 50%; color: var(--dim); }
+.rownav button:hover:not(:disabled) { color: #fff; background: var(--accent); } .rownav button:disabled { opacity: .25; }
+@media (hover: none) { .rownav { display: none; } }
+@media (hover: hover) and (pointer: fine) { .strip .card:not([data-plain]) > :is(.name, .sub) { display: none; } }
+/* A poster the mouse rests on widens in place to a film frame (see app.js). Rows keep one height while it does. */
+.strip { --pw: clamp(136px, 14.3vw, 185px); }
+.strip > * { flex-basis: var(--pw); width: var(--pw); }
+.strip > .card { transition: flex-basis .26s cubic-bezier(.2,.8,.2,1), width .26s cubic-bezier(.2,.8,.2,1); }
+.strip > .card > .art { aspect-ratio: auto; height: calc(var(--pw) * 1.5); }
+.strip > .card.wide { flex-basis: calc(var(--pw) * 2.6667); width: calc(var(--pw) * 2.6667); }
+.card.wide .art { box-shadow: 0 0 0 2px var(--accent), 0 10px 28px rgba(216,30,40,.22); }
+.wideview { position: absolute; inset: 0; background: #151515 center / cover no-repeat; opacity: 0; transition: opacity .22s ease; }
+.wideview.in { opacity: 1; }
+.wideview .cap { position: absolute; left: 0; right: 0; bottom: 0; z-index: 1; display: grid; gap: 3px; padding: 40px 12px 34px; background: linear-gradient(0deg, rgba(10,10,10,.92), rgba(10,10,10,0)); pointer-events: none; }
+.wideview .cap b { font-size: 16px; font-weight: 650; color: #fff; line-height: 1.2; text-shadow: 0 1px 8px rgba(0,0,0,.8); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wideview .cap b.logoh img { display: block; max-width: 50%; max-height: 52px; object-fit: contain; object-position: left bottom; filter: drop-shadow(0 2px 8px rgba(0,0,0,.7)); }
+.wideview .cap span { font-size: 12.5px; color: #d0d0d0; }
+.card.wide .art > :is(.rate, .badge, .quick, .prog) { z-index: 2; } .card.wide .quick { opacity: 1; }
+@media (max-width: 760px) { .strip { --pw: 31vw; } }
+/* The big pictures (Home banner, top of a title page) melt into the page: the picture itself fades out towards its
+   lower edge, so there is no line where it ends whatever is behind it. */
+.hero { background: none; }
+.heroslides, .hero > .bgwrap, .hero::before, .hero::after, .titlehero { -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 50%, rgba(0,0,0,.78) 64%, rgba(0,0,0,.45) 78%, rgba(0,0,0,.16) 90%, transparent 100%); mask-image: linear-gradient(to bottom, #000 0%, #000 50%, rgba(0,0,0,.78) 64%, rgba(0,0,0,.45) 78%, rgba(0,0,0,.16) 90%, transparent 100%); }
+.titlehero { background-color: transparent; }
+.bgvid { transition: opacity 1.4s ease; }
+.wideview { pointer-events: none; } .wideview.in .snd { pointer-events: auto; }
+.wideview .snd { position: absolute; right: 6px; bottom: 6px; z-index: 3; width: 30px; height: 30px; }
+#vidhold { position: fixed; inset: auto auto 0 0; width: 320px; height: 180px; opacity: 0; z-index: -1; }
+video.bgvid { left: 0; top: 0; width: 100%; height: 100%; transform: none; object-fit: cover; background: none; }
+/* Title page: only as much shade as the words on the left need, so the trailer keeps its own light. */
+@media (min-width: 761px) {
+  .titletop .titlehero::after { background: linear-gradient(90deg, rgba(10,10,10,.8) 0%, rgba(10,10,10,.5) 30%, rgba(10,10,10,.12) 58%, rgba(10,10,10,0) 75%); }
+  .titletop .info { text-shadow: 0 1px 10px rgba(0,0,0,.65); }
+}
+.playsheet { max-height: 82vh; overflow-y: auto; padding: 20px 16px; } .playsheet .devices { max-width: none; }
+/* The glow under the big pictures (heroGlow in app.js). What follows on the page stays above it. */
+.heroglow { display: none; }
+@media (min-width: 761px) {
+  .hero { overflow: visible; overflow-x: clip; } .heroslides { overflow: hidden; }
+  .titletop { overflow-x: clip; }
+  .heroglow { display: block; position: absolute; left: -90px; top: 52%; width: calc(100% + 180px); height: calc(48% + 190px); z-index: 1; pointer-events: none;
+    filter: blur(46px) saturate(1.25); opacity: .92;
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0%, rgba(0,0,0,.5) 30%, #000 56%, #000 68%, rgba(0,0,0,.45) 84%, transparent 100%);
+    mask-image: linear-gradient(to bottom, transparent 0%, rgba(0,0,0,.5) 30%, #000 56%, #000 68%, rgba(0,0,0,.45) 84%, transparent 100%); }
+  .hero ~ *, .titletop ~ * { position: relative; z-index: 2; }
+}
+/* Taller big pictures, and a gentler meeting with the page: a dark fade first, then a light glow of the film's colours. */
+@media (min-width: 761px) {
+  .hero { min-height: min(88vh, 940px); }
+  .titletop { min-height: min(92vh, 980px); }
+  .hero::before, .hero::after { -webkit-mask-image: none; mask-image: none; }
+  .titletop::before { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 40%; z-index: 1; pointer-events: none;
+    background: linear-gradient(to top, var(--bg) 0%, rgba(15,15,15,.82) 22%, rgba(15,15,15,.4) 58%, rgba(15,15,15,0) 100%); }
+  .heroglow { top: 62%; height: calc(38% + 130px); opacity: .5; filter: blur(34px) saturate(1.15); }
+}
+/* The big pictures keep the shape of the film (16:9), so nothing is cut off at the sides. No colour blur: a clean dark fade only. */
+@media (min-width: 761px) {
+  .hero { min-height: min(88vh, 56.25vw); }
+  .titletop { min-height: min(92vh, 56.25vw); }
+  .heroglow { display: none; }
+  .titletop::before { height: 30%; background: linear-gradient(to top, var(--bg) 0%, rgba(15,15,15,.7) 30%, rgba(15,15,15,.25) 68%, rgba(15,15,15,0) 100%); }
+}
+/* A short, clean fade at the foot of the big pictures: the picture stays clear until its last sixth. */
+.heroslides, .hero > .bgwrap, .titlehero { -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 84%, rgba(0,0,0,.5) 93%, transparent 100%); mask-image: linear-gradient(to bottom, #000 0%, #000 84%, rgba(0,0,0,.5) 93%, transparent 100%); }
+.hero::before { background: linear-gradient(90deg, rgba(12,12,12,.86) 0%, rgba(12,12,12,.42) 34%, rgba(12,12,12,0) 62%), linear-gradient(0deg, var(--bg) 0%, rgba(15,15,15,.5) 9%, rgba(15,15,15,0) 22%); }
+@media (min-width: 761px) {
+  .titletop::before { height: 20%; background: linear-gradient(to top, var(--bg) 0%, rgba(15,15,15,.5) 42%, rgba(15,15,15,0) 100%); }
+}
+/* No blur and no dark fade at the foot of the big pictures: the picture ends at full strength and its last line of
+   colours is stretched on down the page, thinning out to nothing (heroGlow in app.js). */
+@media (min-width: 761px) {
+  .heroslides, .hero > .bgwrap, .titlehero { -webkit-mask-image: none; mask-image: none; }
+  .hero::before { background: linear-gradient(90deg, rgba(12,12,12,.86) 0%, rgba(12,12,12,.42) 34%, rgba(12,12,12,0) 62%); }
+  .titletop::before { content: none; }
+  .heroglow { display: block; position: absolute; left: 0; top: 100%; width: 100%; height: min(34vh, 320px); z-index: 1; pointer-events: none; filter: none; opacity: 1;
+    -webkit-mask-image: linear-gradient(to bottom, #000 0%, rgba(0,0,0,.72) 22%, rgba(0,0,0,.38) 50%, rgba(0,0,0,.12) 78%, transparent 100%);
+    mask-image: linear-gradient(to bottom, #000 0%, rgba(0,0,0,.72) 22%, rgba(0,0,0,.38) 50%, rgba(0,0,0,.12) 78%, transparent 100%); }
+}
+/* A darker foot on the big pictures, so bright scenes settle before they are stretched on down the page. The stretch
+   starts where the picture itself ends, above a trailer's own black band when it has one (--lift). */
+@media (min-width: 761px) {
+  .hero::before { background: linear-gradient(90deg, rgba(12,12,12,.86) 0%, rgba(12,12,12,.42) 34%, rgba(12,12,12,0) 62%), linear-gradient(0deg, rgba(11,11,11,.5) 0%, rgba(11,11,11,.3) 14%, rgba(11,11,11,0) 38%); }
+  .titletop::before { content: ""; height: 38%; background: linear-gradient(0deg, rgba(11,11,11,.5) 0%, rgba(11,11,11,.3) 36%, rgba(11,11,11,0) 100%); }
+  .heroglow { top: calc(100% - var(--lift, 0px)); height: calc(min(40vh, 380px) + var(--lift, 0px)); }
+}
+/* How the big streaming apps do it: an eased fade (many small steps, so no line shows), broad soft colours carried on
+   below instead of stripes, and the first row tucked up into the foot of the banner so there is never an empty band. */
+@media (min-width: 761px) {
+  .hero::before { background: linear-gradient(90deg, rgba(12,12,12,.86) 0%, rgba(12,12,12,.42) 34%, rgba(12,12,12,0) 62%),
+    linear-gradient(0deg, rgba(11,11,11,.5) 0%, rgba(11,11,11,.42) 6%, rgba(11,11,11,.31) 13%, rgba(11,11,11,.2) 21%, rgba(11,11,11,.1) 30%, rgba(11,11,11,.03) 39%, rgba(11,11,11,0) 46%); }
+  .titletop::before { content: ""; height: 46%; background: linear-gradient(0deg, rgba(11,11,11,.5) 0%, rgba(11,11,11,.42) 13%, rgba(11,11,11,.31) 28%, rgba(11,11,11,.2) 45%, rgba(11,11,11,.1) 65%, rgba(11,11,11,.03) 85%, rgba(11,11,11,0) 100%); }
+  .heroglow { height: calc(min(46vh, 440px) + var(--lift, 0px));
+    -webkit-mask-image: linear-gradient(to bottom, #000 0%, rgba(0,0,0,.86) 9%, rgba(0,0,0,.68) 20%, rgba(0,0,0,.48) 33%, rgba(0,0,0,.3) 47%, rgba(0,0,0,.16) 62%, rgba(0,0,0,.06) 79%, transparent 100%);
+    mask-image: linear-gradient(to bottom, #000 0%, rgba(0,0,0,.86) 9%, rgba(0,0,0,.68) 20%, rgba(0,0,0,.48) 33%, rgba(0,0,0,.3) 47%, rgba(0,0,0,.16) 62%, rgba(0,0,0,.06) 79%, transparent 100%); }
+  .hero { margin-bottom: -4vw; } .heroin { padding-bottom: calc(58px + 4vw); } .herodots { bottom: calc(20px + 4vw); }
+}
+/* The foot of the big pictures, as the big streaming apps do it: the picture itself thins out into the page over a
+   long eased fade and is gone before its end, so there is no edge, no stripe and no blur. --lift is the height of a
+   trailer's own black band (heroGlow in app.js): the fade ends above it. */
+@media (min-width: 761px) {
+  .heroglow { display: none; }
+  .hero::before { background: linear-gradient(90deg, rgba(12,12,12,.86) 0%, rgba(12,12,12,.42) 34%, rgba(12,12,12,0) 62%); }
+  .titletop::before { content: none; }
+  .heroslides, .hero > .bgwrap, .titlehero {
+    --m: linear-gradient(to top, transparent 0, transparent var(--lift, 0px), rgba(0,0,0,.03) calc(var(--lift, 0px) + 3%), rgba(0,0,0,.1) calc(var(--lift, 0px) + 7%), rgba(0,0,0,.22) calc(var(--lift, 0px) + 12%), rgba(0,0,0,.4) calc(var(--lift, 0px) + 18%), rgba(0,0,0,.6) calc(var(--lift, 0px) + 24%), rgba(0,0,0,.8) calc(var(--lift, 0px) + 30%), rgba(0,0,0,.93) calc(var(--lift, 0px) + 36%), #000 calc(var(--lift, 0px) + 42%));
+    -webkit-mask-image: var(--m); mask-image: var(--m); }
+}

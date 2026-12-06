@@ -86,6 +86,24 @@ try:
     r = expect("GET", "/api/no-such-thing", None, (404,))
     assert r.headers["content-type"].startswith("application/json"), "unknown API path served the page"
     expect("GET", "/", None, (200,))
+    # Ratings shown: the server's choice, a person's own, and back again. Other saved preferences survive.
+    expect("POST", "/api/admin/ratings", {"ratings": ["tmdb", "stars"]}, BAD)
+    assert expect("POST", "/api/admin/ratings", {"ratings": ["rt", "tmdb"]}, (200,)).json()["ratings"] == ["tmdb", "rt"]
+    assert client.get("/api/config").json()["ratings"] == ["tmdb", "rt"]
+    assert client.get("/api/me").json()["ratings"] is None
+    expect("POST", "/api/prefs/ratings", {"ratings": "rt"}, BAD)
+    assert expect("POST", "/api/prefs/ratings", {"ratings": ["rt_audience"]}, (200,)).json()["ratings"] == ["rt_audience"]
+    assert client.get("/api/me").json()["ratings"] == ["rt_audience"]
+    assert expect("POST", "/api/prefs/ratings", {"ratings": []}, (200,)).json()["ratings"] == []
+    assert expect("POST", "/api/prefs/ratings", {"ratings": None}, (200,)).json()["ratings"] is None
+    expect("GET", "/api/title/movie/-1/trailer", None, (404,))
+    # Plain-video trailers: bad addresses are refused before anything is looked up, and the switch really switches.
+    expect("GET", "/api/trailer/not-a-key/video", None, (404,))
+    expect("GET", "/api/trailer/FiL1_5DWV7Y/subtitles", None, (404,))
+    expect("POST", "/api/admin/direct-trailers", {"on": "maybe"}, BAD)
+    assert expect("POST", "/api/admin/direct-trailers", {"on": False}, (200,)).json()["direct_trailers"] is False
+    assert client.get("/api/config").json()["direct_trailers"] is False
+    expect("GET", "/api/trailer/FiL1_5DWV7Y/video", None, (404,), "switched off")
     # The catalog link: off until switched on, readable without a session, dead once renewed or switched off.
     assert expect("GET", "/api/addon", None, (200,)).json() == {"enabled": False, "url": "", "catalogs": [c[3] for c in main.addon.CATALOGS]}
     expect("POST", "/api/addon", {"enabled": "maybe"}, BAD)
