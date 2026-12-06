@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.5 - 2026-12-05
+
+### Fixed
+- **Playing on an Apple TV could open the first title on the app's home page instead of the one you chose.** While
+  waiting for the TV's app, SwiftRecs pressed OK to get past a "who is watching" screen. When the app was already on
+  its home page, that press opened whatever was highlighted. OK is no longer pressed once the app is known to be
+  signed in (on an Apple TV: once it is listed in Remux at all), and it waits longer before the first press. If an
+  app really is waiting on a profile screen, choose the profile on the TV. Not yet confirmed on a real Apple TV.
+
 ## 0.5.4 - 2026-12-04
 
 ### Fixed

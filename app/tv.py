@@ -1531,6 +1531,20 @@ async def _play_job(job, me, tv, mt, tid, item=None, start=None, other=None, res
             except TVError:
                 pass
 
+        def signed_in(live):
+            """Whether the TV's app has shown a sign of life in Remux since this play began: a device that looks
+            like it has appeared or reported in. It is then past any "who is watching" screen and on its own pages,
+            where a blind OK would open whatever title happens to be highlighted (the first one on its home page)."""
+            hint = CLIENT_HINTS.get(tv["app"])
+            for s in live:
+                if _norm(s.get("DeviceId") or s.get("Id")) != _norm(tv["device_id"] or "-") and not (
+                        hint and hint in (s.get("Client") or "").lower() and _looks_like(tv, s)):
+                    continue
+                # An Apple TV picks its own profile (see _apple_user), so an app listed there at all is signed in.
+                if tv["kind"] == "appletv" or s.get("Id") not in before or seen_at.get(s.get("Id")) != s.get("LastActivityDate"):
+                    return True
+            return False
+
         picker = tv["app"] in PROFILE_APPS
         direct = tv["app"] in INTENT_PLAY and play_id and await _app_alive(tv) is not None
         if ready and not restart and not direct and (not picker or (ready.get("NowPlayingItem") and _moving(ready))):
@@ -1615,7 +1629,7 @@ async def _play_job(job, me, tv, mt, tid, item=None, start=None, other=None, res
             stale = session and turn < 10 and seen_at.get(session.get("Id")) and seen_at[session["Id"]] == session.get("LastActivityDate")
             if session and not stale:
                 break
-            if turn in (5, 11, 18) and not picker:
+            if turn in (8, 14, 20) and not picker and not signed_in(live):
                 await press_ok()
         if not session:
             if tv["app"] not in {a["id"] for a in APPS[tv["kind"]]}:
@@ -1645,11 +1659,9 @@ async def _play_job(job, me, tv, mt, tid, item=None, start=None, other=None, res
             if not attempt and await _app_alive(tv) is False:
                 print(f"[tv] {tv['app']} closed itself after the play command; opening it again", flush=True)
                 await tv_do(tv, "open_app")      # it crashed: open it again and leave it longer this time
-                await asyncio.sleep(8)
-                await press_ok()
-                await asyncio.sleep(5)
+                await asyncio.sleep(13)
                 continue
-            if not attempt and not picker:
+            if not attempt and not picker and not signed_in(await _sessions()):
                 await press_ok()                 # it may be sitting on its "who is watching" screen
             await asyncio.sleep(3)               # the app may still be loading: give it one more go
         who = session.get("UserName")

@@ -20,7 +20,10 @@
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/person.jpg</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/title.jpg</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/your-stuff.jpg</Screenshot>
-  <Changes>### 0.5.4
+  <Changes>### 0.5.5
+- Playing on an Apple TV no longer opens the first title on the app's home page instead of yours
+
+### 0.5.4
 - Fixes every profile appearing twice (and the setup being asked again) after updating to Remux 0.43
 
 ### 0.5.3
