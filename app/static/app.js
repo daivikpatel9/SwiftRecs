@@ -727,12 +727,18 @@ function heroGlow() {
   const c = h('span', { class: 'heroglow', hidden: true });
   const probe = document.createElement('canvas'), px = probe.getContext('2d', { willReadFrequently: true });
   probe.width = 8; probe.height = 100;
-  let seen = false, last = null, bar = 0.16, n = 0;
+  let seen = false, last = null, bar = 0.16, cap = 0.16, n = 0;
+  // The same for the band above the film: the picture is moved up by it, so the film starts at the top of the page.
+  const bandTop = (d) => {
+    for (let y = 0; y <= 15; y++) for (let i = y * 32; i < y * 32 + 32; i += 4) if (d[i] > 22 || d[i + 1] > 22 || d[i + 2] > 22) return y / 100;
+    return 0.16;
+  };
   // The band's share of the height (0 to 0.16): the smallest seen, since a dark scene can look like a taller band, never a shorter one.
   const band = (s) => {
     try {
       px.drawImage(s, 0, 0, 8, 100);
       const d = px.getImageData(0, 0, 8, 100).data;
+      cap = Math.min(cap, bandTop(d));
       for (let y = 99; y >= 84; y--) for (let i = y * 32; i < y * 32 + 32; i += 4) if (d[i] > 22 || d[i + 1] > 22 || d[i + 2] > 22) return (99 - y) / 100;
     } catch { return 0; }
     return 0.16;
@@ -741,12 +747,14 @@ function heroGlow() {
     if (c.isConnected) seen = true; else if (seen) return clearInterval(timer); else return;
     if (document.hidden) return;
     const box = c.parentNode, s = box.querySelector('video.bgvid');
-    if (s !== last) { last = s; bar = 0.16; n = 0; }
+    if (s !== last) { last = s; bar = cap = 0.16; n = 0; }
     if (s && s.videoWidth && s.readyState >= 2 && (bar >= 0.16 || n++ % 8 === 0)) bar = Math.min(bar, band(s));
     const r = box.getBoundingClientRect(), shown = s && s.videoWidth ? Math.max(r.height, r.width * s.videoHeight / s.videoWidth) : 0;
     // The video covers its box from the middle, so some of the band may already be out of sight.
-    const lift = s && bar < 0.16 ? Math.max(0, Math.round(bar * shown - (shown - r.height) / 2)) : 0;
-    box.style.setProperty('--lift', lift + 'px');
+    const cut = (shown - r.height) / 2, found = s && bar < 0.16 && cap < 0.16 && s.classList.contains('on');   // the still keeps its full height until the trailer shows
+    const rise = found ? Math.max(0, Math.round(cap * shown - cut)) : 0;
+    const lift = found ? Math.max(0, Math.round(bar * shown - cut)) + rise : 0;
+    box.style.setProperty('--lift', lift + 'px'); box.style.setProperty('--rise', rise + 'px');
   };
   const timer = setInterval(tick, 110);
   return c;

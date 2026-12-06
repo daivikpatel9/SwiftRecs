@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.8 - 2026-12-06
+
+### Fixed
+- **No black bands around trailers behind pages.** A trailer made with black bands above and below the film is now
+  moved up so the film starts at the top of the page, and the fade into the page ends where the film ends. The still
+  picture keeps its full height until the trailer shows.
+
 ## 0.5.7 - 2026-12-06
 
 ### Added
