@@ -749,7 +749,7 @@ function heroGlow() {
     const box = c.parentNode, s = box.querySelector('video.bgvid');
     if (s !== last) { last = s; bar = cap = 0.16; n = 0; }
     if (s && s.videoWidth && s.readyState >= 2 && (bar >= 0.16 || n++ % 8 === 0)) bar = Math.min(bar, band(s));
-    const r = box.getBoundingClientRect(), shown = s && s.videoWidth ? Math.max(r.height, r.width * s.videoHeight / s.videoWidth) : 0;
+    const r = (s ? s.parentNode : box).getBoundingClientRect(), shown = s && s.videoWidth ? Math.max(r.height, r.width * s.videoHeight / s.videoWidth) : 0;
     // The video covers its box from the middle, so some of the band may already be out of sight.
     const cut = (shown - r.height) / 2, found = s && bar < 0.16 && cap < 0.16 && s.classList.contains('on');   // the still keeps its full height until the trailer shows
     const rise = found ? Math.max(0, Math.round(cap * shown - cut)) : 0;
@@ -953,7 +953,8 @@ const setLoud = (on) => { LOUD = !!on; try { localStorage.setItem('swiftrecs_sou
 const paintSoundBtn = (b) => { put(b, icon(LOUD ? IC.sound : IC.muted)); b.title = LOUD ? 'Turn the trailer sound off' : 'Turn the trailer sound on';
   b.setAttribute('aria-label', b.title); b.classList.toggle('on', LOUD); };
 // `audible` says, at the moment the video is first shown, whether it should have sound.
-const bgAllowed = () => !matchMedia('(prefers-reduced-motion: reduce)').matches && matchMedia('(hover: hover) and (pointer: fine)').matches;
+// Phones and tablets too; not for people who asked their device for less motion or to save data.
+const bgAllowed = () => !matchMedia('(prefers-reduced-motion: reduce)').matches && !(navigator.connection && navigator.connection.saveData);
 function bgTrailer(box, key, wait = 0, audible = null) {
   if (!key || !bgAllowed()) return null;
   if (!CFG.direct_trailers) return ytTrailer(box, key, wait, audible);

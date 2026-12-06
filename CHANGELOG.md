@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.9 - 2026-12-06
+
+### Changed
+- **Trailers behind title pages on phones and tablets too.** They were for mouse devices only. Still not for people
+  whose device asks for less motion or to save data. Hover previews on rows stay mouse only.
+
 ## 0.5.8 - 2026-12-06
 
 ### Fixed

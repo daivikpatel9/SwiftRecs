@@ -20,7 +20,10 @@
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/person.jpg</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/title.jpg</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/your-stuff.jpg</Screenshot>
-  <Changes>### 0.5.8
+  <Changes>### 0.5.9
+- Trailers behind title pages now play on phones and tablets too
+
+### 0.5.8
 - Trailers behind pages no longer show black bands above and below the film
 
 ### 0.5.7
