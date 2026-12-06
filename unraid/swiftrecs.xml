@@ -20,7 +20,11 @@
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/person.jpg</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/title.jpg</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/your-stuff.jpg</Screenshot>
-  <Changes>### 0.5.9
+  <Changes>### 0.5.10
+- New optional Minimal look (Preferences; admins set the default)
+- Phones: poster card banner; descriptions fold to two lines
+
+### 0.5.9
 - Trailers behind title pages now play on phones and tablets too
 
 ### 0.5.8

@@ -721,6 +721,15 @@ function closeModal() {
 // The glow under a big picture: the lower part of whatever is showing there (the trailer, or the still picture),
 // drawn very small and blurred very wide, laid over the picture's lower edge and on down the page. The picture's own
 // colours run out into the page, so there is no line where it ends. `source()` gives the picture or video to copy.
+// Long text (a description, a biography, a review) shows its first lines; a press shows the rest, another folds it.
+function fold(p, lines = 2) {
+  p.classList.add('fold', 'clamp'); p.style.setProperty('--lines', lines);
+  p.setAttribute('role', 'button'); p.tabIndex = 0; p.setAttribute('aria-expanded', 'false'); p.title = 'Show all';
+  const flip = () => { const open = !p.classList.toggle('clamp'); p.setAttribute('aria-expanded', String(open)); p.title = open ? 'Show less' : 'Show all'; };
+  p.addEventListener('click', (e) => { if (!String(getSelection())) { e.stopPropagation(); flip(); } });
+  p.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); flip(); } });
+  return p;
+}
 function heroGlow() {
   // Watches the trailer playing in a big picture for the black band many trailers carry under the film, and tells the
   // page how tall it is (--lift), so the picture's fade into the page ends where the film does and no edge shows.
@@ -763,7 +772,7 @@ const glowImg = (path) => { const i = new Image(); if (path) i.src = IMG + 'w300
 // The banner at the top of Home: a few picks that take turns, fading into each other. Resting the mouse on it holds
 // the current one and plays its trailer silently behind it.
 function heroBanner(items) {
-  const slides = items.map((it) => h('div', { class: 'slide', style: it.backdrop ? `background-image:url(${IMG}w1280${it.backdrop})` : '' }));
+  const slides = items.map((it) => h('div', { class: 'slide', style: (it.backdrop ? `--wide:url(${IMG}w1280${it.backdrop});` : '') + (it.poster ? `--poster:url(${IMG}w780${it.poster})` : '') }));
   const wrap = h('div', { class: 'bgwrap' }), inner = h('div', { class: 'heroin' }), dots = h('div', { class: 'herodots' });
   const stills = items.map((it) => glowImg(it.backdrop));
   const el = h('section', { class: 'hero' }, h('div', { class: 'heroslides' }, slides), wrap,
@@ -791,7 +800,7 @@ function heroBanner(items) {
     inner.classList.remove('in');
     put(inner, h('span', { class: 'kicker' }, it.type === 'tv' ? 'Top series pick for you' : 'Top film pick for you'), title,
       h('div', { class: 'facts' }, [it.type === 'tv' ? 'Series' : 'Movie', it.year].filter(Boolean).map((f) => h('span', {}, String(f))), rateEl(it, 'inline')),
-      h('p', {}, text.slice(0, 200) + (text.length > 200 ? '…' : '')),
+      text ? fold(h('p', {}, text)) : null,
       h('div', { class: 'actions' }, h('button', { class: 'primary', onclick: () => go(`#/title/${it.type}/${it.id}`) }, 'View details'), bWant, bSeen),
       it.why ? h('span', { class: 'why' }, it.why) : null);
     void inner.offsetWidth; inner.classList.add('in');
@@ -1280,7 +1289,7 @@ async function viewTitle(type, id) {
         // Genres, then how it feels: tags for the scales where this title sits near one end.
         h('div', { class: 'chips small' }, t.genre_names.map((g) => h('span', { class: 'chip' }, g)),
           (t.feel_tags || []).map((f) => h('span', { class: 'chip feel', title: t.feel_estimated ? 'How it feels, estimated from its description' : 'How it feels' }, f))),
-        h('p', { class: 'overview' }, t.overview || 'No description available.'),
+        fold(h('p', { class: 'overview' }, t.overview || 'No description available.')),
         h('div', { class: 'actions' },
           h('button', { class: 'primary', onclick: playOn }, 'Play on…'),
           CFG.buttons?.jellyfin ? h('button', { onclick: (e) => openInWeb(t, e.currentTarget, 'url', 'Open in Jellyfin') }, 'Open in Jellyfin') : null,
@@ -1308,7 +1317,7 @@ async function viewTitle(type, id) {
       h('div', { class: 'pad rowbody' },
         (x.reviews || []).length ? h('div', { class: 'reviews' }, x.reviews.map((r) => h('article', { class: 'review' },
           h('header', {}, h('b', {}, r.author), r.rating != null ? h('span', { class: 'mark' }, `${r.rating}/10`) : null, r.date ? h('time', {}, r.date) : null),
-          h('p', {}, r.text),
+          fold(h('p', {}, r.text), 3),
           h('a', { href: r.url, target: '_blank', rel: 'noopener noreferrer' }, r.cut ? 'Read the full review' : 'Open on TMDB')))) : null,
         h('div', { class: 'actions morelinks' },
           x.reviews_more.tmdb ? h('a', { class: 'chip', href: x.reviews_more.tmdb, target: '_blank', rel: 'noopener noreferrer' }, 'See more reviews on TMDB') : null,
@@ -1664,13 +1673,13 @@ async function viewPerson(id) {
   const sort = h('select', { 'aria-label': 'Sort', onchange: () => { state.sort = sort.value; paint(); } },
     [['newest', 'Newest first'], ['oldest', 'Oldest first'], ['popular', 'Most popular'], ['rating', 'Highest rated'], ['foryou', 'Best for me']].map(([v, l]) => h('option', { value: v }, l)));
   const types = segmented('Type', [['', 'All'], ['movie', 'Movies'], ['tv', 'Series']], '', (v) => { state.type = v; paint(); });
-  const bio = h('p', { class: 'overview bio clamp' }, p.bio || 'No biography available.');
+  const bio = fold(h('p', { class: 'overview bio' }, p.bio || 'No biography available.'), 3);
   const facts = [p.known_for, p.born ? `Born ${day(p.born)}` : null, p.died ? `Died ${day(p.died)}` : null, p.place].filter(Boolean);
   paint();
   main.replaceChildren(h('div', { class: 'pad personpage' },
     h('div', { class: 'personhead' }, p.photo ? h('img', { src: IMG + 'h632' + p.photo, alt: '' }) : h('div', { class: 'nophoto' }, p.name[0]),
       h('div', { class: 'info' }, h('h1', {}, p.name), h('div', { class: 'facts' }, facts.map((f) => h('span', {}, f))), bio,
-        p.bio.length > 420 ? h('button', { class: 'ghost', style: 'justify-self:start;padding-left:0', onclick: (e) => { bio.classList.toggle('clamp'); e.target.textContent = bio.classList.contains('clamp') ? 'Read more' : 'Show less'; } }, 'Read more') : null)),
+        null)),
     h('div', { class: 'inline sectionbar' }, h('h2', { class: 'section' }, `${p.known_for === 'Director' ? 'Directed' : 'Appears in'} (${p.items.length})`), types, sort), grid));
 }
 
@@ -1906,6 +1915,7 @@ async function viewPreferences() {
     section('Titles you have rated', `${p.profile.liked || 0} liked and ${p.profile.disliked || 0} disliked titles also shape your picks.`,
       h('div', { class: 'actions' }, h('button', { onclick: () => go('#/taste/rate') }, 'Rate more titles'), h('button', { onclick: () => go('#/taste/history') }, 'Rate from my history'),
         h('button', { onclick: () => go('#/taste') }, 'See my taste'))),
+    lookCard(false),
     ratingsCard(false),
     catalogCard(),
     h('div', { class: 'savebar' }, status, save)));
@@ -1913,6 +1923,30 @@ async function viewPreferences() {
 
 // Which ratings show on posters and title pages. For a person: their own choice, or the server's. For an admin
 // (forAll): what everyone sees unless they chose their own.
+// The look of the pages: the one SwiftRecs has always had, or the artwork-first minimal one. It is a word on the
+// page's root that the style sheet reads, so switching needs no reload.
+const LOOKS = [['classic', 'Classic'], ['minimal', 'Minimal']];
+const applyLook = () => { document.documentElement.dataset.look = (ME && ME.look) || CFG.look || 'classic'; };
+function lookCard(forAll) {
+  const body = h('div', {});
+  const draw = () => {
+    const own = !forAll && ME.look;
+    const cur = forAll ? CFG.look : (ME.look || CFG.look);
+    const save = async (look) => {
+      try {
+        if (forAll) CFG.look = (await api('/api/admin/look', { look })).look;
+        else ME.look = (await api('/api/prefs/look', { look })).look;
+        applyLook(); draw(); toast(look ? 'Look changed' : 'Now following the server setting');
+      } catch (ex) { toast(ex.message, 5000); }
+    };
+    put(body, h('div', { class: 'chips' }, LOOKS.map(([k, label]) => h('button', { class: 'chip' + (cur === k ? ' s2' : ''), 'aria-pressed': cur === k ? 'true' : 'false', onclick: () => save(k) }, label))),
+      forAll ? null : h('p', { class: 'hint' }, own ? 'This is your own choice.' : 'You are following the server setting. Press a look to make your own choice.'),
+      own ? h('div', { class: 'actions' }, h('button', { class: 'ghost', onclick: () => save(null) }, 'Use the server setting')) : null);
+  };
+  draw();
+  return cardBox('Look', forAll ? 'The look everyone gets unless they choose their own under Preferences. Minimal puts the artwork first: taller pictures, a floating menu, fewer lines and boxes.'
+    : 'Classic is the look SwiftRecs has always had. Minimal puts the artwork first: taller pictures, a floating menu, fewer lines and boxes.', body);
+}
 function ratingsCard(forAll) {
   const body = h('div', {});
   const draw = () => {
@@ -2056,6 +2090,7 @@ async function viewAdmin() {
         h('div', { class: 'actions' }, h('button', { onclick: async () => { if (await confirmBox('Change the connection?', 'A wrong address or key stops sign-in and history for everyone until it is corrected. The new details are tested before they are saved.', 'Continue')) viewSetup(true); } }, 'Change connection'), act('Read history now', '/api/admin/sync', 'History read from Remux'))),
       box('Recommendations', `Picks rebuild on their own whenever someone's taste changes. ${a.cache_entries.toLocaleString()} TMDB lookups are cached.`,
         h('div', { class: 'actions' }, act("Rebuild everyone's picks", '/api/admin/rebuild', 'Picks will rebuild on next visit', {}, '', ['Rebuild everyone\'s picks?', 'Nothing is lost. Each person\'s home page takes a few seconds longer the next time they open it.', 'Rebuild']))),
+      lookCard(true),
       ratingsCard(true),
       box('Trailers', 'Trailers behind title pages and hovered posters can be fetched by this server and played as plain video: they start at once and nothing is drawn over them. The terms of YouTube do not allow for this, so it is your choice. Switched off, or whenever a trailer cannot be fetched, the YouTube player is used, which takes a few seconds to appear.',
         h('div', { class: 'switches' }, (() => { const sw = h('input', { type: 'checkbox', checked: !!CFG.direct_trailers, onchange: async () => {
@@ -2819,12 +2854,12 @@ window.addEventListener('hashchange', () => route());
 })();
 async function start() {
   try { ME = await api('/api/me'); } catch { return; }
-  npStart();
+  applyLook(); npStart();
   // People with no history and no answers yet go through the taste setup first.
   if (!ME.onboarded && ME.signals < 5) viewOnboarding(1); else route();
 }
 (async () => {
-  try { CFG = await (await fetch('/api/config')).json(); document.title = CFG.name; } catch {}
+  try { CFG = await (await fetch('/api/config')).json(); document.title = CFG.name; applyLook(); } catch {}
   if (!CFG.configured) return viewSetup();
   const r = await fetch('/api/me');
   if (r.status === 401) viewLogin(); else start();

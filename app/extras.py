@@ -1625,6 +1625,39 @@ async def admin_direct_trailers(body: dict = Body(...), me=Depends(admin)):
     return {"ok": True, "direct_trailers": trailers.available()}
 
 
+def _look(value):
+    if value not in settings.LOOKS:
+        raise HTTPException(400, "Bad look: use " + ", ".join(settings.LOOKS))
+    return value
+
+
+def own_look(user_id):
+    """The look this person chose, or None when they follow the server's choice."""
+    row = db.one("SELECT prefs FROM users WHERE id=?", (user_id,))
+    mine = json.loads((row["prefs"] if row else "") or "{}").get("look")
+    return mine if mine in settings.LOOKS else None
+
+
+@router.post("/api/admin/look")
+async def admin_look(body: dict = Body(...), me=Depends(admin)):
+    """Choose the look everyone gets unless they picked their own."""
+    settings.put({"look": _look(body.get("look"))})
+    return {"ok": True, "look": settings.look()}
+
+
+@router.post("/api/prefs/look")
+async def set_look(body: dict = Body(...), me=Depends(current)):
+    """Per-person: the look of the pages. `look: null` goes back to the server's choice."""
+    row = db.one("SELECT prefs FROM users WHERE id=?", (me["user_id"],))
+    p = json.loads((row["prefs"] if row else "") or "{}")
+    if body.get("look") is None:
+        p.pop("look", None)
+    else:
+        p["look"] = _look(body["look"])
+    db.run("UPDATE users SET prefs=? WHERE id=?", (json.dumps(p), me["user_id"]))
+    return {"ok": True, "look": p.get("look"), "default": settings.look()}
+
+
 @router.post("/api/admin/ratings")
 async def admin_ratings(body: dict = Body(...), me=Depends(admin)):
     """Choose which ratings everyone sees unless they picked their own."""

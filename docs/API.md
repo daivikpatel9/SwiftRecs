@@ -180,6 +180,8 @@ Off until the person switches it on. The link is the key: anyone holding it can 
 | Method | Path | Access | Purpose |
 |---|---|---|---|
 | POST | `/api/prefs/ratings` | User | Body: `ratings`, a list of `tmdb`, `rt`, `rt_audience`, `imdb`, `metacritic`, or `null` to follow the server. `/api/me` returns the choice as `ratings`. |
+| POST | `/api/prefs/look` | User | Body: `look`, `classic` or `minimal`, or `null` to follow the server. `/api/me` returns the person's own choice as `look` (`null` when following). |
+| POST | `/api/admin/look` | Admin | Body: `look`, `classic` or `minimal`: the look everyone gets unless they chose their own. `/api/config` returns it as `look`. |
 | POST | `/api/admin/ratings` | Admin | Body: `ratings` (same list). What everyone sees unless they chose their own; `/api/config` returns it as `ratings`. |
 | GET | `/api/title/<type>/<id>/trailer` | User | `youtube` (the trailer's key or null) and `logo` (a TMDB image path or null). The title `extra` answer also carries `logo`. |
 

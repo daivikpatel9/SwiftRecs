@@ -96,6 +96,15 @@ try:
     assert client.get("/api/me").json()["ratings"] == ["rt_audience"]
     assert expect("POST", "/api/prefs/ratings", {"ratings": []}, (200,)).json()["ratings"] == []
     assert expect("POST", "/api/prefs/ratings", {"ratings": None}, (200,)).json()["ratings"] is None
+    # The look: the server's, a person's own, and back again.
+    expect("POST", "/api/admin/look", {"look": "neon"}, BAD)
+    assert expect("POST", "/api/admin/look", {"look": "minimal"}, (200,)).json()["look"] == "minimal"
+    assert client.get("/api/config").json()["look"] == "minimal" and client.get("/api/me").json()["look"] is None
+    expect("POST", "/api/prefs/look", {"look": 5}, BAD)
+    assert expect("POST", "/api/prefs/look", {"look": "classic"}, (200,)).json()["look"] == "classic"
+    assert client.get("/api/me").json()["look"] == "classic" and client.get("/api/me").json()["ratings"] is None
+    assert expect("POST", "/api/prefs/look", {"look": None}, (200,)).json()["look"] is None
+    expect("POST", "/api/admin/look", {"look": "classic"}, (200,))
     expect("GET", "/api/title/movie/-1/trailer", None, (404,))
     # Plain-video trailers: bad addresses are refused before anything is looked up, and the switch really switches.
     expect("GET", "/api/trailer/not-a-key/video", None, (404,))

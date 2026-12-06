@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.5.10 - 2026-12-06
+
+### Added
+- **A second look: Minimal.** An artwork-first look in the same black and red: a floating glass menu, pictures the
+  height of the window that thin out into the page, translucent buttons, chips and boxes, larger type, no hairlines.
+  On a phone the banner is the poster edge to edge and a title page is centred under its picture. Choose it under
+  Preferences; an admin sets the look everyone starts with under Admin. Classic stays the default.
+
+### Changed
+- **Phones: the Home banner is a poster card.** Upright, in a rounded card, with the facts and buttons at its foot
+  and the links above it as pills. It no longer repeats the title the poster already carries.
+
+- **Long text is folded.** A title's description shows two lines, a review or a biography three; a press shows
+  the rest. The banner's description folds the same way.
+- **Wide title pages have no empty band.** The title and buttons sit at the foot of the picture, so the rest of the
+  page starts right under them.
+
 ## 0.5.9 - 2026-12-06
 
 ### Changed

@@ -751,3 +751,149 @@ video.bgvid { left: 0; top: 0; width: 100%; height: 100%; transform: none; objec
   .heroslides, .hero > .bgwrap, .titlehero {
     --m: linear-gradient(to top, transparent 0, transparent var(--lift, 0px), rgba(0,0,0,.04) calc(var(--lift, 0px) + 2%), rgba(0,0,0,.12) calc(var(--lift, 0px) + 5%), rgba(0,0,0,.26) calc(var(--lift, 0px) + 9%), rgba(0,0,0,.45) calc(var(--lift, 0px) + 13%), rgba(0,0,0,.66) calc(var(--lift, 0px) + 18%), rgba(0,0,0,.84) calc(var(--lift, 0px) + 23%), rgba(0,0,0,.95) calc(var(--lift, 0px) + 28%), #000 calc(var(--lift, 0px) + 32%)); }
 }
+
+/* ---------------------------------------------------------------- phones: the banner is a poster card
+   The banner's slides know both pictures of a title: --wide (the backdrop) and --poster. A phone is upright, so it
+   shows the poster, in a rounded card with the title, the facts and the buttons centred at its foot; the links
+   above it are pills. */
+.heroslides .slide { background-image: var(--wide); }
+@media (max-width: 760px) {
+  .tabs { gap: 8px; border-bottom: 0; padding-top: 10px; padding-bottom: 2px; }
+  .tabs a { padding: 6px 14px; border: 1px solid #2c2c2c; border-radius: 999px; font-size: 14px; background: #161616; }
+  .tabs a.on { background: var(--red-fill); border-color: transparent; color: #fff; }
+  .hero { margin: 12px var(--gutter) 10px; border-radius: 20px; min-height: 0; height: min(calc((100vw - 2 * var(--gutter)) * 1.42), 68vh); overflow: hidden; background: #141414; box-shadow: 0 0 0 1px rgba(255,255,255,.06); }
+  .heroslides .slide { background-image: var(--poster, var(--wide)); background-position: center top; transform: none; }
+  .heroslides, .hero > .bgwrap { -webkit-mask-image: none; mask-image: none; }
+  .hero > .bgwrap { display: none; }
+  .hero::before { background: linear-gradient(0deg, rgba(10,10,10,.96) 0%, rgba(10,10,10,.8) 22%, rgba(10,10,10,.35) 44%, rgba(10,10,10,0) 62%); }
+  .heroin { width: 100%; max-width: none; padding: 0 16px 34px; justify-items: center; text-align: center; gap: 8px; }
+  .heroin p, .heroin .why { display: none; }
+  .heroin h1 { font-size: 26px; } .heroin h1.logoh img { max-height: 76px; max-width: 72%; margin: 0 auto; }
+  .heroin .facts, .heroin .actions { justify-content: center; }
+  .herodots { bottom: 12px; }
+}
+
+/* ---------------------------------------------------------------- the Minimal look (html[data-look="minimal"])
+   Artwork first, in the same black and red: a floating glass menu, taller pictures that thin out into the page with
+   no edge, no hairlines or boxes around things. Chosen per person under Preferences, with the server's choice as the
+   default (lookCard in app.js). Everything here is under the one attribute, so the Classic look is untouched. */
+html[data-look="minimal"] header.top { background: linear-gradient(180deg, rgba(8,8,8,.72), rgba(8,8,8,0)); backdrop-filter: none; box-shadow: none; }
+html[data-look="minimal"] header.top::after { content: none; }
+html[data-look="minimal"] header.top nav { flex: 0 1 auto; margin: 0 auto; padding: 4px; gap: 2px; border-radius: 999px; background: rgba(46,46,46,.5); border: 1px solid rgba(255,255,255,.09); backdrop-filter: blur(22px) saturate(1.5); }
+html[data-look="minimal"] header.top nav a { padding: 6px 14px; border-radius: 999px; }
+html[data-look="minimal"] header.top nav a.on { box-shadow: none; background: rgba(255,255,255,.14); }
+html[data-look="minimal"] header.top .search { background: rgba(46,46,46,.5); border-color: rgba(255,255,255,.09); backdrop-filter: blur(22px) saturate(1.5); }
+html[data-look="minimal"] main { position: relative; }
+html[data-look="minimal"] main:has(.hero), html[data-look="minimal"] main:has(> .titletop:first-child) { margin-top: -58px; }
+html[data-look="minimal"] .tabs { position: absolute; z-index: 3; left: 0; right: 0; top: 66px; justify-content: center; gap: 6px; border-bottom: 0; padding-top: 0; }
+html[data-look="minimal"] .tabs a { padding: 5px 13px; font-size: 13.5px; border: 1px solid rgba(255,255,255,.09); border-radius: 999px; background: rgba(46,46,46,.45); backdrop-filter: blur(18px) saturate(1.4); color: #e2e2e2; }
+html[data-look="minimal"] .tabs a.on { background: rgba(255,255,255,.2); border-color: transparent; color: #fff; }
+html[data-look="minimal"] .tabs .rebuild { display: none; }
+html[data-look="minimal"] .kicker { display: none; }
+html[data-look="minimal"] .card .art { border-radius: 14px; box-shadow: none; }
+html[data-look="minimal"] .card .art:hover { box-shadow: 0 0 0 2px #fff, 0 14px 34px rgba(0,0,0,.6); }
+html[data-look="minimal"] .rowhead h2::before, html[data-look="minimal"] .rowhead::before { display: none; }
+html[data-look="minimal"] button.round { background: rgba(60,60,60,.45); border-color: rgba(255,255,255,.1); backdrop-filter: blur(16px) saturate(1.4); }
+html[data-look="minimal"] .herodots button.on { background: #fff; }
+@media (min-width: 761px) {
+  html[data-look="minimal"] .hero { min-height: min(96vh, 56.25vw); }
+  html[data-look="minimal"] .heroin { padding-bottom: calc(70px + 4vw); }
+}
+@media (max-width: 900px) {
+  html[data-look="minimal"] header.top { background: linear-gradient(180deg, rgba(8,8,8,.8), rgba(8,8,8,0)); }
+  html[data-look="minimal"] main:has(.hero), html[data-look="minimal"] main:has(> .titletop:first-child) { margin-top: calc(-58px - env(safe-area-inset-top)); }
+  html[data-look="minimal"] .tabbar { left: 12px; right: 12px; bottom: calc(10px + env(safe-area-inset-bottom)); padding: 5px 6px; border-radius: 999px; border: 1px solid rgba(255,255,255,.1);
+    background: rgba(34,34,34,.62); backdrop-filter: blur(24px) saturate(1.6); box-shadow: 0 10px 30px rgba(0,0,0,.55); }
+  html[data-look="minimal"] .tabbar a { padding: 5px 0 4px; font-size: 10.5px; border-radius: 999px; } html[data-look="minimal"] .tabbar a.on { background: rgba(255,255,255,.1); }
+  html[data-look="minimal"] main { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
+}
+@media (max-width: 760px) {
+  /* Home: the poster edge to edge and tall, thinning out into the page; no card, no edge. */
+  html[data-look="minimal"] .tabs { top: calc(62px + env(safe-area-inset-top)); justify-content: flex-start; }
+  html[data-look="minimal"] .hero { margin: 0 0 4px; border-radius: 0; box-shadow: none; background: none; height: min(150vw, 78vh); }
+  html[data-look="minimal"] .heroslides { --m: linear-gradient(to top, transparent 0, rgba(0,0,0,.05) 4%, rgba(0,0,0,.16) 9%, rgba(0,0,0,.34) 15%, rgba(0,0,0,.56) 22%, rgba(0,0,0,.78) 29%, rgba(0,0,0,.93) 36%, #000 42%); -webkit-mask-image: var(--m); mask-image: var(--m); }
+  html[data-look="minimal"] .hero::before { background: linear-gradient(0deg, rgba(15,15,15,.9) 0%, rgba(15,15,15,.6) 18%, rgba(15,15,15,.2) 36%, rgba(15,15,15,0) 50%), linear-gradient(180deg, rgba(8,8,8,.55) 0%, rgba(8,8,8,0) 22%); }
+  html[data-look="minimal"] .heroin { padding-bottom: 40px; }
+  html[data-look="minimal"] .heroin .actions .primary { padding: 11px 30px; }
+  /* Title page: the picture across the top, then everything centred under it, the title as its logo. */
+  html[data-look="minimal"] .titlehero { height: 66vw; --m: linear-gradient(to top, transparent 0, rgba(0,0,0,.05) calc(var(--lift, 0px) + 4%), rgba(0,0,0,.18) calc(var(--lift, 0px) + 10%), rgba(0,0,0,.4) calc(var(--lift, 0px) + 18%), rgba(0,0,0,.66) calc(var(--lift, 0px) + 27%), rgba(0,0,0,.88) calc(var(--lift, 0px) + 36%), #000 calc(var(--lift, 0px) + 44%)); -webkit-mask-image: var(--m); mask-image: var(--m); }
+  html[data-look="minimal"] .titlehero::after { background: linear-gradient(180deg, rgba(8,8,8,.5) 0%, rgba(8,8,8,0) 26%); }
+  html[data-look="minimal"] .titlebody { display: block; margin-top: -34px; text-align: center; }
+  html[data-look="minimal"] .titlebody .posterbox { display: none; }
+  html[data-look="minimal"] .titlebody .info { display: grid; gap: 10px; justify-items: center; }
+  html[data-look="minimal"] .titlebody .info > h1 { font-size: 26px; } html[data-look="minimal"] .titlebody .info > h1.logoh img { max-height: 84px; max-width: 74%; margin: 0 auto; }
+  html[data-look="minimal"] .titlebody .facts, html[data-look="minimal"] .titlebody .chips, html[data-look="minimal"] .titlebody .actions { justify-content: center; }
+  html[data-look="minimal"] .titlebody .overview { text-align: left; }
+  html[data-look="minimal"] .titlebody .info > * { width: 100%; }
+}
+@media (max-width: 760px) {
+  /* The poster already carries the film's title: on a phone the banner does not repeat it (still read out to screen readers). */
+  .heroin h1, .heroin .kicker { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  html[data-look="minimal"] .titlebody .info { grid-template-columns: minmax(0, 1fr); }
+  html[data-look="minimal"] .titlebody .info > * { grid-column: 1; width: auto; max-width: 100%; }
+  html[data-look="minimal"] .titlebody .info > h1 { grid-column: 1; align-self: auto; }
+  html[data-look="minimal"] .titlebody .info > .overview, html[data-look="minimal"] .titlebody .info > .actions { width: 100%; }
+}
+@media (max-width: 760px) { .heroin { padding-bottom: 42px; } html[data-look="minimal"] .heroin { padding-bottom: 44px; } }
+
+/* ---- Minimal, all the way: the page itself, the type and every control. Black with a low red glow behind the page,
+   translucent "glass" for anything that sits on it, no hairlines, no gradients on buttons, large round corners. */
+html[data-look="minimal"] { --bg: #000; --surface: #0b0b0c; --raised: rgba(255,255,255,.1); --line: rgba(255,255,255,.1); --card-bg: rgba(30,30,32,.58); --card-line: rgba(255,255,255,.07);
+  --r: 14px; --r-card: 24px; --glass: rgba(118,118,128,.24); --glass-hi: rgba(140,140,150,.36); --red-fill: #d81e28; background: #000; }
+html[data-look="minimal"] body { font: 16px/1.47 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, Roboto, sans-serif; letter-spacing: -.011em;
+  background: radial-gradient(ellipse 130% 78vh at 50% -12%, rgba(216,30,40,.2), transparent 70%) fixed, radial-gradient(ellipse 90% 60vh at 105% 105%, rgba(140,14,24,.14), transparent 70%) fixed, radial-gradient(ellipse 70% 50vh at -10% 70%, rgba(110,10,20,.1), transparent 70%) fixed, #000; }
+html[data-look="minimal"] h1 { font-size: 34px; font-weight: 700; letter-spacing: -.025em; }
+html[data-look="minimal"] h2 { font-size: 22px; font-weight: 700; letter-spacing: -.02em; }
+html[data-look="minimal"] h3 { font-size: 17px; font-weight: 650; }
+html[data-look="minimal"] .rowhead h2::before, html[data-look="minimal"] h2.section::before { content: none; }
+html[data-look="minimal"] .rowhead { min-height: 40px; margin-top: 6px; }
+:where(html[data-look="minimal"]) button { border-color: transparent; background: var(--glass); backdrop-filter: blur(20px) saturate(1.6); font-weight: 600; transition: background .15s, transform .15s; }
+:where(html[data-look="minimal"]) button:hover { background: var(--glass-hi); border-color: transparent; }
+:where(html[data-look="minimal"]) button:active { transform: scale(.97); }
+html[data-look="minimal"] button.primary { background: #d81e28; box-shadow: none; } html[data-look="minimal"] button.primary:hover { background: #ea2c36; }
+html[data-look="minimal"] button.ghost { background: none; backdrop-filter: none; } html[data-look="minimal"] button.ghost:hover { background: var(--glass); }
+html[data-look="minimal"] button.on { background: rgba(216,30,40,.26); color: #ff8990; } html[data-look="minimal"] button.round.on { background: #d81e28; color: #fff; }
+html[data-look="minimal"] input[type=text], html[data-look="minimal"] input[type=password], html[data-look="minimal"] input[type=search], html[data-look="minimal"] input[type=number], html[data-look="minimal"] select {
+  background-color: var(--glass); border-color: transparent; backdrop-filter: blur(20px) saturate(1.6); min-height: 44px; }
+html[data-look="minimal"] .chip { background: var(--glass); border: 0; backdrop-filter: blur(18px) saturate(1.5); }
+html[data-look="minimal"] .chip.feel { background: rgba(255,255,255,.06); border: 0; color: #c9c9cf; }
+html[data-look="minimal"] .chip.s1 { background: rgba(216,30,40,.26); color: #ff8990; } html[data-look="minimal"] .chip.s2 { background: #d81e28; color: #fff; }
+html[data-look="minimal"] .statcard, html[data-look="minimal"] .searchbox, html[data-look="minimal"] .group, html[data-look="minimal"] .dialog, html[data-look="minimal"] .menu, html[data-look="minimal"] .universe, html[data-look="minimal"] .toast {
+  background: rgba(30,30,32,.58); border: 1px solid rgba(255,255,255,.07); border-radius: 24px; backdrop-filter: blur(30px) saturate(1.7); box-shadow: 0 20px 50px rgba(0,0,0,.45); }
+html[data-look="minimal"] .universe:hover { border-color: rgba(255,255,255,.22); transform: none; }
+html[data-look="minimal"] .menu { padding: 8px; } html[data-look="minimal"] .menu a.on, html[data-look="minimal"] .menu a:hover, html[data-look="minimal"] .menu button:hover { background: var(--glass); }
+html[data-look="minimal"] .modal { background: rgba(0,0,0,.6); backdrop-filter: blur(18px); }
+html[data-look="minimal"] .bar { background: rgba(30,30,32,.62); backdrop-filter: blur(26px) saturate(1.6); border-top: 0; }
+html[data-look="minimal"] .rate { background: rgba(30,30,32,.6); backdrop-filter: blur(14px) saturate(1.5); }
+html[data-look="minimal"] .card .art { border-radius: 16px; background: #111; transition: box-shadow .2s, transform .25s cubic-bezier(.2,.8,.2,1); }
+html[data-look="minimal"] .posterbox img { border-radius: 18px; }
+html[data-look="minimal"] .quick button { background: rgba(30,30,32,.6); border: 0; backdrop-filter: blur(14px); }
+html[data-look="minimal"] .user { padding: 4px 12px 4px 4px; }
+/* The pills that sit on the banner only do so on pages that have one; elsewhere they are a plain centred row. */
+html[data-look="minimal"] .tabs { position: static; padding-top: 12px; }
+html[data-look="minimal"] main:has(.hero) > .tabs { position: absolute; top: 126px; padding-top: 0; }
+@media (pointer: coarse) { html[data-look="minimal"] .strip .quick { display: none; } }
+@media (min-width: 761px) {
+  /* Big pictures the height of the window, with the words in their lower left corner; no poster beside the title. */
+  html[data-look="minimal"] .hero { min-height: min(100vh, 56.25vw); }
+  html[data-look="minimal"] .titletop { min-height: min(100vh, 56.25vw); align-items: flex-end; padding-bottom: 7vh; }
+  html[data-look="minimal"] .titletop .titlebody { grid-template-columns: minmax(0, 640px); }
+  html[data-look="minimal"] .titletop .posterbox { display: none; }
+  html[data-look="minimal"] .titletop h1.logoh img { max-height: 150px; }
+  html[data-look="minimal"] .heroin h1.logoh img { max-height: 150px; }
+  html[data-look="minimal"] .heroin .actions .primary, html[data-look="minimal"] .titletop .actions .primary { padding: 12px 30px; font-size: 16px; }
+}
+@media (max-width: 760px) {
+  html[data-look="minimal"] h1 { font-size: 28px; } html[data-look="minimal"] h2 { font-size: 20px; }
+  html[data-look="minimal"] main:has(.hero) > .tabs { top: calc(122px + 2 * env(safe-area-inset-top)); }
+}
+html[data-look="minimal"] .herodots button { background: rgba(255,255,255,.35); backdrop-filter: none; } html[data-look="minimal"] .herodots button.on { background: #fff; }
+html[data-look="minimal"] button.round { background: rgba(70,70,76,.5); border-color: transparent; } html[data-look="minimal"] button.round:hover { background: rgba(110,110,118,.6); }
+html[data-look="minimal"] .quick button:hover, html[data-look="minimal"] .quick button.on { background: #d81e28; }
+/* Long text folds to its first lines (fold in app.js); a press shows the rest. */
+.fold { cursor: pointer; }
+.fold.clamp, .bio.fold.clamp, .heroin p.fold.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines, 2); line-clamp: var(--lines, 2); overflow: hidden; }
+/* Wide title pages: the words sit at the foot of the picture, so what follows is right under them, with no empty band. */
+@media (min-width: 761px) {
+  .titletop, html[data-look="minimal"] .titletop { align-items: flex-end; padding-bottom: clamp(28px, 4vw, 64px); }
+}
