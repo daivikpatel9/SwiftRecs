@@ -319,7 +319,7 @@ function buildHeader() {
   };
   search.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(run, 500); });   // waits for a pause in typing
   search.addEventListener('keydown', (e) => { if (e.key === 'Enter') { clearTimeout(timer); run(); } if (e.key === 'Escape') search.blur(); });
-  // On mid-size screens the search box folds into an icon and opens in place of the navigation.
+  // The search box is an icon everywhere; pressing it opens the box, and it folds away again when left empty.
   search.addEventListener('blur', () => { if (!search.value.trim()) head.classList.remove('searching'); });
   const searchBtn = h('button', { class: 'ghost iconbtn searchbtn', 'aria-label': 'Search', title: 'Search', onclick: () => { head.classList.add('searching'); search.focus(); } }, icon(IC.search));
   const nav = h('nav', { 'aria-label': 'Main' });
@@ -344,7 +344,12 @@ function shell(...content) {
   const cur = location.hash || '#/home';
   const sec = navSection(cur);
   const here = (key) => (key === sec ? { class: 'on', 'aria-current': 'page' } : {});
-  put(HEAD.nav, NAV.map(([href, label, key]) => h('a', { href, ...here(key) }, label)));
+  // On Home, the Minimal look on a wide screen shows Home's own pages inside the same bar, right after "Home", so
+  // there is one bar and not two (style.css shows .subnav there and hides the row of links in the page).
+  const homeTab = sec === 'home' ? (cur.split('/')[2] || 'foryou') : null;
+  put(HEAD.nav, NAV.map(([href, label, key]) => [h('a', { href, ...here(key) }, label),
+    key === 'home' && homeTab ? h('span', { class: 'subnav' }, TABS.map(([k, l]) => h('a', { href: '#/home/' + k, class: k === homeTab ? 'sub on' : 'sub', 'aria-current': k === homeTab ? 'page' : null }, l))) : null]));
+  HEAD.head.classList.toggle('athome', !!homeTab);
   put(HEAD.tabbar, TABBAR.map(([href, label, key, d]) => h('a', { href, ...here(key === 'me' && ['watchlist', 'taste'].includes(sec) ? sec : key) }, h('i', { class: 'tabicon', style: `--m:url(/static/tabs/${key}.png)`, 'aria-hidden': 'true' }), h('span', {}, label))));
   HEAD.user.classList.toggle('on', sec === 'me');   // My taste has its own place in the top bar
   HEAD.setMenu(false);
@@ -838,9 +843,12 @@ function rowArrows(head, strip) {
 // the trailer playing silently, with the title and year on it. The poster's own buttons and rating stay where they are.
 // YouTube shows its own buttons for the first seconds of any video, and those must never be seen, so a trailer is
 // started hidden as early as possible: for the poster under the mouse and the one on either side of it. Moving along
-// a row then finds the next trailer already running. Mouse only; touch screens keep the plain poster.
+// a row then finds the next trailer already running. Touch screens have their own way in, further down.
 (() => {
-  if (!matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+  // A touch screen has no mouse to rest: there, once the page has stopped scrolling, the first whole poster of the
+  // row nearest the middle of the screen opens by itself, silently, and closes when it is scrolled away (see below).
+  const touch = !matchMedia('(hover: hover) and (pointer: fine)').matches;
+  let heard = false;              // touch: sound only once the sound button was pressed in this visit
   const views = new Map();        // poster -> its hidden frame, with the trailer running in it
   let timer = null, settle = null, idle = null, from = null;
   const drop = (el) => { const w = views.get(el); if (!w) return; views.delete(el); w.dead = true; if (w.vid) w.vid.stop(); w.v.remove(); };
@@ -853,7 +861,7 @@ function rowArrows(head, strip) {
     const v = h('div', { class: 'wideview', style: pic ? `background-image:url(${pic})` : '' }, wrap,
       h('div', { class: 'cap' }, name, h('span', {}, [it.year, it.type === 'tv' ? 'Series' : 'Movie'].filter(Boolean).join(' · '))));
     const w = { v, vid: null, dead: false, wait };
-    const snd = h('button', { class: 'round snd', onclick: (e) => { e.stopPropagation(); setLoud(!LOUD); paintSoundBtn(snd); if (w.vid) w.vid.sound(LOUD && from === el); } });
+    const snd = h('button', { class: 'round snd', onclick: (e) => { e.stopPropagation(); e.preventDefault(); heard = true; setLoud(!LOUD); paintSoundBtn(snd); if (w.vid) w.vid.sound(LOUD && from === el); } });
     w.paint = () => paintSoundBtn(snd);
     v.append(snd);
     views.set(el, w); art.prepend(v);
@@ -873,6 +881,7 @@ function rowArrows(head, strip) {
   const warmRow = (strip, x) => { const k = inView(strip, x); tidy(k); let n = 0; k.forEach((c) => { if (!views.has(c)) warm(c, 150 * n++); }); };
   let mouseX = innerWidth / 2, lastMove = 0, lastScroll = 0, row = null;
   document.addEventListener('mousemove', (e) => {
+    if (touch) return;
     mouseX = e.clientX; lastMove = Date.now();
     // The mouse coming anywhere into a row (its heading included) starts that row's trailers, before any poster is chosen.
     const sec = e.target.closest && e.target.closest('.row');
@@ -884,6 +893,7 @@ function rowArrows(head, strip) {
   // scrolled sideways, its newly shown posters get theirs. Nothing runs while the tab is hidden or nobody has moved for a minute.
   setInterval(() => {
     const now = Date.now();
+    if (touch) return;
     if (document.hidden || now - lastMove > 60000) { if (!from && views.size) { tidy([]); row = null; } return; }
     if (from || now - lastScroll < 700 || document.querySelector('.strip.dragging')) return;
     if (row && row.isConnected) return warmRow(row, mouseX);
@@ -901,6 +911,7 @@ function rowArrows(head, strip) {
     if (!el.isConnected || document.querySelector('.strip.dragging')) return;
     close(); warm(el);
     const w = views.get(el); if (!w) return;
+    if (touch && !heard && LOUD) setLoud(false);
     from = el; w.paint(); if (w.start) w.start(); if (w.vid) w.vid.sound(LOUD);
     void w.v.offsetWidth; w.v.classList.add('in'); el.classList.add('wide');
     setTimeout(() => { if (from === el) el.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' }); }, 280);
@@ -908,7 +919,7 @@ function rowArrows(head, strip) {
   document.addEventListener('mouseover', (e) => {
     const art = e.target.closest && e.target.closest('.strip .card .art');
     const el = art && art.parentNode;
-    if (!el || !el._it || el.dataset.plain || el === from || e.buttons) return;
+    if (touch || !el || !el._it || el.dataset.plain || el === from || e.buttons) return;
     clearTimeout(idle); clearTimeout(settle); clearTimeout(timer);
     row = el.parentNode;
     settle = setTimeout(() => { if (!views.has(el)) { const k = inView(row, mouseX); if (!k.includes(el)) k[k.length - 1] = el; tidy(k); warm(el); } }, 60);
@@ -916,14 +927,38 @@ function rowArrows(head, strip) {
   });
   document.addEventListener('mouseout', (e) => {
     const el = e.target.closest && e.target.closest('.strip .card');
-    if (!el || el.contains(e.relatedTarget)) return;
+    if (touch || !el || el.contains(e.relatedTarget)) return;
     if (el === from) close(); else { clearTimeout(timer); clearTimeout(settle); timer = null; }
   });
   window.addEventListener('hashchange', () => {
     const w = from && views.get(from);
     if (w && w.vid && location.hash === `#/title/${from._it.type}/${from._it.id}` && handOff(w.vid)) w.vid = null;   // it plays on, on the title page
     close(); clearTimeout(settle); tidy([]); row = null; });
-  document.addEventListener('pointerdown', (e) => { if (from && !from.contains(e.target)) close(); });
+  document.addEventListener('pointerdown', (e) => { if (!touch && from && !from.contains(e.target)) close(); });
+  if (!touch) return;
+  // Touch: which poster plays. Only one at a time, never while the page is moving, and not at all for people who
+  // asked for less motion or less data (bgAllowed).
+  const pick = () => {
+    const mid = innerHeight * 0.45;
+    const rows = [...document.querySelectorAll('.row > .strip')].map((st) => [st, st.getBoundingClientRect()])
+      .filter(([, r]) => r.top >= 50 && r.bottom <= innerHeight - 60)
+      .sort((a, b) => Math.abs((a[1].top + a[1].bottom) / 2 - mid) - Math.abs((b[1].top + b[1].bottom) / 2 - mid));
+    if (!rows.length) return null;
+    const [st, box] = rows[0];
+    if (from && from.parentNode === st) { const r = from.getBoundingClientRect(); if (r.left >= box.left - 4 && r.left < box.right - 80) return from; }
+    return [...st.children].find((c) => c.classList.contains('card') && c._it && !c.dataset.plain && c.getBoundingClientRect().left >= box.left - 4) || null;
+  };
+  setInterval(() => {
+    if (document.hidden || !bgAllowed() || !$modal.hidden) { if (from) { close(); tidy([]); } return; }
+    if (Date.now() - lastScroll < 900) return;
+    const el = pick();
+    if (el === from) return;
+    close(); tidy(el ? [el] : []);
+    if (el) open(el);
+  }, 450);
+  // Scrolled away: it stops as soon as it is mostly off the screen, without waiting for the page to come to rest.
+  window.addEventListener('scroll', () => { if (!from) return; const r = from.getBoundingClientRect();
+    if (r.bottom < 80 || r.top > innerHeight - 80 || r.right < 60 || r.left > innerWidth - 60) { close(); tidy([]); } }, { passive: true, capture: true });
 })();
 // A trailer playing silently behind something (the top of a title page, a hovered poster). Only with a mouse, and not
 // for people who asked their device for less motion. The picture underneath shows until the video is running.
@@ -1277,7 +1312,7 @@ async function viewTitle(type, id) {
   const bTrailer = x.trailer ? h('button', { onclick: () => { if (vid) vid.hold(true); playTrailer(x.trailer, t.title, () => { if (vid) vid.hold(false); }); } }, 'Trailer') : null;
   put(main,
    h('section', { class: 'titletop' },
-    h('div', { class: 'titlehero', style: t.backdrop ? `background-image:url(${IMG}w1280${t.backdrop})` : '' }, heroBg),
+    h('div', { class: 'titlehero', style: (t.backdrop ? `--wide:url(${IMG}w1280${t.backdrop});` : '') + (t.poster ? `--poster:url(${IMG}w780${t.poster})` : '') }, heroBg),
     heroGlow(),
     h('div', { class: 'titlebody pad' },
       h('div', { class: 'posterbox' }, t.poster ? h('img', { src: IMG + 'w500' + t.poster, alt: '' }) : null),
@@ -1457,6 +1492,7 @@ async function viewDiscover(mode = 'mood') {
       const full = pick.moods.size >= MAX_MOODS;
       moodBtns.forEach((c, j) => { c.disabled = full && !pick.moods.has(j); });
       moodCount.textContent = pick.moods.size ? `${pick.moods.size} of ${MAX_MOODS} chosen` : `Choose up to ${MAX_MOODS}`;
+      paintMore();
     };
     const moodBtns = MOODS.map(([label], i) => {
       const b = h('button', { type: 'button', class: 'chip', 'aria-pressed': 'false', onclick: () => {
@@ -1464,8 +1500,17 @@ async function viewDiscover(mode = 'mood') {
         pick.moods.has(i) ? pick.moods.delete(i) : pick.moods.add(i); pressed(b, pick.moods.has(i)); paintMoods(); run(); } }, label);
       return b;
     });
+    // Only the moods most people reach for show at first; "Show more" brings the rest. A chosen one never hides.
+    const COMMON = new Set(['chill', 'laugh', 'feelgood', 'moving', 'romantic', 'edge', 'action', 'scare',
+      'crime', 'mystery', 'sitcom', 'romcom', 'true', 'scifi', 'fantasy', 'adventure', 'hero', 'animated']);
+    let allMoods = false;
+    const moreBtn = h('button', { type: 'button', class: 'ghost moodmore', onclick: () => { allMoods = !allMoods; paintMoods(); } });
+    const paintMore = () => {
+      moodBtns.forEach((c, j) => { c.hidden = !allMoods && !COMMON.has(MOODS[j][1]) && !pick.moods.has(j); });
+      moreBtn.textContent = allMoods ? 'Show fewer' : `Show more (${MOODS.length - COMMON.size} more)`; moreBtn.setAttribute('aria-expanded', String(allMoods));
+    };
     const moodChips = h('div', {}, ['How it should feel', 'What it is about'].map((label, sec) => h('div', { class: 'field moodsec' }, h('span', {}, label),
-      h('div', { class: 'chips' }, moodBtns.filter((_, i) => MOODS[i][2] === sec)))));
+      h('div', { class: 'chips' }, moodBtns.filter((_, i) => MOODS[i][2] === sec)))), moreBtn);
     paintMoods();
     const langChips = chipSet(Object.entries(CFG.languages), pick.langs, (v) => (v ? 0 : 1));
     langChips.classList.add('small'); langChips.addEventListener('click', run);
@@ -1504,7 +1549,7 @@ async function viewDiscover(mode = 'mood') {
 // ------------------------------------------------------------------ release tracker
 // Every new and upcoming film (or series premiere) in the person's languages, small ones included, by week.
 // Tracking a title puts it on the watchlist, so it stays here whatever the filters and shows up when it lands.
-const REL = { window: 'released', type: 'movie', size: 'all', sort: 'score', tracked: 0, langs: null };
+const REL = { window: 'released', type: 'movie', size: 'notable', sort: 'score', tracked: 0, langs: null };
 const REL_WEEK = 24;   // posters shown per week before "Show all"
 const shortDate = (iso) => new Date(iso + 'T00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 function relCard(it) {
@@ -1535,35 +1580,51 @@ async function viewReleases(win) {
   if (win === 'released' || win === 'upcoming') REL.window = win;
   if (!REL.langs) REL.langs = Object.fromEntries(Object.keys(ME.langs || {}).map((l) => [l, 1]));
   const results = h('div', {}, spinner());
-  const tabs = pageTabs('#/releases/', [['released', 'Just released'], ['upcoming', 'Coming up']], REL.window);
+  // One page: this week first, then back through the last weeks, then what is still to come. Two links jump between
+  // the halves. (The server still answers per window; the two answers are put together here.)
+  const jump = (id) => () => { const el = document.getElementById(id); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+  const tabs = h('div', { class: 'chips small reljump' }, h('button', { type: 'button', class: 'chip', onclick: jump('rel-now') }, 'This week and before'),
+    h('button', { type: 'button', class: 'chip', onclick: jump('rel-soon') }, 'Coming up'));
   let seq = 0;
   const render = (r) => {
     const langs = r.langs.map(langName).join(', ');
     const what = { movie: 'movies', tv: 'series premieres', both: 'movies and series premieres' }[r.type] || 'movies';
     const intro = h('p', { class: 'dim relintro' }, REL.tracked
-      ? `${r.count} tracked title${r.count === 1 ? '' : 's'} ${r.window === 'upcoming' ? 'still to come' : 'released in the last 45 days'}.`
-      : `${r.count} ${what} in ${langs}, ${r.window === 'upcoming' ? 'out in the next 90 days' : 'released in the last 45 days'}${r.size === 'all' ? ', small ones included' : ''}.`
+      ? `${r.count} tracked title${r.count === 1 ? '' : 's'}, from the last 45 days and the next 90.`
+      : `${r.count} ${what} in ${langs}, from the last 45 days and the next 90${r.size === 'all' ? ', small ones included' : ''}.`
         + (r.tracked_count ? ` ${r.tracked_count} tracked.` : ''));
     const note = r.partial.length ? h('p', { class: 'moodnote' }, r.partial.map((p) =>
       `${langName(p.lang)} has ${p.total.toLocaleString()} ${p.type === 'tv' ? 'series' : 'movies'} in this window, more than can be listed. Shown: the latest, plus the most visited. `).join(''),
       'Choose "Notable only" for a shorter list.') : null;
-    const weeks = r.groups.map((g) => {
+    let soon = false;
+    const weeks = r.groups.flatMap((g, n) => {
       const grid = h('div', { class: 'grid' }, g.items.slice(0, REL_WEEK).map(relCard));
       const more = g.items.length > REL_WEEK ? h('div', { class: 'centerline' }, h('button', { type: 'button', onclick: (e) => {
         grid.append(...g.items.slice(REL_WEEK).map(relCard)); e.currentTarget.parentNode.remove(); } }, `Show all ${g.items.length}`)) : null;
-      return h('section', { class: 'relweek' }, h('h2', { class: 'section' }, g.label, h('small', {}, `${g.items.length} title${g.items.length === 1 ? '' : 's'}`)), grid, more);
+      const sec = h('section', { class: 'relweek', id: n === 0 ? 'rel-now' : null }, h('h2', { class: 'section' }, g.label, h('small', {}, `${g.items.length} title${g.items.length === 1 ? '' : 's'}`)), grid, more);
+      if (g.ahead && !soon) { soon = true; return [h('h2', { class: 'relsoon', id: 'rel-soon' }, 'Coming up'), sec]; }
+      return [sec];
     });
+    tabs.hidden = !soon || weeks.length < 3;
     put(results, intro, note, weeks.length ? weeks : empty(REL.tracked ? 'Nothing tracked here yet' : 'Nothing found',
       REL.tracked ? 'Use Track on any title to follow it until it comes out.' : 'Try another language or type.'));
   };
   const load = async () => {
     const mine = ++seq;
     put(results, spinner());
-    const q = new URLSearchParams({ window: REL.window, type: REL.type, size: REL.size, sort: REL.sort, tracked: String(REL.tracked),
+    const q = (window) => new URLSearchParams({ window, type: REL.type, size: REL.size, sort: REL.sort, tracked: String(REL.tracked),
       langs: Object.keys(REL.langs).filter((l) => REL.langs[l]).join(',') });
     try {
-      const r = await api('/api/releases?' + q);
-      if (mine === seq) render(r);
+      const [past, next] = await Promise.all([api('/api/releases?' + q('released')), api('/api/releases?' + q('upcoming'))]);
+      // This week has titles from both answers: those already out, then those out later this week.
+      const groups = past.groups.map((g) => ({ ...g, items: [...g.items] }));
+      const first = next.groups[0] && groups.find((g) => g.key === next.groups[0].key);
+      if (first) first.items.push(...next.groups[0].items);
+      const ahead = next.groups.slice(first ? 1 : 0).map((g) => ({ ...g, ahead: true }));
+      // Nothing out yet this week: the week still leads the page, with what it will bring.
+      if (!first && ahead[0] && ahead[0].label === 'This week') groups.unshift({ ...ahead.shift(), ahead: false });
+      const r = { ...past, groups: [...groups, ...ahead], count: past.count + next.count, tracked_count: past.tracked_count + next.tracked_count, partial: [...past.partial, ...next.partial] };
+      if (mine === seq) { render(r); if (win === 'upcoming') { win = null; jump('rel-soon')(); } }
     } catch (ex) { if (mine === seq) put(results, empty('Could not load releases', ex.message)); }
   };
   const OPTS = { type: [['Movies', 'movie'], ['Series premieres', 'tv'], ['Both', 'both']], size: [['All releases', 'all'], ['Notable only', 'notable']],
@@ -1926,7 +1987,7 @@ async function viewPreferences() {
 // The look of the pages: the one SwiftRecs has always had, or the artwork-first minimal one. It is a word on the
 // page's root that the style sheet reads, so switching needs no reload.
 const LOOKS = [['classic', 'Classic'], ['minimal', 'Minimal']];
-const applyLook = () => { document.documentElement.dataset.look = (ME && ME.look) || CFG.look || 'classic'; };
+const applyLook = () => { document.documentElement.dataset.look = (ME && ME.look) || CFG.look || 'minimal'; };
 function lookCard(forAll) {
   const body = h('div', {});
   const draw = () => {

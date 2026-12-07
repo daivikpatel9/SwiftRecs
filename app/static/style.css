@@ -897,3 +897,67 @@ html[data-look="minimal"] .quick button:hover, html[data-look="minimal"] .quick 
 @media (min-width: 761px) {
   .titletop, html[data-look="minimal"] .titletop { align-items: flex-end; padding-bottom: clamp(28px, 4vw, 64px); }
 }
+
+/* ---------------------------------------------------------------- 0.5.11
+   Search is an icon in the top bar on every screen; pressing it opens the box in its place. */
+header.top .search { display: none; }
+header.top .searchbtn { display: grid; }
+header.top.searching .search { display: block; flex: none; width: clamp(200px, 22vw, 300px); animation: searchin .24s ease; }
+header.top.searching .searchbtn { display: none; }
+@keyframes searchin { from { max-width: 40px; opacity: 0; } to { max-width: 640px; opacity: 1; } }
+@media (max-width: 1279px) { header.top.searching .search { flex: 1; width: auto; } }
+@media (max-width: 900px) { header.top .searchbtn { display: grid; margin-left: auto; } header.top.searching .searchbtn { display: none; } }
+html[data-look="minimal"] header.top .searchbtn { width: 38px; height: 38px; border-radius: 50%; background: rgba(46,46,46,.5); border: 1px solid rgba(255,255,255,.09); backdrop-filter: blur(22px) saturate(1.5); }
+@media (prefers-reduced-motion: reduce) { header.top.searching .search { animation: none; } }
+
+/* One bar, not two: on a wide screen the Minimal look shows Home's own pages inside the top bar, after "Home". */
+header.top nav .subnav { display: none; }
+@media (min-width: 1280px) {
+  html[data-look="minimal"] header.top nav .subnav { display: flex; align-items: center; gap: 2px; margin: 0 6px 0 4px; padding: 0 8px; border-left: 1px solid rgba(255,255,255,.16); border-right: 1px solid rgba(255,255,255,.16); }
+  html[data-look="minimal"] header.top nav a.sub { padding: 5px 10px; font-size: 13.5px; color: #b9b9bf; }
+  html[data-look="minimal"] header.top nav a.sub:hover { color: #fff; }
+  html[data-look="minimal"] header.top nav a.sub.on { color: #fff; font-weight: 600; background: none; box-shadow: inset 0 -2px 0 #d81e28; border-radius: 0; }
+  html[data-look="minimal"] main > .tabs { display: none; }
+}
+
+/* The banner: the title has a slot of one height, so it is in the same spot for every slide and does not jump when
+   its logo arrives. A phone shows no description there, so the buttons sit right under the facts. */
+@media (min-width: 761px) {
+  .heroin h1 { height: 150px; display: flex; align-items: flex-end; }
+  .heroin h1.logoh img, html[data-look="minimal"] .heroin h1.logoh img { max-height: 100%; }
+}
+@media (max-width: 760px) { .heroin p.fold, .heroin p.fold.clamp { display: none; } }
+
+/* Title pages on a phone: the poster, upright and edge to edge like the banner on Home, thinning out into the page,
+   with the title, facts and buttons centred over its foot. Both looks. */
+.titlehero { background-image: var(--wide); }
+@media (max-width: 760px) {
+  .titlehero, html[data-look="minimal"] .titlehero { height: min(150vw, 72vh); background-image: var(--poster, var(--wide)); background-position: center top; background-size: cover;
+    --m: linear-gradient(to top, transparent 0, rgba(0,0,0,.05) calc(var(--lift, 0px) + 4%), rgba(0,0,0,.16) calc(var(--lift, 0px) + 9%), rgba(0,0,0,.34) calc(var(--lift, 0px) + 15%), rgba(0,0,0,.56) calc(var(--lift, 0px) + 22%), rgba(0,0,0,.78) calc(var(--lift, 0px) + 29%), rgba(0,0,0,.93) calc(var(--lift, 0px) + 36%), #000 calc(var(--lift, 0px) + 42%));
+    -webkit-mask-image: var(--m); mask-image: var(--m); }
+  .titlehero::after, html[data-look="minimal"] .titlehero::after { background: linear-gradient(0deg, rgba(10,10,10,.8) 0%, rgba(10,10,10,.45) 20%, rgba(10,10,10,0) 42%), linear-gradient(180deg, rgba(8,8,8,.5) 0%, rgba(8,8,8,0) 22%); }
+  .titlehero::before { content: none; }
+  .titlebody, html[data-look="minimal"] .titlebody { display: block; margin-top: -120px; text-align: center; }
+  .titlebody .posterbox { display: none; }
+  .titlebody .info { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; justify-items: center; }
+  .titlebody .info > * { grid-column: 1; width: auto; max-width: 100%; }
+  .titlebody .info > h1 { grid-column: 1; align-self: auto; font-size: 26px; }
+  .titlebody .info > h1.logoh img { max-height: 84px; max-width: 74%; margin: 0 auto; object-position: center bottom; }
+  .titlebody .facts, .titlebody .chips, .titlebody .actions { justify-content: center; }
+  .titlebody .info > .overview, .titlebody .info > .actions { width: 100%; }
+  .titlebody .overview { text-align: left; }
+}
+/* While the search box is open there is less room: Home's pages step aside until it closes. */
+@media (max-width: 1699px) { html[data-look="minimal"] header.top.searching nav .subnav { display: none; } }
+/* Phones, Minimal: Home's pages are a row under the poster, not on top of it. */
+@media (max-width: 760px) {
+  html[data-look="minimal"] main:has(.hero) > .tabs { top: calc(min(150vw, 78vh) + 2px); justify-content: flex-start; }
+  html[data-look="minimal"] main:has(.hero) .hero { margin-bottom: 50px; }
+  html[data-look="minimal"] main:has(.hero) > .tabs a { background: var(--glass); backdrop-filter: none; }
+  html[data-look="minimal"] main:has(.hero) > .tabs a.on { background: #d81e28; color: #fff; }
+}
+.chips > [hidden] { display: none; }
+.moodmore { margin-top: 10px; padding: 6px 14px; font-size: 13.5px; color: var(--dim); }
+.reljump { margin: 4px 0 10px; } .reljump[hidden] { display: none; }
+.relsoon { margin-top: 44px; padding-top: 26px; border-top: 1px solid var(--line); font-size: 26px; scroll-margin-top: 80px; }
+.relweek { scroll-margin-top: 80px; }

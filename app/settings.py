@@ -50,7 +50,7 @@ LOOKS = ("classic", "minimal")
 
 def look():
     value = get("look")
-    return value if value in LOOKS else "classic"
+    return value if value in LOOKS else "minimal"
 
 
 def ratings():

@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.5.11 - 2026-12-06
+
+### Added
+- **Phones: trailers start by themselves.** Once the page has stopped scrolling, the first whole poster of the row
+  nearest the middle of the screen widens to a film frame and plays its trailer silently; it stops when scrolled
+  away. Only one at a time, sound only after its sound button is pressed, and not at all for people who asked their
+  device for less motion or less data.
+
+### Changed
+- **Minimal is the default look.** Everyone who has not chosen a look gets Minimal, unless an admin saved Classic
+  as the server's look. Classic is still there under Preferences and Admin.
+- **One bar at the top.** On wide screens the Minimal look shows Home's pages (For you, What's new, Your stuff,
+  Trailers, Stats) inside the top bar after "Home". On phones they are a row under the banner, not on the poster.
+- **Search is an icon.** On every screen the search box is a round icon that opens into the box when pressed and
+  folds away again when left empty.
+- **Phones: title pages show the poster.** Upright and edge to edge like the Home banner, thinning out into the
+  page, with the title, facts and buttons centred over its foot. Both looks.
+- **The banner's title stays put.** It has a slot of one height, so it is in the same spot on every slide and does
+  not jump when its logo arrives. Phones show no description in the banner.
+- **Releases is one page.** This week first, then back through the last weeks, then what is coming up, with two
+  links to jump between the halves. "Notable only" is the starting choice.
+- **Discover shows the common moods first.** Eighteen of them; "Show more" brings the other twenty-six.
+
 ## 0.5.10 - 2026-12-06
 
 ### Added
