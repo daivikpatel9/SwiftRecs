@@ -961,3 +961,15 @@ header.top nav .subnav { display: none; }
 .reljump { margin: 4px 0 10px; } .reljump[hidden] { display: none; }
 .relsoon { margin-top: 44px; padding-top: 26px; border-top: 1px solid var(--line); font-size: 26px; scroll-margin-top: 80px; }
 .relweek { scroll-margin-top: 80px; }
+
+/* Minimal, between a phone and a wide screen: the top bar has no room for Home's pages, so they are a row under the
+   banner (as on a phone) and never a second bar lying on the picture. */
+@media (min-width: 761px) and (max-width: 1279px) {
+  html[data-look="minimal"] main:has(.hero) { display: flex; flex-direction: column; }
+  html[data-look="minimal"] main:has(.hero) > div:has(> .hero) { display: contents; }
+  html[data-look="minimal"] main:has(.hero) > div > * { order: 2; min-width: 0; }
+  html[data-look="minimal"] main:has(.hero) > div > .hero { order: 0; margin-bottom: 0; }
+  html[data-look="minimal"] main:has(.hero) > .tabs { position: relative; top: auto; order: 1; justify-content: flex-start; padding: 14px var(--gutter) 6px; }
+  html[data-look="minimal"] main:has(.hero) > .tabs a { background: var(--glass); backdrop-filter: none; }
+  html[data-look="minimal"] main:has(.hero) > .tabs a.on { background: #d81e28; color: #fff; }
+}

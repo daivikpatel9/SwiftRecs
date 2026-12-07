@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.12 - 2026-12-06
+
+### Fixed
+- **Minimal on mid-size windows: no second bar over the banner.** Where the top bar has no room for Home's pages,
+  they are now a row under the banner, as on a phone, instead of pills lying on the picture.
+
 ## 0.5.11 - 2026-12-06
 
 ### Added

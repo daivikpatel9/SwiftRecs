@@ -20,7 +20,10 @@
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/person.jpg</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/title.jpg</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/your-stuff.jpg</Screenshot>
-  <Changes>### 0.5.11
+  <Changes>### 0.5.12
+- Minimal on mid-size windows: Home's pages sit under the banner, not on top of it
+
+### 0.5.11
 - Minimal is now the default look; one top bar; search is an icon that opens
 - Phones: upright poster on title pages; trailers start by themselves in rows once scrolling stops
 - Releases is one page by week; Discover shows the common moods first
