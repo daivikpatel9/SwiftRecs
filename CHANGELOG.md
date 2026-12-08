@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.8.0 - 2026-12-08
+
+### Added
+- **Pages move.** Changing page in the main bar slides the old page off one side while the new one comes in from the
+  other, as one strip, with nothing fading to black. The mark under the current page in the top bar slides from
+  link to link with it. Opening a title or going Back slides the same way; a poster grows into its title page.
+- **Profile pages open over the page you were on.** Profile, Preferences, History and the others rise over the page
+  beneath, which settles back a little, and go back down when you leave.
+- **Hover previews grow in place.** A poster widens into its preview and pushes its neighbours aside instead of
+  snapping or covering them. Moving to the poster next to an open preview opens that one.
+- **An Animations switch** under Preferences, kept per device. Animations are on unless you turn them off here; the
+  device's own "reduce motion" setting is no longer followed, because Windows often has it off unasked.
+- **Backups that work with the Picks extension.** Imported titles has Export and Import in the extension's backup
+  format. Importing shows what would change first and only ever adds: nothing is removed, and nothing is written
+  to your media server.
+- **Cast and crew.** Title pages list the director or creator first, then the cast, then writers, the composer and
+  other main crew.
+
+### Changed
+- The trailer in the Home banner plays only while you are at the very top of the page and stops when you scroll
+  down. View details still opens the full trailer.
+- On a phone the rows of tabs and filters swipe sideways.
+
 ## 0.7.1 - 2026-12-08
 
 ### Changed

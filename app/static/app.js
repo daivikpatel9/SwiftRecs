@@ -29,7 +29,7 @@ async function api(path, body, method) {
   if (!r.ok) throw new Error(detail || 'Something went wrong');
   // Anything that changes what the picks are built from (a rating, a part singled out, progress, a viewing, languages,
   // an import) makes the list on screen out of date: the home page then offers to rebuild it.
-  if (body !== undefined && /^\/api\/(rate|aspects|progress|plays|profile\/|import\/)/.test(path)) { STALE = true; onStale?.(); }
+  if (body !== undefined && /^\/api\/(rate|aspects|progress|plays|profile\/|import\/|backup\/import)/.test(path)) { STALE = true; onStale?.(); }
   return data;
 }
 let STALE = false;     // taste changed since the picks on screen were built
@@ -38,7 +38,8 @@ let ROUTESEQ = 0;
 let onStale = null;    // the home page's "Rebuild list" button, while that page is showing
 function toast(msg, ms = 3200, action) {
   $toast.replaceChildren(msg, ...(action ? [h('button', { onclick: () => { $toast.hidden = true; action[1](); } }, action[0])] : []));
-  $toast.hidden = false;
+  const fresh = $toast.hidden; $toast.hidden = false;
+  if (fresh && !MOTION.calm) $toast.animate([{ translate: '0 16px', opacity: 0 }, { translate: '0 0', opacity: 1 }], { duration: 240, easing: MOTION.ease });   // slides up
   clearTimeout(toast.t); toast.t = setTimeout(() => ($toast.hidden = true), ms);
 }
 // Like replaceChildren, but accepts nested lists and skips empty values (plain replaceChildren prints them as text).
@@ -327,7 +328,7 @@ function buildHeader() {
   const nav = h('nav', { 'aria-label': 'Main' });
   const back = h('button', { class: 'back ghost iconbtn', 'aria-label': 'Back', title: 'Back', onclick: () => (history.length > 1 ? history.back() : go('#/home')) }, icon('M15 5l-7 7 7 7'));
   const menu = h('div', { class: 'menu', role: 'menu', hidden: true });
-  const setMenu = (open) => { menu.hidden = !open; user.setAttribute('aria-expanded', String(open)); if (open) menu.querySelector('a')?.focus(); };
+  const setMenu = (open) => { const was = !menu.hidden; menu.hidden = !open; user.setAttribute('aria-expanded', String(open)); if (open) { if (!was) popIn(menu); menu.querySelector('a')?.focus(); } };
   const user = h('button', { class: 'user', 'aria-haspopup': 'menu', 'aria-expanded': 'false', title: 'Your profile and settings', onclick: (e) => { e.stopPropagation(); setMenu(menu.hidden); } },
     h('span', { class: 'avatar sm' }, (ME?.name || '?')[0].toUpperCase()), h('span', { class: 'uname' }, ME?.name || ''), icon(IC.chevron));
   const usermenu = h('div', { class: 'usermenu' }, user, menu);
@@ -341,6 +342,230 @@ function buildHeader() {
   const head = h('header', { class: 'top' }, back, h('a', { href: '#/home', class: 'brand', title: 'Home' }, logo()), nav, search, searchBtn, usermenu);
   return { head, nav, search, back, user, menu, setMenu, tabbar: h('nav', { class: 'tabbar', 'aria-label': 'Main' }) };
 }
+// ------------------------------------------------------------------ motion
+// Every change of page moves: the new page's first paint (its skeleton) moves in at once, never waiting for its data,
+// while the old one, kept as a picture out of the way for a moment (a "ghost"), moves off. Which movement depends on
+// where the two pages are: pages side by side in the main bar ("slide": the new one comes in from the side it lives on),
+// going deeper (a title, a person, a party: "push", from the right; Back reverses it), pages of the profile menu that
+// lie over the app ("layer": rises over the page beneath, which settles back a little; leaving it reverses that),
+// and a poster opening its title page ("expand": the poster grows into the picture at the top of the page).
+// All numbers live in MOTION_SETS. Three complete sets can be compared on a device:
+//   localStorage.swiftrecs_motion_preset = 'a' | 'b' | 'c'   (then reload; 'a' is the default)
+// The device's own "less motion" setting is not followed (on Windows it is often off without anyone having chosen it):
+// animations are on unless the person switches them off under Preferences, which is kept on this device as
+//   localStorage.swiftrecs_motion = 'off'
+// Off keeps only short cross-fades and stops the style sheet's transitions.
+// Animated with the Web Animations API (transform and opacity only, except the expanding poster, a single fixed box).
+// The View Transitions API is not used: it wants the page swapped inside a callback it calls later, while every page
+// here is drawn synchronously by shell(), and it blocks the page for the whole transition.
+const SPRING = 'linear(0, .156 4.6%, .5 13.8%, .742 22.4%, .865 30.2%, .936 38.8%, .973 48.8%, .991 61.6%, 1)';
+const MOTION_SETS = {
+  // A: a short slide with a little parallax on the page leaving. Soft ease-out, nothing to wait for.
+  a: { slide: 32, push: 44, outPart: 0.35, dur: 300, outDur: 170, ease: 'cubic-bezier(.32,.72,0,1)', long: 460, rise: 26, sink: 0.975, pop: 170, expand: 330 },
+  // B: a longer push (about an eighth of the window) with the old page moving at a third of the speed, spring-like.
+  b: { slide: 0.08, push: 0.12, outPart: 0.33, dur: 340, outDur: 200, ease: SPRING, long: 520, rise: 40, sink: 0.97, pop: 190, expand: 360 },
+  // C: depth: pages come forward and step back rather than sideways.
+  c: { slide: 16, push: 20, outPart: 0.5, dur: 260, outDur: 160, ease: 'cubic-bezier(.2,.75,.25,1)', long: 400, rise: 16, sink: 0.985, pop: 160, expand: 300, depth: 0.985 },
+};
+const MOTION = (() => {
+  let set = 'a', off = false;
+  try { set = localStorage.getItem('swiftrecs_motion_preset') || 'a'; off = localStorage.getItem('swiftrecs_motion') === 'off'; } catch {}
+  const m = { ...(MOTION_SETS[set] || MOTION_SETS.a) };
+  if (!CSS.supports('transition-timing-function', 'linear(0, 1)')) m.ease = m.ease === SPRING ? 'cubic-bezier(.16,.84,.24,1)' : m.ease;
+  m.calm = off;     // cross-fades only
+  const root = document.documentElement;
+  root.classList.toggle('motion-off', off);
+  root.style.setProperty('--m-ease', m.ease); root.style.setProperty('--m-dur', m.dur + 'ms'); root.style.setProperty('--m-pop', m.pop + 'ms');
+  return m;
+})();
+const pxOf = (v) => (v < 1 ? v * innerWidth : v);
+// Where a page sits: its section in the main bar (and its place among Home's or Discover's own pages), whether it is
+// one of the profile menu's pages, and how deep it is.
+const LAYER_PAGES = ['profile', 'preferences', 'import', 'admin', 'history', 'tvs', 'remote'];
+function placeOf(hash) {
+  const [, page = 'home', a, b] = (hash || '#/home').split('/');
+  const nav = NAV.findIndex(([href]) => href === '#/' + page);
+  const sub = page === 'home' ? Math.max(0, TABS.findIndex(([k]) => k === (a || 'foryou'))) : page === 'discover' ? (a === 'filter' ? 1 : 0) : 0;
+  const deep = ['title', 'person', 'franchise', 'search'].includes(page) || (page === 'group' && a) || (page === 'catalogs' && b) || (page === 'taste' && a);
+  const layer = LAYER_PAGES.includes(page) ? LAYER_PAGES.indexOf(page) : -1;
+  return { page, nav, sub, deep: !!deep, layer, top: nav >= 0 && !deep };
+}
+// The movement from one page to another, going forward.
+function moveKind(from, to) {
+  const a = placeOf(from), b = placeOf(to);
+  if (a.layer >= 0 && b.layer >= 0) return { kind: 'slide', dir: b.layer >= a.layer ? 1 : -1 };
+  if (b.layer >= 0) return { kind: 'layer', dir: 1 };
+  if (a.layer >= 0) return { kind: 'layer', dir: -1 };
+  if (a.top && b.top) return { kind: 'slide', dir: (b.nav * 10 + b.sub) >= (a.nav * 10 + a.sub) ? 1 : -1 };
+  if (b.deep && !a.deep) return { kind: 'push', dir: 1 };
+  if (a.deep && !b.deep) return { kind: 'push', dir: -1 };
+  return { kind: 'push', dir: 1 };
+}
+// Back or forward through the browser's history plays the movement backwards. A small list of the pages seen in this
+// visit tells which it is.
+const TRAIL = { list: [], at: -1, last: null, ghost: null, anims: [], expand: null };
+function trailStep(hash) {
+  const t = TRAIL;
+  if (t.list[t.at] === hash) return 0;
+  if (t.at > 0 && t.list[t.at - 1] === hash) { t.at--; return -1; }
+  if (t.list[t.at + 1] === hash) { t.at++; return 1; }
+  t.list = t.list.slice(0, t.at + 1); t.list.push(hash); if (t.list.length > 60) t.list.shift(); t.at = t.list.length - 1; return 1;
+}
+// Ends any movement still running, at once, so a quick second click never queues behind the first.
+function motionStop() {
+  TRAIL.anims.forEach((a) => { try { a.cancel(); } catch {} }); TRAIL.anims = [];
+  if (TRAIL.ghost) { TRAIL.ghost.remove(); TRAIL.ghost = null; }
+}
+const mAnim = (el, frames, opts) => { const a = el.animate(frames, { fill: 'backwards', ...opts }); TRAIL.anims.push(a); a.finished.catch(() => {}); return a; };
+// The old page, out of the page and fixed where it was, so it can move away while the new one is already in place.
+// Players inside it are taken out first (moving them would restart them), and ids, so nothing finds it by mistake.
+function ghostOf(old) {
+  const r = old.getBoundingClientRect();
+  old.querySelectorAll('iframe, video').forEach((n) => n.remove());
+  old.querySelectorAll('[id]').forEach((n) => n.removeAttribute('id'));
+  Object.assign(old.style, { position: 'absolute', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', margin: '0', boxSizing: 'border-box' });
+  const g = h('div', { class: 'pageghost', 'aria-hidden': 'true' }); g.inert = true;
+  g.append(old); document.body.append(g);
+  return g;
+}
+// Called by shell() with the old page (still in place) and the new one (not yet in place); returns a function to run
+// once the new page is in.
+function pageMove(old, cur) {
+  const prev = TRAIL.last; TRAIL.last = cur;
+  // Typing in the search box redraws the results in place (the address is replaced, not added to): no movement.
+  if (prev && prev.startsWith('#/search/') && cur.startsWith('#/search/')) { if (TRAIL.at >= 0) TRAIL.list[TRAIL.at] = cur; return null; }
+  const step = trailStep(cur);
+  if (prev === cur || step === 0) return null;      // the same page drawn again: no movement, and one running goes on
+  motionStop();
+  if (!old || !prev || CINE.exit || document.hidden) return null;
+  let { kind, dir } = step < 0 ? moveKind(cur, prev) : moveKind(prev, cur);
+  if (step < 0) dir = -dir;
+  const ex = TRAIL.expand; TRAIL.expand = null;
+  const expand = step > 0 && ex && Date.now() - ex.at < 900 && cur === ex.hash ? ex : null;
+  const ghost = ghostOf(old), M = MOTION;
+  return (main) => {
+    TRAIL.ghost = ghost;
+    const out = ghost.firstChild, ease = M.ease; let dur = M.dur;
+    // A page lying over another needs a ground of its own, or the one beneath shows through it.
+    const sheet = (el) => { el.style.background = getComputedStyle(document.body).backgroundColor; el.style.minHeight = '100vh'; };
+    const done = () => { if (TRAIL.ghost === ghost) { ghost.remove(); TRAIL.ghost = null; } };
+    if (M.calm) {                 // less motion: a short cross-fade, nothing moves
+      mAnim(main, [{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: 'ease-out' });
+      mAnim(out, [{ opacity: 1 }, { opacity: 0 }], { duration: 120, easing: 'ease-out', fill: 'forwards' }).finished.then(done, done);
+      return;
+    }
+    if (expand) { expandPoster(expand, main); kind = 'expand'; }
+    let inF, outF, outDur = M.outDur;
+    if (kind === 'expand') {                        // the poster is the movement; the page under it only rises a touch
+      inF = [{ transform: 'translateY(12px)', opacity: 0 }, { opacity: 1, offset: 0.5 }, { transform: 'none', opacity: 1 }];
+      outF = [{ transform: 'none', opacity: 1 }, { transform: `scale(${M.sink})`, opacity: 0 }];
+    } else if (kind === 'layer' && dir > 0) {            // a page laid over this one: it rises, the page beneath settles back
+      const up = Math.round(innerHeight * 0.3);
+      sheet(main);
+      inF = [{ transform: `translateY(${up}px)`, opacity: 0 }, { opacity: 1, offset: 0.3 }, { transform: 'none', opacity: 1 }];
+      outF = [{ transform: 'none', opacity: 1 }, { transform: `scale(${M.sink})`, opacity: 0.45 }];
+      dur = outDur = M.long;
+    } else if (kind === 'layer') {                  // the layer goes back down, the page beneath comes forward again
+      const down = Math.round(innerHeight * 0.3);
+      sheet(out);
+      inF = [{ transform: `scale(${M.sink})`, opacity: 0.45 }, { transform: 'none', opacity: 1 }];
+      outF = [{ transform: 'none', opacity: 1 }, { opacity: 1, offset: 0.55 }, { transform: `translateY(${down}px)`, opacity: 0 }];
+      dur = outDur = M.long;
+    } else if (M.depth) {                           // set C: forward and back in depth
+      const s = dir > 0 ? M.depth : 2 - M.depth;
+      inF = [{ transform: `translateX(${dir * pxOf(kind === 'push' ? M.push : M.slide)}px) scale(${s})`, opacity: 0 }, { opacity: 1, offset: 0.4 }, { transform: 'none', opacity: 1 }];
+      outF = [{ transform: 'none', opacity: 1 }, { transform: `scale(${2 - s})`, opacity: 0 }];
+    } else {                                        // sideways: the new page from its side, the old one a little the other way
+      // Both pages travel the whole width together, like one strip pulled across: nothing fades, nothing goes dark.
+      const d = innerWidth;
+      inF = [{ transform: `translateX(${dir * d}px)` }, { transform: 'none' }];
+      outF = [{ transform: 'none' }, { transform: `translateX(${-dir * d}px)` }];
+      dur = outDur = M.long;
+    }
+    const over = kind === 'layer' && dir > 0;       // a layer is drawn over the page it covers, not under it
+    if (over) { ghost.style.zIndex = '0'; main.style.position = 'relative'; main.style.zIndex = '1'; }
+    const root = document.documentElement; root.style.overflowX = 'clip';      // a page on its way in is wider than the window
+    const settle = () => { root.style.removeProperty('overflow-x'); main.style.removeProperty('background'); main.style.removeProperty('min-height');
+      if (over) { main.style.removeProperty('position'); main.style.removeProperty('z-index'); } };
+    mAnim(main, inF, { duration: dur, easing: ease }).finished.then(settle, settle);
+    mAnim(out, outF, { duration: outDur, easing: ease, fill: 'forwards' }).finished.then(done, done);
+  };
+}
+// A poster pressed to open its title: remembered for a moment, so the title page can grow out of it.
+document.addEventListener('click', (e) => {
+  const art = e.target.closest && e.target.closest('.card .art'); const el = art && art.parentNode;
+  if (!el || !el._it || el.dataset.plain || e.target.closest('button')) return;
+  const it = el._it, r = art.getBoundingClientRect(), img = art.querySelector(':scope > img');
+  const open = el.classList.contains('wide') && it.backdrop;     // an open preview already shows the wide picture
+  TRAIL.expand = { at: Date.now(), hash: `#/title/${it.type}/${it.id}`, rect: r, poster: open ? IMG + 'w780' + it.backdrop : img ? img.currentSrc || img.src : '', wide: it.backdrop ? IMG + 'w1280' + it.backdrop : '',
+    radius: getComputedStyle(art).borderTopLeftRadius };
+}, true);
+// The poster grows from where it was to where the picture at the top of the title page will be, turning into that
+// picture on the way (on a phone the page shows the poster itself there). It moves at once, towards the place the
+// picture usually takes; when the page has drawn its picture, it finishes on the real place and melts into it.
+function expandPoster(ex, main) {
+  const r = ex.rect, phone = innerWidth <= 760, M = MOTION;
+  const guess = { left: 0, top: 0, width: innerWidth, height: phone ? Math.min(innerWidth * 1.5, innerHeight * 0.72) : Math.min(innerHeight, innerWidth * 0.5625) };
+  const big = !phone && ex.wide ? h('i', { style: `background-image:url(${ex.wide})` }) : null;
+  const box = h('div', { class: 'expandclone', 'aria-hidden': 'true' }, h('i', { style: ex.poster ? `background-image:url(${ex.poster})` : '' }), big);
+  document.body.append(box);
+  const at = (b, rad) => ({ left: b.left + 'px', top: b.top + 'px', width: b.width + 'px', height: b.height + 'px', borderRadius: rad });
+  const first = box.animate([at(r, ex.radius), at(guess, '0px')], { duration: M.expand, easing: M.ease, fill: 'forwards' });
+  if (big) big.animate([{ opacity: 0 }, { opacity: 1 }], { duration: M.expand * 0.6, delay: M.expand * 0.15, easing: 'ease-out', fill: 'both' });
+  let gone = false;
+  const melt = () => { if (gone) return; gone = true; obs.disconnect(); clearTimeout(late);
+    box.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 180, easing: 'ease-out', fill: 'forwards' }).finished.then(() => box.remove(), () => box.remove()); };
+  const land = () => {
+    const hero = main.querySelector('.titlehero'); if (!hero || gone) return;
+    obs.disconnect();
+    const hb = hero.getBoundingClientRect(), mt = getComputedStyle(main).transform, dy = mt && mt !== 'none' ? new DOMMatrix(mt).m42 : 0;
+    const b = { left: hb.left, top: hb.top - dy, width: hb.width, height: hb.height }, now = getComputedStyle(box);   // where it is once the page has settled
+    const from = { left: now.left, top: now.top, width: now.width, height: now.height, borderRadius: now.borderRadius };
+    first.cancel();
+    box.animate([from, at(b, '0px')], { duration: 160, easing: M.ease, fill: 'forwards' }).finished.then(melt, melt);
+  };
+  const obs = new MutationObserver(land); obs.observe(main, { childList: true, subtree: true });
+  first.finished.then(() => { if (main.querySelector('.titlehero')) land(); }, () => {});
+  const late = setTimeout(melt, 1600);                          // the page never drew its picture (an error, a slow server)
+  if (!main.isConnected) melt();
+  TRAIL.anims.push({ cancel: melt });
+}
+// Things that open on a page (a menu, a dialog, a section folding open) grow out of where they are anchored.
+function popIn(el, origin = 'top right') {
+  if (!el || MOTION.calm) return;
+  el.style.transformOrigin = origin;
+  el.animate([{ transform: 'scale(.96) translateY(-4px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: MOTION.pop, easing: MOTION.ease });
+}
+function unfold(el) {
+  if (!el || el.hidden || MOTION.calm) return;
+  const hgt = el.getBoundingClientRect().height; if (!hgt) return;
+  const was = el.style.overflow; el.style.overflow = 'hidden';
+  const back = () => { el.style.overflow = was; };
+  el.animate([{ height: '0px', opacity: 0 }, { height: hgt + 'px', opacity: 1 }], { duration: Math.min(320, 160 + hgt / 4), easing: MOTION.ease }).finished.then(back, back);
+}
+// Inside a page: one panel giving way to another (tabs), moving in from the side its tab is on.
+function panelIn(el, dir) {
+  if (!el || MOTION.calm || document.hidden) return;
+  el.animate([{ transform: `translateX(${dir * 24}px)`, opacity: 0 }, { opacity: 1, offset: 0.35 }, { transform: 'none', opacity: 1 }], { duration: MOTION.dur, easing: MOTION.ease });
+}
+// The mark under the current page's link in the top bar is one piece that slides from link to link, so the bar shows
+// the same movement as the page below it.
+const navPillBox = (a) => (a && a.offsetWidth ? { x: a.offsetLeft, y: a.offsetTop, w: a.offsetWidth, h: a.offsetHeight } : null);
+const navPillOn = () => HEAD.nav.querySelector(':scope > a.on');
+const navPillSet = (pill, b) => Object.assign(pill.style, { transform: `translate(${b.x}px, ${b.y}px)`, width: b.w + 'px', height: b.h + 'px' });
+function navPillAt() { return HEAD.pill && HEAD.pill.isConnected ? navPillBox(navPillOn()) : null; }
+function navPillTo(from) {
+  const pill = HEAD.pill || (HEAD.pill = h('i', { class: 'navpill', 'aria-hidden': 'true' }));
+  HEAD.nav.prepend(pill);
+  const to = navPillBox(navPillOn());
+  pill.hidden = !to; if (!to) return;
+  navPillSet(pill, to);
+  if (MOTION.calm || document.hidden) return;
+  const f = (b) => ({ transform: `translate(${b.x}px, ${b.y}px)`, width: b.w + 'px', height: b.h + 'px' });
+  if (from) pill.animate([f(from), f(to)], { duration: MOTION.long, easing: MOTION.ease });
+  else pill.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: 'ease-out' });
+}
+addEventListener('resize', () => { if (HEAD && HEAD.pill && !HEAD.pill.hidden) { const b = navPillBox(navPillOn()); if (b) navPillSet(HEAD.pill, b); } });
 function shell(...content) {
   HEAD = HEAD || buildHeader();
   const cur = location.hash || '#/home';
@@ -349,9 +574,11 @@ function shell(...content) {
   // On Home, the Minimal look on a wide screen shows Home's own pages inside the same bar, right after "Home", so
   // there is one bar and not two (style.css shows .subnav there and hides the row of links in the page).
   const homeTab = sec === 'home' ? (cur.split('/')[2] || 'foryou') : null;
+  const pillFrom = navPillAt();
   put(HEAD.nav, NAV.map(([href, label, key]) => [h('a', { href, ...here(key) }, label),
     key === 'home' && homeTab ? h('span', { class: 'subnav' }, TABS.map(([k, l]) => h('a', { href: '#/home/' + k, class: k === homeTab ? 'sub on' : 'sub', 'aria-current': k === homeTab ? 'page' : null }, l))) : null]));
   HEAD.head.classList.toggle('athome', !!homeTab);
+  navPillTo(pillFrom);
   put(HEAD.tabbar, TABBAR.map(([href, label, key, d]) => h('a', { href, ...here(key === 'me' && ['watchlist', 'group', 'taste'].includes(sec) ? sec : key) }, h('i', { class: 'tabicon', style: `--m:url(/static/tabs/${key}.png)`, 'aria-hidden': 'true' }), h('span', {}, label))));
   HEAD.user.classList.toggle('on', sec === 'me');   // My taste has its own place in the top bar
   HEAD.setMenu(false);
@@ -367,9 +594,13 @@ function shell(...content) {
     HEAD.head.classList.toggle('searching', !!q);
   }
   const main = h('main', {}, content);
-  if (HEAD.head.parentNode === $app) { while (HEAD.head.nextSibling) HEAD.head.nextSibling.remove(); $app.append(main, HEAD.tabbar); }
+  const inApp = HEAD.head.parentNode === $app;
+  const moved = pageMove(inApp ? $app.querySelector(':scope > main') : null, cur);   // takes the old page out as a ghost
+  if (inApp) { while (HEAD.head.nextSibling) HEAD.head.nextSibling.remove(); $app.append(main, HEAD.tabbar); }
   else $app.replaceChildren(HEAD.head, main, HEAD.tabbar);
   window.scrollTo(0, 0);
+  if (moved) moved(main);
+  else if (!inApp && !MOTION.calm) main.animate([{ transform: 'translateY(14px)', opacity: 0 }, { opacity: 1, offset: 0.4 }, { transform: 'none', opacity: 1 }], { duration: MOTION.dur, easing: MOTION.ease });   // into the app
   npPaint();   // the now-playing bar shows on every page except the remote
   return main;
 }
@@ -718,7 +949,9 @@ let MODAL_CLOSE = null;
 function openModal(node, onClose) {
   if (MODAL_CLOSE) closeModal();
   const prev = document.activeElement;
+  const fresh = $modal.hidden;
   put($modal, node); $modal.hidden = false;
+  if (fresh && !MOTION.calm) { popIn(node, 'center'); $modal.animate([{ opacity: 0 }, { opacity: 1 }], { duration: MOTION.pop, easing: 'ease-out' }); }   // the dialog grows in over a dimming page
   MODAL_CLOSE = () => { if (onClose) onClose(); if (prev && prev.isConnected && prev.focus) prev.focus(); };
 }
 function closeModal() {
@@ -815,13 +1048,21 @@ function heroBanner(items) {
     if (next.backdrop) new Image().src = IMG + 'w1280' + next.backdrop;
     if (held) startVid();
   };
-  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const still = MOTION.calm;
   const run = () => { clearInterval(timer); if (items.length < 2 || still) return;
     timer = setInterval(() => { if (!el.isConnected) return clearInterval(timer); if (!held && !document.hidden) show(at + 1); }, 8000); };
   put(dots, items.map((it, n) => h('button', { 'aria-label': `Show ${it.title}`, onclick: () => { show(n); run(); } })));
-  inner.addEventListener('mouseenter', () => { held = true; startVid(); });
-  el.addEventListener('mouseleave', () => { held = false; stopVid(); });
+  // The trailer plays only while the page is scrolled to the very top, and stops as soon as it is scrolled down.
+  // While it plays the banner stays on that pick. "View details" is still the way to the full player.
+  const atTop = () => scrollY <= 4;
+  let placed = false;   // the banner is made before it is put on the page: only once it has been there can it be gone
+  const onScroll = () => {
+    if (el.isConnected) placed = true; else if (placed) return removeEventListener('scroll', onScroll); else return;
+    const top = atTop(); if (top === held) return; held = top; if (top) startVid(); else stopVid(); };
+  addEventListener('scroll', onScroll, { passive: true });
   show(0); run();
+  // Once the page has been drawn (and any page movement is over), take the first reading.
+  setTimeout(() => { if (!el.isConnected) return; placed = true; held = atTop(); if (held) startVid(); }, 600);
   return el;
 }
 // Rows of posters: two arrows in the row's heading scroll it a screenful. They are added to every row by themselves.
@@ -841,8 +1082,30 @@ function rowArrows(head, strip) {
     const s = hd.nextElementSibling; if (s && s.classList.contains('strip')) rowArrows(hd, s); }); };
   new MutationObserver(() => { if (!queued) { queued = true; requestAnimationFrame(wire); } }).observe(document.body, { childList: true, subtree: true });
 })();
-// Resting the mouse on a poster in a row widens it, in place, to the shape of a film frame: the picture, fading into
-// the trailer playing silently, with the title and year on it. The poster's own buttons and rating stay where they are.
+// Bars of pills that can hold more than fits on a phone (Home's pages, the tabs inside a page): a finger swipes them
+// sideways (style.css, .hs), the edge where more is hidden fades out, and the chosen one is brought into view when the
+// page changes, by moving the bar only, never the page.
+(() => {
+  const SEL = '.tabs, .segmented';
+  let queued = false;
+  const edge = (b) => { const max = b.scrollWidth - b.clientWidth;
+    b.classList.toggle('more-l', max > 2 && b.scrollLeft > 2); b.classList.toggle('more-r', max > 2 && b.scrollLeft < max - 2); };
+  const show = (b, smooth) => {
+    const on = b.querySelector(':scope > .on, :scope > [aria-current="page"], :scope > [aria-selected="true"]');
+    if (!on || b.scrollWidth <= b.clientWidth + 2) return;
+    const r = on.getBoundingClientRect(), br = b.getBoundingClientRect();
+    const left = b.scrollLeft + (r.left - br.left) - (b.clientWidth - r.width) / 2;
+    b.scrollTo({ left: Math.max(0, left), behavior: smooth ? 'smooth' : 'instant' });
+  };
+  const tend = () => { queued = false; document.querySelectorAll(SEL).forEach((b) => {
+    if (!b._hs) { b._hs = true; b.classList.add('hs');
+      b.addEventListener('scroll', () => edge(b), { passive: true }); new ResizeObserver(() => edge(b)).observe(b);
+      b.addEventListener('click', () => setTimeout(() => show(b, true), 0)); show(b, false); }
+    edge(b); }); };
+  new MutationObserver(() => { if (!queued) { queued = true; requestAnimationFrame(tend); } }).observe(document.body, { childList: true, subtree: true });
+})();
+// Resting the mouse on a poster in a row grows it, over its neighbours, into the shape of a film frame: the picture,
+// then the trailer playing silently, with the title and year on it. The poster's own buttons and rating stay on it.
 // YouTube shows its own buttons for the first seconds of any video, and those must never be seen, so a trailer is
 // started hidden as early as possible: for the poster under the mouse and the one on either side of it. Moving along
 // a row then finds the next trailer already running. Touch screens have their own way in, further down.
@@ -854,7 +1117,79 @@ function rowArrows(head, strip) {
   const views = new Map();        // poster -> its hidden frame, with the trailer running in it
   let timer = null, settle = null, idle = null, from = null;
   const drop = (el) => { const w = views.get(el); if (!w) return; views.delete(el); w.dead = true; if (w.vid) w.vid.stop(); w.v.remove(); };
-  const tidy = (keep) => { for (const el of [...views.keys()]) if (!keep.includes(el) || !el.isConnected) drop(el); };
+  // A poster still growing or shrinking keeps its frame until it is back to a poster (the next tidy takes it).
+  const tidy = (keep) => { for (const el of [...views.keys()]) if ((!keep.includes(el) && !peeks.has(el)) || !el.isConnected) drop(el); };
+  // Opening and closing are one movement, run by one number per poster as on the title page (cineEnter): 0 is the
+  // poster, 1 the film frame. The frame grows out of the poster's own rectangle to the height of the poster and the
+  // shape of a film, by `a` to the left and `b` to the right, and the posters on either side are pushed aside by just
+  // as much, with transforms (pushRow), so nothing covers anything and the row's own layout never changes. The frame
+  // stays inside the row on screen: a poster at either end grows inwards and pushes the others the other way. The
+  // poster fades into the picture as it grows and the title comes in at the end (the stylesheet does both from --pk).
+  // Closing, or opening again half way, only changes where the number is heading, so nothing restarts or jumps; two
+  // posters can move at once (one closing while the next opens) and their pushes add up. Run regardless of the
+  // device's wish for less motion, as the trailers are (bgAllowed).
+  const PEEK_TAU = 62;            // ms; about 250 ms to settle, easing out
+  const peeks = new Map();        // poster -> { el, art, strip, p, target, raf, last, w0, a, b }
+  // Where a poster sits in its row without any push: its slot, which is what the mouse is measured against.
+  const rest = (c) => { const r = c.getBoundingClientRect(), t = c._tx || 0; return { left: r.left - t, right: r.right - t, top: r.top, bottom: r.bottom }; };
+  const pushRow = (strip) => {
+    const kids = [...strip.children], list = [];
+    for (const s of peeks.values()) if (s.strip === strip) list.push([s, kids.indexOf(s.el)]);
+    kids.forEach((c, i) => {
+      let t = 0;
+      for (const [s, j] of list) if (j >= 0 && i !== j) t += (i < j ? -s.a : s.b) * s.p;
+      if (Math.abs(t - (c._tx || 0)) < 0.01) return;
+      c._tx = t; c.style.transform = Math.abs(t) < 0.01 ? '' : `translateX(${t.toFixed(2)}px)`;
+    });
+  };
+  const peekPaint = (s) => {
+    const p = s.p, st = s.art.style;
+    st.width = (s.w0 + (s.a + s.b) * p).toFixed(2) + 'px';
+    st.transform = `translateX(${(-s.a * p).toFixed(2)}px)`;
+    st.setProperty('--pk', p.toFixed(4)); st.setProperty('--px', (s.a * p).toFixed(2) + 'px');
+    pushRow(s.strip);
+  };
+  const peekDone = (el, s) => {
+    cancelAnimationFrame(s.raf); peeks.delete(el); el.classList.remove('peek', 'wide');
+    ['width', 'transform', '--pk', '--px', '--w0', '--w1'].forEach((k) => s.art.style.removeProperty(k));
+    pushRow(s.strip);
+    if (!el.isConnected) drop(el);
+  };
+  const peekStep = (el, s) => (t) => {
+    s.raf = null;
+    const dt = Math.min(64, Math.max(1, t - s.last)); s.last = t;
+    const d = s.target - s.p;
+    s.p = Math.abs(d) < 0.002 ? s.target : s.p + d * (1 - Math.exp(-dt / PEEK_TAU));
+    peekPaint(s);
+    if (s.p !== s.target) s.raf = requestAnimationFrame(peekStep(el, s));
+    else if (!s.p) peekDone(el, s);
+  };
+  // `x`: where the mouse is. The frame is placed so that, once it has grown, the mouse is still on it.
+  const grow = (el, open, x = null) => {
+    let s = peeks.get(el);
+    if (!s) {
+      const art = el.querySelector('.art'), strip = el.parentNode;
+      if (!open || !art || !strip) return;
+      const r = rest(el), w0 = r.right - r.left, h = art.getBoundingClientRect().height, box = strip.getBoundingClientRect();
+      const g = parseFloat(getComputedStyle(strip).paddingLeft) || 0, lo = box.left + g, hi = box.right - g;
+      const ext = Math.max(0, Math.round(h * 16 / 9) - w0), m = 28;
+      let a = ext / 2;
+      if (x != null) { if (x < r.left - a + m) a = r.left + m - x; else if (x > r.right + (ext - a) - m) a = ext - (x - r.right + m); }
+      a = Math.max(0, Math.min(ext, a));
+      if (r.left - a < lo) a = Math.max(0, r.left - lo);
+      if (r.right + (ext - a) > hi) a = Math.min(ext, ext - Math.max(0, hi - r.right));
+      s = { el, art, strip, p: 0, target: 1, raf: null, last: 0, w0, a, b: ext - a };
+      peeks.set(el, s);
+      art.style.setProperty('--w0', w0 + 'px'); art.style.setProperty('--w1', (w0 + ext) + 'px');
+      peekPaint(s); el.classList.add('peek');
+    }
+    s.target = open ? 1 : 0;
+    el.classList.toggle('wide', !!open);
+    if (document.hidden) { s.p = s.target; peekPaint(s); if (!s.p) peekDone(el, s); return; }
+    if (!s.raf) { s.last = performance.now(); s.raf = requestAnimationFrame(peekStep(el, s)); }
+  };
+  // Where an open frame will be once everything has settled (its slot, grown by a and b).
+  const finalBox = (s) => { const r = rest(s.el); return { left: r.left - s.a, right: r.right + s.b, top: r.top, bottom: r.bottom }; };
   const warm = (el, wait = 0) => {
     const it = el._it, art = el.querySelector('.art');
     if (views.has(el) || !it || !art || el.dataset.plain) return;
@@ -905,33 +1240,75 @@ function rowArrows(head, strip) {
   }, 1200);
   const close = () => {
     clearTimeout(timer); timer = null;
-    if (from) { from.classList.remove('wide'); const w = views.get(from);
-      if (w) { w.v.classList.remove('in'); if (w.vid) w.vid.sound(false); if (w.vid && CFG.direct_trailers) { const v = w.vid; w.vid = null; setTimeout(() => v.stop(), 240); } } }
+    if (from) { grow(from, false); const w = views.get(from);     // shrinks back into the poster (grow above)
+      if (w) { w.v.classList.remove('in'); if (w.vid) w.vid.sound(false); if (w.vid && CFG.direct_trailers) { const v = w.vid; w.vid = null; setTimeout(() => v.stop(), 300); } } }
     from = null;
   };
-  const open = (el) => {
+  // The frame stays inside the row on screen, so the row is not scrolled to show it. `x`: where the mouse is.
+  const open = (el, x = null) => {
     if (!el.isConnected || document.querySelector('.strip.dragging')) return;
     close(); warm(el);
     const w = views.get(el); if (!w) return;
     if (touch && !heard && LOUD) setLoud(false);
     from = el; w.paint(); if (w.start) w.start(); if (w.vid) w.vid.sound(LOUD);
-    void w.v.offsetWidth; w.v.classList.add('in'); el.classList.add('wide');
-    setTimeout(() => { if (from === el) el.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' }); }, 280);
+    w.v.classList.add('in'); grow(el, true, x);
   };
-  document.addEventListener('mouseover', (e) => {
-    const art = e.target.closest && e.target.closest('.strip .card .art');
-    const el = art && art.parentNode;
-    if (touch || !el || !el._it || el.dataset.plain || el === from || e.buttons) return;
-    clearTimeout(idle); clearTimeout(settle); clearTimeout(timer);
+  addEventListener('resize', () => { if (from) close(); }, { passive: true });
+  // Which poster the mouse means. Posters move here (pushed aside, growing, shrinking), so this is never taken from
+  // the mouse entering or leaving them: it is worked out from where the mouse is.
+  // Nothing open: the poster whose slot (its place without any push) is under the mouse opens after a short rest.
+  // One open: the mouse anywhere on it, or on the place it is growing into, keeps it. Crossing its left or right edge
+  // onto the neighbour that is pushed there opens that neighbour at once, with no rest, while this one closes: the
+  // same movement hands over from one to the other, and the new frame is placed so the mouse is on it. Only a real
+  // move of the mouse can switch, never posters moving under a mouse at rest, and after a switch the mouse has to
+  // move on a few pixels before the next one. Sweeping across a row thus opens every poster on the way, in order.
+  // Leaving the row's height, or the row's end, closes it; the buttons on an open frame are on it, so stay usable.
+  const eligible = (c) => c && c.classList && c.classList.contains('card') && c._it && !c.dataset.plain;
+  const beside = (el, dir) => { let c = el; do { c = dir < 0 ? c.previousElementSibling : c.nextElementSibling; } while (c && !eligible(c)); return c; };
+  const slotAt = (strip, x, y) => { for (const c of strip.children) { if (!eligible(c)) continue; const r = rest(c);
+    if (x >= r.left && x < r.right && y >= r.top && y <= r.bottom) return c; } return null; };
+  const EDGE = 4, LOCK = 6;
+  let mx = -1, my = -1, heading = 0, over = null, aim = null, lockX = null, aimQueued = false, aimReal = false;
+  const intend = (el) => {
+    if (el === aim && (timer || !el)) return;
+    aim = el; clearTimeout(timer); clearTimeout(settle); timer = null;
+    if (!el) return;
     row = el.parentNode;
     settle = setTimeout(() => { if (!views.has(el)) { const k = inView(row, mouseX); if (!k.includes(el)) k[k.length - 1] = el; tidy(k); warm(el); } }, 60);
-    timer = setTimeout(() => open(el), 280);
-  });
-  document.addEventListener('mouseout', (e) => {
-    const el = e.target.closest && e.target.closest('.strip .card');
-    if (touch || !el || el.contains(e.relatedTarget)) return;
-    if (el === from) close(); else { clearTimeout(timer); clearTimeout(settle); timer = null; }
-  });
+    timer = setTimeout(() => { timer = null; if (aim === el && !from) open(el, mx); }, peeks.has(el) ? 40 : 280);   // back onto one still shrinking: it turns round at once
+  };
+  const decide = () => {
+    const real = aimReal; aimQueued = aimReal = false;
+    if (mx < 0 || document.querySelector('.strip.dragging')) return;
+    if (from) {
+      const s = peeks.get(from);
+      if (!s || !from.isConnected) close();
+      else {
+        const v = s.art.getBoundingClientRect(), f = finalBox(s);
+        if (my >= v.top - EDGE && my <= v.bottom + EDGE) {
+          const left = Math.min(v.left, f.left), right = Math.max(v.right, f.right);
+          if (mx >= left - EDGE && mx <= right + EDGE) { aim = from; return; }
+          const dir = mx < left ? -1 : 1;
+          // Only on a real move, in the direction the mouse is going, and not until it has moved on after a switch.
+          if (!real || dir !== heading || (lockX != null && Math.abs(mx - lockX) < LOCK)) return;
+          const n = beside(from, dir);
+          if (n) { lockX = mx; clearTimeout(timer); timer = null; aim = n; row = n.parentNode; open(n, mx); return; }
+        }
+        close();
+      }
+    }
+    lockX = null;
+    const strip = over && over.closest && over.closest('.strip');
+    intend(strip ? slotAt(strip, mx, my) : null);
+  };
+  const reaim = (real) => { if (real) aimReal = true; if (!aimQueued) { aimQueued = true; requestAnimationFrame(decide); } };
+  if (!touch) {
+    document.addEventListener('mousemove', (e) => { if (e.buttons) return;
+      if (mx >= 0 && e.clientX !== mx) heading = e.clientX < mx ? -1 : 1;
+      mx = e.clientX; my = e.clientY; over = e.target; reaim(true); }, { passive: true });
+    window.addEventListener('scroll', () => { if (mx >= 0) reaim(false); }, { passive: true, capture: true });
+    document.addEventListener('mouseout', (e) => { if (e.relatedTarget) return; mx = -1; over = null; close(); intend(null); });   // left the window
+  }
   window.addEventListener('hashchange', () => {
     const w = from && views.get(from);
     if (w && w.vid && location.hash === `#/title/${from._it.type}/${from._it.id}` && handOff(w.vid)) w.vid = null;   // it plays on, on the title page
@@ -1223,7 +1600,9 @@ function playTrailer(key, title, onClose) {
     CINE.nudge(-d / 700); clearTimeout(calm); calm = setTimeout(() => { if (CINE.settle) CINE.settle(d < 0 ? 1 : -1); }, 150);
   }, { passive: false });
   // A finger: the same, by how far it has moved.
-  addEventListener('touchstart', (e) => { ty = e.touches.length === 1 && !onBar(e) && (CINE.exit || scrollY <= 0) ? e.touches[0].clientY : null; acc = 0; }, { passive: true });
+  // A finger on a bar or row that scrolls sideways (.hs, .strip) is moving that, never the player.
+  const sideways = (e) => e.target && e.target.closest && e.target.closest('.hs, .strip');
+  addEventListener('touchstart', (e) => { ty = e.touches.length === 1 && !onBar(e) && !(sideways(e) && !CINE.exit) && (CINE.exit || scrollY <= 0) ? e.touches[0].clientY : null; acc = 0; }, { passive: true });
   addEventListener('touchmove', (e) => {
     if (ty == null) return;
     const y = e.touches[0].clientY, dy = y - ty;
@@ -1504,7 +1883,7 @@ async function viewTitle(type, id) {
       x.activity.length ? h('ul', { class: 'activity' },
         x.activity.map((a) => h('li', {}, h('b', {}, label[a.source] || a.source), a.detail ? h('span', {}, a.detail) : null, h('time', {}, day(a.ts)))))
         : null)),
-    x.cast.length ? h('section', { class: 'row' }, h('div', { class: 'rowhead' }, h('h2', {}, 'Cast')),
+    x.cast.length ? h('section', { class: 'row' }, h('div', { class: 'rowhead' }, h('h2', {}, x.cast.some((p) => p.crew) ? 'Cast and crew' : 'Cast')),
       h('div', { class: 'strip' }, x.cast.map((p) => h('a', { class: 'person', href: `#/person/${p.id}` },
         p.photo ? h('img', { src: IMG + 'w185' + p.photo, alt: '', loading: 'lazy' }) : h('div', { class: 'nophoto' }, p.name[0]),
         h('div', { class: 'name' }, p.name), h('div', { class: 'sub' }, p.role))))) : null,
@@ -2245,7 +2624,7 @@ async function viewGroup(id) {
   const title = h('h1', { class: 'pagetitle' }, party.name);
   const manage = h('div', { class: 'partymanage', id: 'party-manage', hidden: true });
   const manageBtn = h('button', { type: 'button', class: 'ghost disclose', 'aria-expanded': 'false', 'aria-controls': 'party-manage', onclick: () => {
-    manage.hidden = !manage.hidden; manageBtn.setAttribute('aria-expanded', String(!manage.hidden)); if (!manage.hidden) paintManage(); } }, 'Manage', icon(IC.chevron));
+    manage.hidden = !manage.hidden; manageBtn.setAttribute('aria-expanded', String(!manage.hidden)); if (!manage.hidden) { paintManage(); unfold(manage); } } }, 'Manage', icon(IC.chevron));
 
   // The lobby: one place per seat. A person's seat says whether they are watching tonight; an empty one is for inviting someone.
   const seats = h('div', { class: 'seats', role: 'list', 'aria-label': 'Seats' });
@@ -2369,7 +2748,7 @@ async function viewGroup(id) {
   const moodLive = !!(party.mood && typeof party.mood === 'object');
   const moodBox = h('div', { class: 'partymood', id: 'party-moods', hidden: true });
   const moodBtn = h('button', { type: 'button', class: 'ghost disclose', 'aria-expanded': 'false', 'aria-controls': 'party-moods', onclick: () => {
-    moodBox.hidden = !moodBox.hidden; moodBtn.setAttribute('aria-expanded', String(!moodBox.hidden)); } });
+    moodBox.hidden = !moodBox.hidden; moodBtn.setAttribute('aria-expanded', String(!moodBox.hidden)); unfold(moodBox); } });
   const meOf = () => party.members.find((m) => m.me) || {};
   const moodMode = () => (party.mood && party.mood.mode === 'each' ? 'each' : 'host');
   const moodsOf = (mid) => { const e = ((party.mood && party.mood.moods) || []).find((x) => x && x.id === mid); return e && Array.isArray(e.moods) ? e.moods : []; };
@@ -2486,7 +2865,7 @@ async function viewGroup(id) {
   // On Your say: the same picker, so a guest can set their mood without opening Picks; in host mode only the line about the host.
   const sayMoodBox = moodLive ? h('div', { class: 'partymood', id: 'party-saymood', hidden: true }) : null;
   const sayMoodBtn = moodLive ? h('button', { type: 'button', class: 'ghost disclose', 'aria-expanded': 'false', 'aria-controls': 'party-saymood', onclick: () => {
-    sayMoodBox.hidden = !sayMoodBox.hidden; sayMoodBtn.setAttribute('aria-expanded', String(!sayMoodBox.hidden)); } }) : null;
+    sayMoodBox.hidden = !sayMoodBox.hidden; sayMoodBtn.setAttribute('aria-expanded', String(!sayMoodBox.hidden)); unfold(sayMoodBox); } }) : null;
   const sayMoodRO = moodLive ? h('div', {}) : null;
   const sayMood = moodLive ? h('div', { class: 'partymoods partysaymood' }, sayMoodRO, sayMoodBtn, sayMoodBox) : null;
   if (moodLive) panels.push({ where: 'say', box: sayMoodBox, picker: null });
@@ -2518,7 +2897,7 @@ async function viewGroup(id) {
   // Removed from this party: every title someone said "Not for this party" to, and by whom. Only the person who removed one can put it back.
   const vetoBox = h('div', { class: 'partyvetoes', id: 'party-vetoes', hidden: true });
   const vetoBtn = h('button', { type: 'button', class: 'ghost disclose', 'aria-expanded': 'false', 'aria-controls': 'party-vetoes', onclick: () => {
-    vetoBox.hidden = !vetoBox.hidden; vetoBtn.setAttribute('aria-expanded', String(!vetoBox.hidden)); } }, 'Removed from this party', icon(IC.chevron));
+    vetoBox.hidden = !vetoBox.hidden; vetoBtn.setAttribute('aria-expanded', String(!vetoBox.hidden)); unfold(vetoBox); } }, 'Removed from this party', icon(IC.chevron));
   let tseq = 0;
   const loadVetoes = async () => {
     const mine = ++tseq;
@@ -2674,7 +3053,7 @@ async function viewGroup(id) {
   const votesBox = h('div', { class: 'partyvotes', id: 'party-votes', hidden: true });
   let voteCount = (party.members.find((m) => m.me) || {}).votes;
   const votesBtn = h('button', { type: 'button', class: 'ghost disclose', 'aria-expanded': 'false', 'aria-controls': 'party-votes', onclick: () => {
-    votesBox.hidden = !votesBox.hidden; votesBtn.setAttribute('aria-expanded', String(!votesBox.hidden)); if (!votesBox.hidden) loadVotes(); } });
+    votesBox.hidden = !votesBox.hidden; votesBtn.setAttribute('aria-expanded', String(!votesBox.hidden)); if (!votesBox.hidden) { loadVotes(); unfold(votesBox); } } });
   const paintCount = () => put(votesBtn, typeof voteCount === 'number' ? `Your votes (${voteCount})` : 'Your votes', icon(IC.chevron));
   const setCount = (n) => {
     if (typeof n !== 'number' || n < 0) return;
@@ -2797,9 +3176,11 @@ async function viewGroup(id) {
     e.preventDefault(); showTab(TABS[(to + TABS.length) % TABS.length][0], true);
   });
   const showTab = (key, focus) => {
+    const was = TABS.findIndex(([k]) => k === st.tab), now = TABS.findIndex(([k]) => k === key);
     st.tab = key;
     TABS.forEach(([k, , panel], i) => { const t = tabs.children[i], on = k === key;
       t.classList.toggle('on', on); t.setAttribute('aria-selected', String(on)); t.tabIndex = on ? 0 : -1; panel.hidden = !on; });
+    if (was >= 0 && was !== now) panelIn(TABS[now][2], now > was ? 1 : -1);   // in from the side its tab is on
     if (focus) tabs.children[TABS.findIndex(([k]) => k === key)].focus();
     if (key === 'picks' && picksStale) load();
     if (key === 'say' && sayStale) loadBallot();
@@ -2923,6 +3304,77 @@ async function viewGroup(id) {
 
 const _normTitle = (s) => (s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
+// ------------------------------------------------------------------ back up and restore
+// One file with the person's own answers, watchlist, parts and languages, in the same format as the browser
+// extension's backups, so either can load the other's. Restoring only adds: nothing here is removed or sent to Remux.
+// Everything read from a file is shown as text only.
+const BACKUP_MAX = 8 * 1024 * 1024;
+const BACKUP_SKIPS = [
+  ['damaged', (n) => `${n.toLocaleString()} damaged ${n === 1 ? 'entry was' : 'entries were'} left out`],
+  ['unseen', (n) => `${n.toLocaleString()} "Haven't seen" ${n === 1 ? 'answer' : 'answers'}: SwiftRecs keeps no record of those`],
+  ['older', (n) => `${n.toLocaleString()} where your own answer here is newer, so yours is kept`],
+  ['same', (n) => `${n.toLocaleString()} already here`],
+  ['from_remux', (n) => `${n.toLocaleString()} from your Remux history, which SwiftRecs reads from Remux itself`],
+  ['not_answered', (n) => `${n.toLocaleString()} ${n === 1 ? 'title' : 'titles'} only watched, not rated`],
+  ['tvs', (n) => `${n.toLocaleString()} ${n === 1 ? 'TV' : 'TVs'}: set TVs up on the TVs page`],
+  ['settings', () => 'Your languages here are kept'],
+  ['unknown', (n) => `${n.toLocaleString()} ${n === 1 ? 'part or language' : 'parts or languages'} SwiftRecs does not have`],
+];
+const backupSkips = (skipped = {}) => BACKUP_SKIPS.filter(([k]) => skipped[k] > 0).map(([k, say]) => say(skipped[k]));
+// "212 ratings (180 new)" for each kind the file has. upd: also say how many would be (or were) updated.
+function backupCounts(counts, added = {}, updated = {}) {
+  const kinds = [['ratings', 'rating', 'ratings'], ['watchlist', 'watchlist title', 'watchlist titles'], ['aspects', 'part singled out', 'parts singled out'],
+    ['viewings', 'logged viewing', 'logged viewings'], ['signals', 'history entry', 'history entries']];
+  const out = kinds.filter(([k]) => counts[k] > 0).map(([k, one, many]) => {
+    const n = counts[k], a = added[k] || 0, u = updated[k] || 0;
+    return `${n.toLocaleString()} ${n === 1 ? one : many} (${a.toLocaleString()} new${u ? `, ${u.toLocaleString()} updated` : ''})`;
+  });
+  if (counts.settings) out.push(added.settings ? 'your languages' : 'languages');
+  return out.join(', ');
+}
+function backupCard(onDone) {
+  const area = h('div', { class: 'backupsum', 'aria-live': 'polite' });
+  const file = h('input', { type: 'file', accept: '.json,application/json', class: 'filepick', id: 'backup-file' });
+  const fail = (msg) => put(area, h('p', { class: 'err', role: 'alert' }, msg));
+  const preview = async (text) => {
+    put(area, spinner());
+    let r;
+    try { r = await api('/api/backup/preview', { text }); } catch (ex) { return fail(ex.message); }
+    const from = r.from || {};
+    const made = from.created ? `, made ${day(from.created)}` : '';
+    const what = [from.app || 'an unnamed app', from.appVersion].filter(Boolean).join(' ');
+    const fresh = Object.values(r.new || {}).some((n) => n > 0) || Object.values(r.updated || {}).some((n) => n > 0);
+    const skips = backupSkips(r.skipped);
+    const box = h('div', { class: 'actions', style: 'margin-top:10px' });
+    if (fresh) box.append(h('button', { type: 'button', class: 'primary', onclick: () => askInline(box, 'Add these to your profile? Nothing here is removed.', 'Import', async () => {
+      const res = await api('/api/backup/import', { text, confirm: true });
+      const added = Object.values(res.added || {}).reduce((a, b) => a + b, 0), upd = Object.values(res.updated || {}).reduce((a, b) => a + b, 0);
+      toast(`Imported ${added.toLocaleString()} new and ${upd.toLocaleString()} updated. Your picks will rebuild.`, 6000);
+      file.value = '';
+      put(area, h('p', {}, h('b', {}, 'Imported. '), backupCounts(r.counts, res.added, res.updated) + '.'),
+        backupSkips(res.skipped).length ? h('ul', {}, backupSkips(res.skipped).map((s) => h('li', {}, s))) : null);
+      if (onDone) await onDone();
+    }) }, 'Import'));
+    box.append(h('button', { type: 'button', class: 'ghost', onclick: () => { file.value = ''; put(area); file.focus(); } }, fresh ? 'Cancel' : 'Close'));
+    put(area, h('p', {}, h('b', {}, `From ${what}${made}: `), backupCounts(r.counts, r.new, r.updated) + '.'),
+      fresh ? null : h('p', { class: 'dim' }, 'Everything in this file is already here.'),
+      skips.length ? h('ul', { 'aria-label': 'Left out' }, skips.map((s) => h('li', {}, s))) : null, box);
+    box.querySelector('button')?.focus();
+  };
+  file.onchange = async () => {
+    const f = file.files[0];
+    if (!f) return;
+    if (f.size > BACKUP_MAX) return fail('This file is too large to be a backup (over 8 MB).');
+    let text;
+    try { text = await f.text(); } catch { return fail('The file could not be read.'); }
+    preview(text);
+  };
+  return h('section', { class: 'statcard narrow' }, h('header', {}, h('h3', {}, 'Back up and restore')),
+    h('p', { class: 'hint' }, 'Works with the SwiftRecs browser extension too. Importing only adds to what is here; nothing is removed, and nothing is sent to Remux.'),
+    h('div', { class: 'actions', style: 'margin-top:10px' }, h('a', { class: 'pillbtn', href: '/api/backup', download: '' }, 'Download backup')),
+    h('label', { for: 'backup-file', class: 'hint', style: 'display:block;margin-top:14px' }, 'Restore from a file'), file, area);
+}
+
 // ------------------------------------------------------------------ imported from the server
 async function viewImport(onboarding = false, preloaded = null) {
   let main, bar = null;
@@ -2985,6 +3437,7 @@ async function viewImport(onboarding = false, preloaded = null) {
   const nfBox = h('section', { class: 'statcard narrow' }, h('header', {}, h('h3', {}, 'Import from Netflix')),
     h('p', { class: 'hint' }, 'On netflix.com open Account, choose your profile, then Viewing activity, and press "Download all" at the bottom. Choose that file here. Titles are matched by name and you review them before anything is saved.'),
     h('label', { class: 'sr', for: 'nf-file' }, 'Netflix viewing history file'), Object.assign(nfFile, { id: 'nf-file' }), nfArea);
+  const bkBox = backupCard(async () => { d = await api('/api/import'); draw(); });
   const draw = () => {
     paintTabs(); paintGrid();
     main.replaceChildren(h('div', { class: onboarding ? '' : 'pad' },
@@ -3002,6 +3455,7 @@ async function viewImport(onboarding = false, preloaded = null) {
       d.groups.find((g) => g.id === 'netflix')?.items.length ? h('div', { class: 'actions', style: 'margin-top:10px' }, h('button', { class: 'ghost', onclick: async () => {
         if (!await confirmBox('Remove everything imported from Netflix?', 'Those titles stop counting as watched. Ratings you gave them yourself are kept.', 'Remove')) return;
         const r = await api('/api/import/netflix/remove', {}); toast(`Removed ${r.removed} Netflix titles`); d = await api('/api/import'); draw(); } }, 'Remove my Netflix import')) : null,
+      bkBox,
       tabs, grid,
       d.synced_at ? h('p', { class: 'hint', style: 'margin-top:18px' }, `Last read from your server on ${dayTime(d.synced_at)}.`) : null));
   };
@@ -3049,6 +3503,7 @@ async function viewPreferences() {
       h('div', { class: 'actions' }, h('button', { onclick: () => go('#/taste/rate') }, 'Rate more titles'), h('button', { onclick: () => go('#/taste/history') }, 'Rate from my history'),
         h('button', { onclick: () => go('#/taste') }, 'See my taste'))),
     lookCard(false),
+    motionCard(),
     ratingsCard(false),
     catalogCard(),
     h('div', { class: 'savebar' }, status, save)));
@@ -3079,6 +3534,17 @@ function lookCard(forAll) {
   draw();
   return cardBox('Look', forAll ? 'The look everyone gets unless they choose their own under Preferences. Minimal puts the artwork first: taller pictures, a floating menu, fewer lines and boxes.'
     : 'Classic is the look SwiftRecs has always had. Minimal puts the artwork first: taller pictures, a floating menu, fewer lines and boxes.', body);
+}
+// Animations, on this device. The device's own setting is not followed, so this switch is the only one.
+function motionCard() {
+  const box = h('input', { type: 'checkbox' }); box.checked = !MOTION.calm;
+  box.onchange = () => {
+    try { if (box.checked) localStorage.removeItem('swiftrecs_motion'); else localStorage.setItem('swiftrecs_motion', 'off'); } catch {}
+    MOTION.calm = !box.checked; document.documentElement.classList.toggle('motion-off', MOTION.calm);
+    toast(box.checked ? 'Animations are on' : 'Animations are off');
+  };
+  return cardBox('Animations', 'Pages slide, posters grow into their pages and previews open with a movement. This is kept for this device only, and does not follow the "reduce motion" setting of the device itself.',
+    switchEl(box, 'Animations', 'Off keeps short fades only. Trailers still play.'));
 }
 function ratingsCard(forAll) {
   const body = h('div', {});

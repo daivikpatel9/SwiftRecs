@@ -20,7 +20,14 @@
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/person.jpg</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/title.jpg</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/your-stuff.jpg</Screenshot>
-  <Changes>### 0.7.1
+  <Changes>### 0.8.0
+- Pages slide from one to the next, the top bar mark slides with them, profile pages open over the page beneath
+- Hover previews grow in place and push their neighbours aside
+- Animations switch under Preferences (the device's reduce motion setting is no longer followed)
+- Backups compatible with the Picks extension: export and import under Imported titles
+- Cast and crew on title pages; the Home banner trailer plays only at the top of the page
+
+### 0.7.1
 - Pulling a title page into its trailer is one movement that follows your scroll, both ways
 - Fixed: the page scrolling under the trailer on the way out, and the lost soft edge afterwards
 

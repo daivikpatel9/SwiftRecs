@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 
 import httpx
 
-from . import addon, audio, config, db, engine, extras, importers, party, remux, settings, sync, tmdb, trailers, tv
+from . import addon, audio, backup, config, db, engine, extras, importers, party, remux, settings, sync, tmdb, trailers, tv
 
 STATIC = Path(__file__).parent / "static"
 COOKIE = "swiftrecs_session"
@@ -445,6 +445,7 @@ async def health():
 
 app.include_router(extras.router)
 app.include_router(importers.router)
+app.include_router(backup.router)
 app.include_router(tv.router)
 app.include_router(addon.router)
 app.include_router(trailers.router)

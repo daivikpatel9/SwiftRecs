@@ -628,8 +628,7 @@ async def title_extra(media_type: str, tmdb_id: int, me=Depends(current)):
             first = [tmdb.compact(x, "movie") for x in ndets if x.get("id")]
             have = {x["id"] for x in first}
             similar = first + [x for x in similar if not (x["type"] == "movie" and x["id"] in have)]
-    cast = [{"id": p["id"], "name": p["name"], "role": p.get("character") or "", "photo": p.get("profile_path")}
-            for p in ((d.get("credits") or {}).get("cast") or [])[:14]]
+    cast = cast_and_crew(d)
     mine = [{"source": r["source"], "weight": r["weight"], "detail": r["detail"], "ts": r["ts"]} for r in db.q(
         "SELECT source, weight, detail, ts FROM signals WHERE user_id=? AND media_type=? AND tmdb_id=? ORDER BY ts DESC",
         (me["user_id"], media_type, tmdb_id))]
@@ -731,6 +730,43 @@ async def filter_titles(body: dict = Body(...), me=Depends(current)):
 
 
 # ---------------------------------------------------------------- history + stats
+CREW_FIRST = ("Director", "Creator")
+CREW_REST = ("Screenplay", "Writer", "Story", "Novel", "Director of Photography", "Original Music Composer", "Editor", "Producer")
+
+
+def cast_and_crew(d, actors=14):
+    """The people on a title page, in one strip: who directed (or created) it, then the cast, then the other people
+    who shaped it (writing, camera, music, editing, producing). A person with several jobs appears once, all named."""
+    cr = d.get("credits") or {}
+    jobs, people = {}, {}
+    for p in [{**c, "job": "Creator"} for c in d.get("created_by") or []] + list(cr.get("crew") or []):
+        if p.get("id") and p.get("job") in CREW_FIRST + CREW_REST:
+            people.setdefault(p["id"], p)
+            if p["job"] not in jobs.setdefault(p["id"], []):
+                jobs[p["id"]].append(p["job"])
+    def one(pid, role):
+        p = people[pid]
+        return {"id": pid, "name": p.get("name") or "", "role": role, "photo": p.get("profile_path"), "crew": True}
+    order = lambda js: min((CREW_FIRST + CREW_REST).index(j) for j in js)
+    for js in jobs.values():
+        js.sort(key=(CREW_FIRST + CREW_REST).index)
+    lead = [pid for pid in sorted(jobs, key=lambda i: order(jobs[i])) if set(jobs[pid]) & set(CREW_FIRST)]
+    cast = [{"id": p["id"], "name": p["name"], "role": p.get("character") or "", "photo": p.get("profile_path")}
+            for p in (cr.get("cast") or [])[:actors] if p.get("id")]
+    acting = {p["id"] for p in cast}
+    # Someone who directs and acts in it (or writes and directs) is shown once, at the front, with every job.
+    out = [one(pid, ", ".join(jobs[pid])) for pid in lead[:3]]
+    lead_ids = {p["id"] for p in out}
+    out += [p for p in cast if p["id"] not in lead_ids]
+    rest, per_job = [], {}
+    for pid in sorted((i for i in jobs if i not in lead_ids and i not in acting), key=lambda i: order(jobs[i])):
+        j = jobs[pid][0]
+        if per_job.get(j, 0) < 2 and len(rest) < 8:
+            per_job[j] = per_job.get(j, 0) + 1
+            rest.append(one(pid, ", ".join(jobs[pid])))
+    return [p for p in out + rest if p["name"]]
+
+
 SOURCE_LABEL = {"watch": "Watched in Remux", "favorite": "Favourite in Remux", "favorite_unseen": "Favourite in Remux",
                 "watchlist": "Remux watchlist", "want": "Your watchlist", "netflix": "Watched on Netflix",
                 "progress": "In progress", "abandon": "Stopped early", "rating": "Rated in Remux", "rewatch": "Rewatched",

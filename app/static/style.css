@@ -52,6 +52,12 @@ input[type=search]::-webkit-search-cancel-button { -webkit-appearance: none; app
 .filepick { display: block; margin-top: 10px; color: var(--dim); font-size: 14px; border-radius: 999px; }
 .filepick::file-selector-button { font: inherit; font-weight: 550; color: var(--text); min-height: 40px; padding: 9px 18px; margin-right: 12px; border-radius: 999px; border: 1px solid #2c2c2c; background: linear-gradient(180deg, #1f1f1f, #171717); cursor: pointer; }
 .filepick:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* a link that downloads a file, drawn as a pill button (Back up and restore) */
+a.pillbtn { display: inline-flex; align-items: center; min-height: 40px; padding: 9px 18px; border-radius: 999px; border: 1px solid #2c2c2c;
+  background: linear-gradient(180deg, #1f1f1f, #171717); color: var(--text); font-weight: 550; text-decoration: none; white-space: nowrap; }
+a.pillbtn:hover { background: linear-gradient(180deg, #2a2a2a, #1f1f1f); border-color: #3d3d3d; }
+a.pillbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.backupsum { margin-top: 14px; overflow-wrap: anywhere; } .backupsum ul { margin: 6px 0 0; padding-left: 18px; color: var(--dim); font-size: 14px; }
 
 /* top bar */
 header.top { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 22px; height: 58px; padding: 0 var(--gutter);
@@ -431,7 +437,17 @@ i.l1 { background: #4a1418 !important; } i.l2 { background: #7d1a20 !important; 
 .toast button { background: #111; color: #fff; border-color: #111; padding: 4px 12px; font-size: 13px; }
 .spinner { width: 28px; height: 28px; margin: 56px auto; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; grid-column: 1 / -1; }
 @keyframes spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; } .spinner { animation-duration: 2s; } .logo em, .kicker { animation: none; } }
+/* Animations switched off under Preferences (the device's own setting is not followed). */
+html.motion-off * { transition: none !important; } html.motion-off .spinner { animation-duration: 2s; } html.motion-off :is(.logo em, .kicker) { animation: none; }
+/* Motion (app.js, MOTION_SETS): the page leaving, held where it was for a moment while the new one moves in, and a
+   poster growing into the picture at the top of its title page. --m-ease, --m-dur and --m-pop are set from app.js. */
+.pageghost { position: fixed; inset: 0; z-index: 1; overflow: hidden; pointer-events: none; contain: strict; }
+.pageghost > main { will-change: transform, opacity; }
+.expandclone { position: fixed; z-index: 9; overflow: hidden; pointer-events: none; background: #111; will-change: left, top, width, height; }
+.expandclone > i { position: absolute; inset: 0; background: center / cover no-repeat; }
+/* A press: everything tappable gives a little under the finger, and comes back as it lets go. */
+:where(button, .chip, .tabs a, .segmented a, .tabbar a, header.top nav a, .side a, .listlink):active:not(:disabled) { transform: scale(.97); }
+:where(button, .chip, .tabs a, .segmented a, .tabbar a, header.top nav a, .side a, .listlink) { transition-property: background-color, border-color, color, box-shadow, opacity, transform; transition-duration: .15s; transition-timing-function: var(--m-ease, ease-out); }
 
 /* ================= phone layout and home-screen app ================= */
 .tabbar, .mobileonly { display: none; }
@@ -510,6 +526,17 @@ i.l1 { background: #4a1418 !important; } i.l2 { background: #7d1a20 !important; 
 .tabbar a.on .tabicon { color: var(--accent); }
 /* Small phones: the top bar shows the icon alone so the search box keeps its room. */
 @media (max-width: 520px) { header.top .logo { font-size: 0; } header.top .logo .wordmark { display: none; } header.top .logo .mark { height: 34px; width: 34px; margin-right: 0; } }
+/* Bars of pills that hold more than fits (Home's pages, tabs inside a page; .hs is added in app.js): a finger swipes
+   them sideways, the page never moves with them, and the edge where more is hidden fades out. Wide screens are left
+   as they were. Vertical swipes that start on a bar still scroll the page (pan-y), so the bar never traps the thumb. */
+@media (max-width: 900px) {
+  .hs { max-width: 100%; overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; scrollbar-width: none; touch-action: pan-x pan-y; }
+  .hs::-webkit-scrollbar { display: none; }
+  .hs > * { flex: 0 0 auto; white-space: nowrap; }
+  .hs.more-r { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 32px), transparent); }
+  .hs.more-l { -webkit-mask-image: linear-gradient(90deg, transparent, #000 32px); mask-image: linear-gradient(90deg, transparent, #000 32px); }
+  .hs.more-l.more-r { -webkit-mask-image: linear-gradient(90deg, transparent, #000 32px, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(90deg, transparent, #000 32px, #000 calc(100% - 32px), transparent); }
+}
 
 /* ================= connected TVs, now playing and the remote ================= */
 /* TVs page */
@@ -640,20 +667,31 @@ body.hasnp .savebar { bottom: 90px; }
 .rownav button:hover:not(:disabled) { color: #fff; background: var(--accent); } .rownav button:disabled { opacity: .25; }
 @media (hover: none) { .rownav { display: none; } }
 @media (hover: hover) and (pointer: fine) { .strip .card:not([data-plain]) > :is(.name, .sub) { display: none; } }
-/* A poster the mouse rests on widens in place to a film frame (see app.js). Rows keep one height while it does. */
+/* A poster the mouse rests on grows into a film frame (grow in app.js): the poster's .art is widened and moved from
+   script, one number (--pk, 0 the poster, 1 the frame) setting everything below, and its neighbours are pushed aside
+   with transforms set from the same number. The cards keep their layout size, so the row's width and scroll do not
+   change. No CSS transitions take part, so nothing here is cut short by the reduced-motion rule. */
 .strip { --pw: clamp(136px, 14.3vw, 185px); }
 .strip > * { flex-basis: var(--pw); width: var(--pw); }
-.strip > .card { transition: flex-basis .26s cubic-bezier(.2,.8,.2,1), width .26s cubic-bezier(.2,.8,.2,1); }
 .strip > .card > .art { aspect-ratio: auto; height: calc(var(--pw) * 1.5); }
-.strip > .card.wide { flex-basis: calc(var(--pw) * 2.6667); width: calc(var(--pw) * 2.6667); }
+.strip > .card.peek > .art { z-index: 2; max-width: none; will-change: transform, width; transition: box-shadow .2s !important; }
+.strip > .card.peek.wide > .art { z-index: 3; }          /* the one opening lies over one still closing */
 .card.wide .art { box-shadow: 0 0 0 2px var(--accent), 0 10px 28px rgba(216,30,40,.22); }
 .wideview { position: absolute; inset: 0; background: #151515 center / cover no-repeat; opacity: 0; transition: opacity .22s ease; }
-.wideview.in { opacity: 1; }
+.wideview.in, .card.peek .wideview { opacity: 1; }
+.card.peek .wideview { transition: none !important; }
+/* The poster stays where it was while the frame grows round it, and fades into the picture on the way. */
+.card.peek .art > :is(img, .noart) { position: absolute; z-index: 1; top: 0; left: var(--px, 0px); width: var(--w0); height: 100%; border-radius: inherit;
+  opacity: calc(1 - var(--pk, 0) * 1.7); transition: none !important; }
+/* The title and the sound button come up at the end, laid out at the frame's final width so they do not reflow. */
+.card.peek .wideview .cap { right: auto; width: var(--w1); }
+.card.peek .wideview :is(.cap, .snd) { opacity: clamp(0, calc((var(--pk, 0) - .55) * 2.4), 1); transform: translateY(calc((1 - var(--pk, 0)) * 10px)); transition: none !important; }
+.strip > .card { transition: none; }      /* pushed aside from script every frame (pushRow in app.js) */
 .wideview .cap { position: absolute; left: 0; right: 0; bottom: 0; z-index: 1; display: grid; gap: 3px; padding: 40px 12px 34px; background: linear-gradient(0deg, rgba(10,10,10,.92), rgba(10,10,10,0)); pointer-events: none; }
 .wideview .cap b { font-size: 16px; font-weight: 650; color: #fff; line-height: 1.2; text-shadow: 0 1px 8px rgba(0,0,0,.8); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wideview .cap b.logoh img { display: block; max-width: 50%; max-height: 52px; object-fit: contain; object-position: left bottom; filter: drop-shadow(0 2px 8px rgba(0,0,0,.7)); }
 .wideview .cap span { font-size: 12.5px; color: #d0d0d0; }
-.card.wide .art > :is(.rate, .badge, .quick, .prog) { z-index: 2; } .card.wide .quick { opacity: 1; }
+.card.peek .art > :is(.rate, .badge, .quick, .prog) { z-index: 2; } .card.wide .quick { opacity: 1; }
 @media (max-width: 760px) { .strip { --pw: 31vw; } }
 /* The big pictures (Home banner, top of a title page) melt into the page: the picture itself fades out towards its
    lower edge, so there is no line where it ends whatever is behind it. */
@@ -908,7 +946,7 @@ header.top.searching .searchbtn { display: none; }
 @media (max-width: 1279px) { header.top.searching .search { flex: 1; width: auto; } }
 @media (max-width: 900px) { header.top .searchbtn { display: grid; margin-left: auto; } header.top.searching .searchbtn { display: none; } }
 html[data-look="minimal"] header.top .searchbtn { width: 38px; height: 38px; border-radius: 50%; background: rgba(46,46,46,.5); border: 1px solid rgba(255,255,255,.09); backdrop-filter: blur(22px) saturate(1.5); }
-@media (prefers-reduced-motion: reduce) { header.top.searching .search { animation: none; } }
+html.motion-off header.top.searching .search { animation: none; }
 
 /* One bar, not two: on a wide screen the Minimal look shows Home's own pages inside the top bar, after "Home".
    From 1600px only: with Group watch in the bar, Home's five pages need about 1480px plus the person's name. */
@@ -1205,3 +1243,12 @@ html[data-look="minimal"] .fitpop { background: rgba(30,30,32,.9); border-color:
   .partyjoin { margin-top: 18px; }
 }
 .seat:has(.seatx) { padding-right: 46px; }
+
+/* The mark of the current page in the top bar: one piece that slides from link to link (app.js, navPillTo). */
+header.top nav { position: relative; }
+header.top nav > .navpill { position: absolute; left: 0; top: 0; pointer-events: none; box-shadow: inset 0 -2px 0 var(--accent); will-change: transform, width; }
+header.top nav > .navpill[hidden] { display: none; }
+header.top nav > a { position: relative; }
+header.top nav > a.on { box-shadow: none; }
+html[data-look="minimal"] header.top nav > .navpill { box-shadow: none; background: rgba(255,255,255,.14); border-radius: 999px; }
+html[data-look="minimal"] header.top nav > a.on { background: none; }

@@ -241,6 +241,60 @@ acts as the person who made it, on these routes only.
 | POST | `/api/import/netflix/save` | User | Body: `items` (the reviewed matches: `type`, `id`, `n`, `last`, `dates`). Saves them as watched on Netflix. Every item is checked first; one bad item saves nothing (`400`). Returns `saved`. |
 | POST | `/api/import/netflix/remove` | User | Forgets everything imported from Netflix (the person's own ratings are kept). Returns `removed`. |
 
+## Back up and restore
+
+A person's own data as one JSON file in the format of the SwiftRecs browser extension (`"format": "picks-backup"`,
+`"version": 1`; defined in the extension's `src/backup.js`), so a file made by either app loads in the other. See
+`app/backup.py` for the details. Everything acts on the signed-in person only.
+
+| Method | Path | Access | Purpose |
+| --- | --- | --- | --- |
+| GET | `/api/backup` | User | Downloads the person's backup (`Content-Disposition: attachment; filename="swiftrecs-backup-YYYY-MM-DD.json"`). `app` is `SwiftRecs`, `appVersion` this build, `includesSecrets` always `false`: no keys, tokens, sign-ins or TVs. Tables: `settings` (`langs`, `langLevels`, and `look` when the person chose one), `ratings`, `aspects`, `watchlist`, and `swiftrecs` (below). Titles, years and posters come from the TMDB cache only; nothing is fetched. The file stays under 8 MB: if it would not, the `swiftrecs` table's oldest rows are left out first and its `truncated` says how many. `413` only if the shared tables alone are over 8 MB. |
+| POST | `/api/backup/preview` | User | Body: `{"text": "<the file's text>"}` or `{"backup": {...parsed file...}}` (8 MB at most). Checks the file as strictly as the extension does (bad records are dropped and counted, unknown tables and fields ignored) and returns `{ok, counts: {ratings, aspects, watchlist, settings, signals, viewings, tvs}, new: {...}, updated: {...}, skipped: {...}, from: {app, appVersion, created}}`: what an import would add, update and leave out. Changes nothing. `400` with the extension's own words for a file that is not a backup, cannot be read as JSON, is damaged (no valid version, no tables), was made by a newer version, is over 8 MB, or has nothing to import. |
+| POST | `/api/backup/import` | User | The same body plus `"confirm": true` (`400` without it). Merges the file into the person's data and returns `{ok, added, updated, skipped, from}`. Merge only: nothing is deleted and there is no replace mode; where the person already has their own answer for a title, the newer one is kept; watchlist entries are only added; languages are filled in only when the person has none. Nothing is sent to Remux and no Remux-derived row is written. The person's picks are rebuilt (`sigver`). |
+
+`skipped` keys: `damaged` (records that failed the checks), `unseen` ("Haven't seen" answers: SwiftRecs keeps no record of
+them), `older` (the person's own answer here is newer), `same` (already here), `from_remux` (signals SwiftRecs reads from
+Remux: they come back with the next history read), `not_answered` (a SwiftRecs rating that was worked out from viewing, or
+given in Remux, never becomes an answer), `tvs` (TVs are not restored), `settings` (the person's own languages are kept),
+`unknown` (parts or languages SwiftRecs does not have).
+
+Export: one title's signals become one rating value.
+
+| SwiftRecs signals for the title | `value` |
+| --- | --- |
+| Own answer (`onboard`, `thumb`) or a Remux rating (`rating`), the newest of them, weight ≥ 0.8 | `love` |
+| the same, weight ≥ 0.5 (0.75 today; 0.6 before 0.3.2) | `like` |
+| the same, weight < 0 | `dislike` |
+| the same, otherwise (0.1) | `ok` |
+| No answer, and a favourite, a rewatch, a film Remux saw played more than once, or a film Netflix saw twice or more | `like` |
+| No answer, and otherwise watched: `watch`, `seen`, `progress`, `manual_progress`, `netflix` | `ok` |
+| Only an abandoned start (`abandon`) | `dislike` |
+| Only on a watchlist (`want`, `watchlist`) or an unwatched favourite (`favorite_unseen`) | no rating record |
+| ("Haven't seen" is stored as no answer at all) | `unseen` is never written |
+
+`ts` is the time of the newest signal that decided the value. Watchlist: titles on SwiftRecs' own watchlist (`want`) or
+the Remux watchlist. Aspects: the "Which parts?" answers (both apps have the same parts).
+
+Import: each rating value becomes the person's own answer (source `onboard`, as on "You rated this").
+
+| `value` | Stored |
+| --- | --- |
+| `love` | `onboard` 1.0 |
+| `like` | `onboard` 0.75 |
+| `ok` | `onboard` 0.1 |
+| `dislike` | `onboard` -0.8 (the title is not taken off the watchlist: nothing is removed) |
+| `unseen` | nothing (`skipped.unseen`) |
+
+Watchlist entries become `want` 0.4 (SwiftRecs' own list) unless the title is on either list already. The `swiftrecs`
+table (read only from files whose `app` is SwiftRecs) holds `signals` (every raw signal: `type`, `id`, `source`, `weight`,
+`note`, `ts`), `plays` (viewings logged by hand or by the Netflix import), `inferred` (titles whose rating was not an
+answer given in SwiftRecs), `langs` (the exact language weights) and `truncated`. On import its signals replace the
+ratings and watchlist records of the titles they cover, for the sources `onboard`, `thumb`, `seen`, `want`,
+`manual_progress` and `netflix` only (newer answer wins, as above); Remux sources (`watch`, `rewatch`, `progress`,
+`abandon`, `favorite`, `favorite_unseen`, `rating`, `watchlist`) are counted in `skipped.from_remux` and never written. Its
+viewings are added; a title they show was watched twice or more gets SwiftRecs' own `rewatch` mark unless it has one.
+
 ## Catalog link (add-on format)
 
 A person's picks and watchlist as catalogs, in the add-on format used by Stremio and read by Remux and other apps.
