@@ -20,7 +20,11 @@
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/person.jpg</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/title.jpg</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/your-stuff.jpg</Screenshot>
-  <Changes>### 0.7.0
+  <Changes>### 0.7.1
+- Pulling a title page into its trailer is one movement that follows your scroll, both ways
+- Fixed: the page scrolling under the trailer on the way out, and the lost soft edge afterwards
+
+### 0.7.0
 - Group watch is now a party: a host, seats, invite links, and adding people on the server as temporary members
 - Your say: optional votes that only affect the party; a Home page for the party with reasons for every pick
 - Mood for the party: the host picks, or everyone picks their own

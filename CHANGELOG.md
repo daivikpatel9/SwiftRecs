@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.7.1 - 2026-12-08
+
+### Changed
+- **Pulling a title page into its trailer is one movement that follows your scroll.** Going on up past the top, the
+  words and the rest of the page slide down out of the window, the top bar slides up, and the trailer travels from
+  its place to the middle and grows, all by as much as you scroll. Scrolling down takes it back the same way. Let
+  go part-way and it carries on to the end it was heading for. Nothing fades on a timer any more.
+
+### Fixed
+- Leaving the trailer no longer scrolled the page underneath, which left the picture fading out in the middle of a
+  half-scrolled page.
+- The soft lower edge of the picture is back after leaving the trailer.
+- The title and details stay in front of the picture while they leave, instead of slipping behind it.
+
 ## 0.7.0 - 2026-12-08
 
 ### Added

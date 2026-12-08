@@ -1091,11 +1091,12 @@ function ytTrailer(box, key, wait = 0, audible = null, asked = false) {
 // The player. One for every trailer: the picture fills the window with a few plain controls of our own over it (play,
 // a line to move along, sound, full screen, close) that go away while nothing is touched. On a title page it is the
 // trailer already playing behind the page, grown to fill the window, so nothing restarts.
-const CINE = { vid: null, stage: null, exit: null };
+const CINE = { vid: null, stage: null, exit: null, to: null, nudge: null, settle: null };
 const IC_FULL = 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5';
 const mmss = (t) => { t = Math.max(0, Math.floor(t || 0)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
 function cineEnter(stage, vid, o = {}) {
-  if (CINE.exit) CINE.exit();
+  if (CINE.exit && CINE.stage === stage) { if (o.restart && vid.ctl && vid.ctl.seek) vid.ctl.seek(0); return CINE.to(1); }
+  if (CINE.exit) CINE.exit(true);
   const root = document.documentElement, ctl = () => vid.ctl || {};
   let loud = o.loud !== undefined ? o.loud : LOUD, idle = null, drag = false;
   const bPlay = h('button', { onclick: () => { ctl().toggle && ctl().toggle(); setTimeout(paint, 60); wake(); } });
@@ -1131,42 +1132,62 @@ function cineEnter(stage, vid, o = {}) {
     else return;
     e.preventDefault(); e.stopPropagation();
   };
-  const move = () => wake();
-  const tick = setInterval(() => { if (!stage.isConnected) return exit(); vid.sound(loud); paint(); }, 250);
-  // The picture grows from where it sits in the page to the whole window, and shrinks back the same way, while the
-  // rest of the page sinks and fades (the stylesheet, from the classes set here). The video itself is never touched.
-  const EASE = { duration: 520, easing: 'cubic-bezier(.22,.7,.2,1)' }, back = h('div', { class: 'cineback' });
-  const box = (r) => ({ top: r.top + 'px', left: r.left + 'px', width: r.width + 'px', height: r.height + 'px' });
-  let spacer = null;
-  const settle = () => { root.classList.add('cineout'); setTimeout(() => root.classList.remove('cineout'), 560); };
-  const exit = () => {
-    if (CINE.exit !== exit) return;
-    CINE.exit = CINE.stage = null; clearInterval(tick); clearTimeout(idle);
-    document.removeEventListener('keydown', key, true); document.removeEventListener('pointermove', move); window.removeEventListener('hashchange', exit);
+  const move = () => { if (full) wake(); };
+  // One number runs all of it: how far in the player is, from 0 (the page as it was) to 1 (the picture alone, filling
+  // the window). The stylesheet places everything from it (--cine): the picture grows from where it sits to the middle
+  // while the rest of the page slides down and out. A pull moves the number directly, so the page follows the hand
+  // both ways; letting go carries it on to whichever end it was heading for. The video itself is never touched.
+  const back = h('div', { class: 'cineback' });
+  let p = 0, target = 1, tau = 140, raf = null, last = 0, full = false, spacer = null, dead = false;
+  const show = (v) => {
+    p = v; root.style.setProperty('--cine', String(Math.round(p * 10000) / 10000));
+    if (p >= 1 && !full) { full = true; document.body.append(ui); vid.sound(loud); paint(); if (o.quiet && !woke) ui.classList.add('idle'); else wake(); woke = true; }
+    else if (p < 1 && full) { full = false; clearTimeout(idle); ui.remove(); }
+    if (p <= 0 && target <= 0) finish();
+  };
+  let woke = false;
+  const step = (t) => {
+    raf = null; if (dead) return;
+    const dt = Math.min(64, Math.max(1, t - last)); last = t;
+    const d = target - p;
+    if (Math.abs(d) < 0.0015) return show(target);
+    show(p + d * (1 - Math.exp(-dt / tau)));
+    raf = requestAnimationFrame(step);
+  };
+  // A page nobody is looking at draws no frames: go straight to the end instead of waiting for one.
+  const run = () => { if (dead) return; if (document.hidden) return show(target); if (!raf) { last = performance.now(); raf = requestAnimationFrame(step); } };
+  const to = (v, quick) => { target = Math.max(0, Math.min(1, v)); tau = quick ? 55 : 140; run(); };
+  const finish = () => {
+    if (dead) return; dead = true;
+    if (CINE.exit === exit) CINE.exit = CINE.stage = CINE.nudge = CINE.settle = CINE.to = null;
+    cancelAnimationFrame(raf); clearInterval(tick); clearTimeout(idle);
+    document.removeEventListener('keydown', key, true); document.removeEventListener('pointermove', move); window.removeEventListener('hashchange', kill);
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-    ui.remove(); root.classList.remove('cinema'); settle();
-    back.classList.add('out'); setTimeout(() => back.remove(), 540);
-    // Opened again before it had finished closing: the new opening owns the picture now.
-    const done = () => { if (spacer) spacer.remove(); if (CINE.stage !== stage) stage.classList.remove('cine', 'cineleave'); };
-    const now = stage.getBoundingClientRect(); stage.classList.remove('cine');
-    const home = !o.own && stage.isConnected && stage.animate ? stage.getBoundingClientRect() : null;
-    stage.classList.add('cine');
-    if (!home) done();
-    else { stage.classList.add('cineleave'); const a = stage.animate([box(now), box(home)], EASE); a.onfinish = a.oncancel = done; }
+    ui.remove(); back.remove(); if (spacer) spacer.remove();
+    stage.classList.remove('cine'); ['--ht', '--hl', '--hw', '--hh'].forEach((k) => stage.style.removeProperty(k));
+    root.classList.remove('cinema'); root.style.removeProperty('--cine');
     if (vid.ctl && vid.ctl.paused && vid.ctl.paused()) vid.ctl.toggle();
     vid.sound(LOUD);
     if (o.onClose) o.onClose();
   };
-  CINE.exit = exit; CINE.stage = stage;
-  const from = stage.getBoundingClientRect();
-  if (!o.own) { spacer = h('div', { class: 'cinespacer', style: `height:${from.height}px` }); if (/absolute|fixed/.test(getComputedStyle(stage).position)) spacer.classList.add('out'); stage.before(spacer); }
-  stage.classList.remove('cineleave'); stage.classList.add('cine'); root.classList.remove('pulling'); root.classList.add('cinema'); document.body.append(back, ui);
-  if (!o.own && stage.animate) stage.animate([box(from), box(stage.getBoundingClientRect())], EASE);
-  vid.sound(loud);
-  document.addEventListener('keydown', key, true); document.addEventListener('pointermove', move); window.addEventListener('hashchange', exit);
+  const kill = () => { target = 0; show(0); };
+  const exit = (now) => { if (now === true) kill(); else to(0); };
+  const tick = setInterval(() => { if (!stage.isConnected) return kill(); if (full) { vid.sound(loud); paint(); } }, 250);
+  CINE.exit = exit; CINE.stage = stage; CINE.to = to;
+  CINE.nudge = (dp) => to(target + dp, true);
+  // Let go: on to the end it was heading for, unless it had barely left the other one.
+  CINE.settle = (dir) => to(dir > 0 ? (p > 0.18 ? 1 : 0) : (p < 0.82 ? 0 : 1));
+  if (o.own) { stage.style.setProperty('--ht', 'calc((100dvh - var(--ch)) / 2)'); stage.style.setProperty('--hl', 'calc((100vw - var(--cw)) / 2)'); stage.style.setProperty('--hw', 'var(--cw)'); stage.style.setProperty('--hh', 'var(--ch)'); }
+  else {
+    const from = stage.getBoundingClientRect();
+    spacer = h('div', { class: 'cinespacer', style: `height:${from.height}px` }); if (/absolute|fixed/.test(getComputedStyle(stage).position)) spacer.classList.add('out'); stage.before(spacer);
+    stage.style.setProperty('--ht', from.top + 'px'); stage.style.setProperty('--hl', from.left + 'px'); stage.style.setProperty('--hw', from.width + 'px'); stage.style.setProperty('--hh', from.height + 'px');
+  }
+  root.style.setProperty('--cine', '0'); stage.classList.add('cine'); root.classList.add('cinema'); if (o.own) document.body.append(back); else stage.before(back);
+  document.addEventListener('keydown', key, true); document.addEventListener('pointermove', move); window.addEventListener('hashchange', kill);
   if (o.restart && ctl().seek) ctl().seek(0);
-  // Opened with the Trailer button, the controls show at first; pulled open, the picture is left alone until the pointer moves over it.
-  paint(); if (o.quiet) ui.classList.add('idle'); else wake();
+  // Opened with the Trailer button it carries itself all the way in; pulled open, it starts where the hand is.
+  if (o.held) { target = 0; } else to(1);
 }
 function playTrailer(key, title, onClose) {
   // Anywhere but a title page the player gets a stage of its own.
@@ -1185,29 +1206,38 @@ function playTrailer(key, title, onClose) {
   const paint = () => { queued = false; root.style.setProperty('--sy', String(Math.max(0, Math.min(Math.round(scrollY), 1200)))); };
   addEventListener('scroll', () => { if (!queued) { queued = true; requestAnimationFrame(paint); } }, { passive: true });
   const ready = () => { const v = CINE.vid, f = v && v.f; return !CINE.exit && $modal.hidden && f && f.isConnected && f.closest('.titlehero') && v.live() ? v : null; };
-  const pull = (p) => { if (!(p > 0) && root.classList.contains('pulling')) { root.classList.add('cineout'); setTimeout(() => root.classList.remove('cineout'), 560); }
-    root.classList.toggle('pulling', p > 0); root.style.setProperty('--pull', String(Math.max(0, Math.min(1, p)))); };
-  const go = (v) => { acc = 0; cineEnter(v.f.closest('.titlehero'), v, { title: ((h1) => (h1 && (h1.textContent || (h1.querySelector('img') || {}).alt)) || '')(document.querySelector('.titlebody h1')), loud: true, quiet: true }); };
+  const go = (v) => { cineEnter(v.f.closest('.titlehero'), v, { title: ((h1) => (h1 && (h1.textContent || (h1.querySelector('img') || {}).alt)) || '')(document.querySelector('.titlebody h1')), loud: true, quiet: true, held: true }); };
+  const onBar = (e) => e.target && e.target.closest && e.target.closest('.cinelow');
+  // The wheel. At the top of a title page, going on up brings the player in by as much as the wheel turns; while it
+  // is in, the wheel moves it in and out and the page behind does not scroll.
   addEventListener('wheel', (e) => {
-    if (CINE.exit) { if (e.deltaY > 30 && !(e.target.closest && e.target.closest('.cinelow'))) CINE.exit(); return; }
-    if (scrollY > 0 || e.deltaY >= 0) { if (acc) { acc = 0; pull(0); } return; }
-    const v = ready(); if (!v) return;
-    acc += Math.min(140, -e.deltaY); clearTimeout(calm); calm = setTimeout(() => { acc = 0; pull(0); }, 320);
-    if (acc >= 420) { clearTimeout(calm); go(v); } else pull(acc / 420);
-  }, { passive: true });
-  addEventListener('touchstart', (e) => { ty = e.touches.length === 1 && (CINE.exit || scrollY <= 0) ? e.touches[0].clientY : null; }, { passive: true });
+    if (e.ctrlKey) return;
+    if (!CINE.exit) {
+      if (scrollY > 0 || e.deltaY >= 0) return;
+      const v = ready(); if (!v) return;
+      go(v);
+    }
+    if (!CINE.nudge || onBar(e)) return;
+    if (e.cancelable) e.preventDefault();
+    const d = Math.max(-160, Math.min(160, e.deltaMode ? e.deltaY * 40 : e.deltaY));
+    CINE.nudge(-d / 700); clearTimeout(calm); calm = setTimeout(() => { if (CINE.settle) CINE.settle(d < 0 ? 1 : -1); }, 150);
+  }, { passive: false });
+  // A finger: the same, by how far it has moved.
+  addEventListener('touchstart', (e) => { ty = e.touches.length === 1 && !onBar(e) && (CINE.exit || scrollY <= 0) ? e.touches[0].clientY : null; acc = 0; }, { passive: true });
   addEventListener('touchmove', (e) => {
     if (ty == null) return;
-    const dy = e.touches[0].clientY - ty;
-    if (CINE.exit) { if (dy < -70 && !(e.target.closest && e.target.closest('.cinelow'))) { ty = null; CINE.exit(); } return; }
-    if (scrollY > 0 || dy <= 0 || !ready()) return pull(0);
-    pull(dy / 150);
-  }, { passive: true });
-  addEventListener('touchend', (e) => {
-    if (ty == null || CINE.exit) return;
-    const dy = (e.changedTouches[0] || {}).clientY - ty, v = ready(); ty = null;
-    if (v && dy >= 150 && scrollY <= 0) go(v); else pull(0);
-  }, { passive: true });
+    const y = e.touches[0].clientY, dy = y - ty;
+    if (!CINE.exit) {
+      if (scrollY > 0 || dy <= 6) return;
+      const v = ready(); if (!v) return;
+      go(v);
+    }
+    if (!CINE.nudge) return;
+    if (e.cancelable) e.preventDefault();
+    acc = dy; ty = y; CINE.nudge(dy / (innerHeight * 0.55));
+  }, { passive: false });
+  const lift = () => { if (ty != null && CINE.settle) CINE.settle(acc >= 0 ? 1 : -1); ty = null; };
+  addEventListener('touchend', lift, { passive: true }); addEventListener('touchcancel', lift, { passive: true });
 })();
 // Asks before an important change. Cancel is the safe default: it has the focus, and Escape or a click outside also cancels.
 function confirmBox(title, text, okLabel = 'Confirm', typed = '') {
