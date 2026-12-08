@@ -68,6 +68,25 @@ def as_bool(value, what="switch"):
     raise HTTPException(400, f"Bad {what}: use true or false")
 
 
+# Titles already seen: none = left out, less = allowed but ranked a little lower, any = allowed as they are.
+REWATCH = ("none", "less", "any")
+REWATCH_LESS = 0.15   # how much lower: a person's own score x 0.85; in Group watch x (1 - 0.15 x share who have seen it)
+
+
+def as_rewatch(value, fallback="none"):
+    """none, less or any (absent: `fallback`, which callers take from an older client's setting), else 400."""
+    if value is None or value == "":
+        return fallback
+    if not isinstance(value, str) or value not in REWATCH:
+        raise HTTPException(400, "rewatch is none, less or any")
+    return value
+
+
+def rewatch_of(body):
+    """rewatch from a personal Discover request; older clients send hide_seen instead (read exactly as before)."""
+    return as_rewatch(body.get("rewatch"), "none" if bool(body.get("hide_seen", True)) else "any")
+
+
 def key_of(body):
     """(media_type, tmdb_id) from a request body, checked."""
     if not isinstance(body, dict) or body.get("type") not in ("movie", "tv"):
@@ -94,10 +113,14 @@ def user_langs(me):
     return langs or ["en"]
 
 
-async def ranked(me, items, hide=True, limit=60, by_score=True):
-    """Attach the person's own score to arbitrary TMDB titles, drop what they have seen."""
+async def ranked(me, items, hide=True, limit=60, by_score=True, rewatch=None):
+    """Attach the person's own score to arbitrary TMDB titles, drop what they have seen. A rewatch setting
+    (none|less|any) replaces hide and marks the seen titles it keeps with "seen": true."""
+    if rewatch:
+        hide = rewatch == "none"
     model = await engine.model_for(me["user_id"])
-    hidden = engine.hidden_keys(me["user_id"]) if hide else set()
+    known = engine.hidden_keys(me["user_id"]) if hide or rewatch else set()
+    hidden = known if hide else set()
     seen, out = set(), []
     keep = {}
     for it in items:
@@ -112,6 +135,10 @@ async def ranked(me, items, hide=True, limit=60, by_score=True):
             continue
         seen.add(k)
         row = {**it, "score": round(engine.personal_score(model, it, avail.get(k)), 3)}
+        if rewatch and k in known:
+            row["seen"] = True
+            if rewatch == "less":
+                row["score"] = round(row["score"] * (1 - REWATCH_LESS), 3)
         a_note = audio.note(it, avail.get(k), langs)
         if a_note:
             row["audio_note"] = a_note
@@ -659,6 +686,7 @@ def disc_params(mt, f):
 
 
 async def run_filter(me, f):
+    rewatch = rewatch_of(f)
     types = [f["type"]] if f.get("type") in ("movie", "tv") else ["movie", "tv"]
     langs = [l for l in f.get("langs") or [] if l in engine.LANG_NAMES] or [None]
     sort = f.get("sort") or "for_you"
@@ -675,7 +703,7 @@ async def run_filter(me, f):
                 jobs.append(tmdb.discover(mt, pages=2, sort_by=s, **extra, **disc_params(mt, f)))
     lists = await asyncio.gather(*jobs)
     items = fit_runtime([x for l in lists for x in l], f)
-    return await ranked(me, items, hide=bool(f.get("hide_seen", True)), limit=72, by_score=(sort not in ("popular", "rating", "newest")))
+    return await ranked(me, items, limit=72, by_score=(sort not in ("popular", "rating", "newest")), rewatch=rewatch)
 
 
 def fit_runtime(items, f):
@@ -878,6 +906,7 @@ async def admin_reset(body: dict = Body(...), me=Depends(admin)):
     db.run("DELETE FROM rec_cache WHERE user_id=?", (uid,))
     from . import party   # imported here: party imports this module
     party.leave_all(uid)
+    db.run("DELETE FROM party_votes WHERE user_id=?", (uid,))
     db.bump(uid)
     return {"ok": True}
 
@@ -1852,7 +1881,9 @@ IMPORT_GROUPS = [("favorites", "Favourites", ("favorite", "favorite_unseen")), (
 
 def user_prefs(me):
     p = json.loads(me["prefs"] or "{}")
-    return {"fav_import": p.get("fav_import", True), "fav_watched": p.get("fav_watched", True)}
+    # party_titles: in Group watch, a "Because ..." row may name the title this person liked (off: only its kind).
+    return {"fav_import": p.get("fav_import", True), "fav_watched": p.get("fav_watched", True),
+            "party_titles": p.get("party_titles", False) is True}
 
 
 @router.get("/api/import")
@@ -1881,12 +1912,15 @@ async def imported(me=Depends(current)):
 
 @router.post("/api/import/prefs")
 async def set_import_prefs(body: dict = Body(...), me=Depends(current)):
-    """Per-person: import favourites at all, and whether a favourite also counts as watched. Applied straight away."""
+    """Per-person: import favourites at all, whether a favourite also counts as watched (both applied straight away),
+    and whether Group watch may name the titles behind their "Because ..." rows (party_titles)."""
     p = user_prefs(me)
-    for k in ("fav_import", "fav_watched"):
+    for k in ("fav_import", "fav_watched", "party_titles"):
         if k in body:
             p[k] = as_bool(body[k], k)
     db.run("UPDATE users SET prefs=? WHERE id=?", (json.dumps({**json.loads(me["prefs"] or "{}"), **p}), me["user_id"]))
+    if not {"fav_import", "fav_watched"} & set(body):
+        return {"ok": True, "prefs": p}   # nothing to read again from the server
     try:
         for u in await remux.users():
             if u["Id"].replace("-", "") == me["user_id"].replace("-", ""):
@@ -1997,10 +2031,10 @@ def _mood_terms(key, mt):
     return None, kws   # no such genre for series: fall back to keywords
 
 
-async def _mood_search(me, moods, f, types, rank=None):
+async def _mood_search(me, moods, f, types, rank=None, rewatch="none"):
     """Titles satisfying every mood in `moods`. Genres and the first keyword group go to TMDB; any further keyword
     groups are checked against each title's own keywords. rank(items) orders them (Group watch ranks for several
-    people); by default they are ranked for `me`."""
+    people); by default they are ranked for `me`, with titles they have seen handled as `rewatch` says."""
     langs = [l for l in f.get("langs") or [] if l in engine.LANG_NAMES] or [None]
     jobs, checks = [], {}
     for mt in types:
@@ -2047,7 +2081,7 @@ async def _mood_search(me, moods, f, types, rank=None):
                 for sort in ("vote_count.desc", "popularity.desc"):
                     jobs.append(tmdb.discover(mt, pages=2, sort_by=sort, **extra, **params))
     found = fit_runtime([x for lst in await asyncio.gather(*jobs) for x in lst], f)
-    items = await rank(found) if rank else await ranked(me, found, hide=True, limit=120)
+    items = await rank(found) if rank else await ranked(me, found, limit=120, rewatch=rewatch)
     need = [it for it in items if checks.get(it["type"])]
     if need:   # verify the remaining keyword moods on the title's own keyword list
         dets = await asyncio.gather(*[tmdb.details(it["type"], it["id"]) for it in need])
@@ -2065,7 +2099,8 @@ async def _mood_search(me, moods, f, types, rank=None):
 async def moodpick(body: dict = Body(...), me=Depends(current)):
     """Discover by mood. Every chosen mood has to match. If nothing does, the closest combinations are offered and
     the response says which mood was left out, so results are never silently off-target."""
-    return await moodpick_with(body, lambda moods, f, types: _mood_search(me, moods, f, types))
+    rewatch = rewatch_of(body)
+    return await moodpick_with(body, lambda moods, f, types: _mood_search(me, moods, f, types, rewatch=rewatch))
 
 
 async def moodpick_with(body, search):

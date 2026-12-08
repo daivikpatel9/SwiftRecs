@@ -1603,18 +1603,44 @@ function moodPicker(onChange) {
     h('div', { class: 'chips' }, btns.filter((_, i) => MOODS[i][2] === sec)))), more);
   paint();
   return { el, count, chosen, keys: () => [...chosen].map((i) => MOODS[i][1]), names: () => [...chosen].map((i) => MOODS[i][0]),
-    clear: () => { chosen.clear(); btns.forEach((b) => pressed(b, false)); paint(); } };
+    clear: () => { chosen.clear(); btns.forEach((b) => pressed(b, false)); paint(); },
+    // Shows a saved choice (mood keys) without running onChange.
+    set: (keys) => { chosen.clear(); (keys || []).forEach((k) => { const i = MOODS.findIndex((m) => m[1] === k); if (i >= 0 && chosen.size < MAX_MOODS) chosen.add(i); });
+      btns.forEach((b, i) => pressed(b, chosen.has(i))); paint(); } };
 }
+const moodLabel = (k) => (MOODS.find((m) => m[1] === k) || [k])[0];
 // Say plainly when mood results are not everything that was asked for.
 const moodNote = (r, names) => r.thin && r.message ? h('p', { class: 'moodnote' }, r.message) : r.all || !names.length ? null : h('p', { class: 'moodnote' },
   r.exact ? `Only ${r.exact} title${r.exact === 1 ? ' is' : 's are'} all of: ${names.join(', ')}. ` : `Nothing is all of: ${names.join(', ')}. `,
   (r.dropped || []).length ? `The rest match everything except "${r.dropped[0]}".` : 'Try removing a mood.');
+// Whether titles already seen may come back: left out, ranked a little lower, or ranked as normal.
+// The personal choice is remembered on this device; Group watch remembers its own per party.
+const REWATCH = [['none', 'None', 'Leave out what you have seen'], ['less', 'Fewer', 'Allow them, ranked a little lower'], ['any', 'Allow', 'Allow them, ranked as normal']];
+const isRewatch = (v) => REWATCH.some(([k]) => k === v);
+const myRewatch = () => { try { const v = localStorage.getItem('swiftrecs_rewatch'); return isRewatch(v) ? v : 'none'; } catch { return 'none'; } };
+const keepRewatch = (v) => { try { localStorage.setItem('swiftrecs_rewatch', v); } catch { /* private mode */ } };
+function rewatchSeg(chosen, onPick) {
+  let cur = chosen;
+  const hint = h('small', { class: 'hint' });
+  const say = (k) => { hint.textContent = (REWATCH.find(([x]) => x === k) || REWATCH[0])[2]; };
+  const seg = segmented('Rewatches', REWATCH.map(([k, l]) => [k, l]), cur, (k) => { if (k === cur) return; cur = k; say(k); onPick(k); });
+  [...seg.children].forEach((b, i) => { b.title = REWATCH[i][2]; });
+  say(cur);
+  return h('div', { class: 'rewatch' }, h('span', { class: 'rewatchlabel', 'aria-hidden': 'true' }, 'Rewatches'), seg, hint);
+}
+// A quiet "Seen" (or "Seen by 2") at the end of a poster's line, for titles that came back although someone has seen them.
+const subOf = (it) => [it.year, it.audio_note || (it.type === 'tv' ? 'Series' : 'Movie')].filter(Boolean).join(' · ');
+const withSeen = (it, base) => {
+  const s = it.seen_by > 0 ? `Seen by ${it.seen_by}` : it.seen ? 'Seen' : null;
+  return s ? [base || subOf(it), ' · ', h('span', { class: 'seenmark' }, s)] : base;
+};
+const seenOpts = (it) => (it.seen ? { note: withSeen(it, null) } : {});
 async function viewDiscover(mode = 'mood') {
   const results = h('div', {});
   const tabs = pageTabs('#/discover/', [['mood', 'By mood'], ['filter', 'By filters']], mode);
-  const show = (items, note) => results.replaceChildren(note || '', items.length ? gridEl(items)
+  const show = (items, note) => results.replaceChildren(note || '', items.length ? gridEl(items, seenOpts)
     : empty('Nothing matched', 'Try loosening it a little.'));
-  let form;
+  let form, rewatch = myRewatch();
   if (mode === 'mood') {
     // Tap-to-build mood: every tap refreshes the results, ordered by the person's own taste.
     const year = new Date().getFullYear();
@@ -1628,7 +1654,7 @@ async function viewDiscover(mode = 'mood') {
     let seq = 0, timer;
     const run = () => { clearTimeout(timer); timer = setTimeout(async () => {
       const mine = ++seq;
-      const f = { moods: moods.keys(), sort: 'for_you', hide_seen: true,
+      const f = { moods: moods.keys(), sort: 'for_you', rewatch,
         langs: Object.keys(pick.langs).filter((l) => pick.langs[l]) };
       for (const [, key, opts] of GROUPS) Object.assign(f, opts[pick[key]][1]);
       if (pick.type) Object.assign(f, GROUPS[0][2][pick.type][1]);   // an explicit movie/series choice wins over a length default
@@ -1649,19 +1675,21 @@ async function viewDiscover(mode = 'mood') {
     const langChips = chipSet(Object.entries(CFG.languages), pick.langs, (v) => (v ? 0 : 1));
     langChips.classList.add('small'); langChips.addEventListener('click', run);
     form = h('div', { class: 'moodform' }, h('h2', {}, 'What are you in the mood for? ', moods.count), moods.el,
+      rewatchSeg(rewatch, (k) => { rewatch = k; keepRewatch(k); run(); }),
       h('div', { class: 'moodgrid' }, GROUPS.map(([label, key, opts]) => h('div', { class: 'field' }, h('span', {}, label), single(key, opts))),
         h('div', { class: 'field' }, h('span', {}, 'Language'), langChips)),
-      h('p', { class: 'hint' }, 'Every mood you tap has to match, so more moods means fewer, more specific results. They are ordered by your taste and skip what you have watched.'));
+      h('p', { class: 'hint' }, 'Every mood you tap has to match, so more moods means fewer, more specific results. They are ordered by your taste.'));
     setTimeout(run, 0);
   } else {
-    const f = { type: '', genres: {}, langs: {}, match: 'any', sort: 'for_you', hide_seen: true };
+    const f = { type: '', genres: {}, langs: {}, match: 'any', sort: 'for_you', rewatch };
+    let ran = false;   // a change of rewatches reruns the search only once there are results to redo
     const sel = (key, opts) => { const s = h('select', { onchange: () => (f[key] = s.value) }, opts.map(([v, l]) => h('option', { value: v }, l))); return s; };
     const num = (key, ph) => { const i = h('input', { type: 'number', placeholder: ph, min: 1900, max: 2100, oninput: () => (f[key] = i.value) }); return i; };
     // A label only around a single input; a group of chips gets a plain box (a label would make its text press the first chip).
     const field = (label, ...c) => h(c.length === 1 && c[0].tagName !== 'DIV' ? 'label' : 'div', { class: 'field' }, h('span', {}, label), c);
-    const hide = h('input', { type: 'checkbox', checked: true, onchange: () => (f.hide_seen = hide.checked) });
+    const again = rewatchSeg(rewatch, (k) => { f.rewatch = k; keepRewatch(k); if (ran) form.requestSubmit(); });
     form = h('form', { class: 'statcard filters', onsubmit: async (e) => {
-      e.preventDefault();
+      e.preventDefault(); ran = true;
       const body = { ...f, genres: Object.keys(f.genres).filter((g) => f.genres[g]), langs: Object.keys(f.langs).filter((l) => f.langs[l]) };
       if (body.match === 'all' && body.genres.length > 3) return toast('Almost nothing is more than 3 genres at once. Choose up to 3, or match "any of these".', 6000);
       results.replaceChildren(spinner());
@@ -1675,7 +1703,7 @@ async function viewDiscover(mode = 'mood') {
       field('Genres', chipSet(Object.entries(GENRES), f.genres, (v) => (v ? 0 : 1)),
         h('div', { class: 'inline' }, 'Match', sel('match', [['any', 'any of these'], ['all', 'all of these']]))),
       field('Original language', chipSet(Object.entries(CFG.languages), f.langs, (v) => (v ? 0 : 1))),
-      h('div', { class: 'inline formend' }, switchEl(hide, 'Hide what I have watched'), h('button', { class: 'primary', type: 'submit' }, 'Show results')));
+      h('div', { class: 'inline formend' }, again, h('button', { class: 'primary', type: 'submit' }, 'Show results')));
   }
   shell(h('div', { class: 'pad' }, h('h1', { class: 'pagetitle' }, 'Discover'), tabs, form, results));
 }
@@ -1994,6 +2022,14 @@ const groupLink = (code) => location.origin + location.pathname + '#/group/join/
 const initial = (name) => ((name || '').trim()[0] || '?').toUpperCase();
 const andList = (a) => (a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`);
 const partyFaces = (names) => h('span', { class: 'partyfaces', 'aria-hidden': 'true' }, names.map((n) => h('span', { class: 'avatar sm', title: n }, initial(n))));
+// A party has 2 to 8 seats. A server that does not say yet gets four, or one per person if more have joined.
+const MAX_SEATS = 8;
+const seatsOf = (p) => { const n = (p.members || []).length; return Math.max(p.seats > 0 ? p.seats : 4, n); };
+const PLUS = 'M12 5v14M5 12h14';
+const VETO_TITLE = "Removes it from this party's picks. Your own history and ratings do not change.";
+const LINK = 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1';
+// The day a temporary member's taste was taken, short ("3 Dec"); a server that does not say gets plain words.
+const addedOn = (ts, me) => (ts > 100000 ? new Date(ts * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : me ? 'when you were added' : 'when they were added');
 // A link to copy, as on the catalog card: where the clipboard is not allowed, Copy selects the link instead.
 const copyLine = (url, label) => {
   const link = h('input', { type: 'text', readonly: true, value: url, 'aria-label': label, onclick: (e) => e.target.select() });
@@ -2015,14 +2051,18 @@ const FIT_WORD = { love: 'Loves it', like: 'Likes it', ok: 'Fine with it', no: '
 const fitLevel = (f) => (FIT_WORD[f.level] ? f.level : 'ok');
 let FITPOP = null;
 const closeFitPop = () => { const p = FITPOP; if (!p) return null; FITPOP = null; p.pop.remove(); p.btn.setAttribute('aria-expanded', 'false'); return p.btn; };
-function fitPop(btn, it, fits) {
+function fitPop(btn, it, fits, acts) {
   if (closeFitPop() === btn) return;
+  const reasons = Array.isArray(it.reasons) ? it.reasons.filter(Boolean).slice(0, 3) : [];
   const pop = h('div', { class: 'fitpop', role: 'dialog', 'aria-label': `How ${it.title} suits each of you`, tabindex: '-1' }, h('b', {}, it.title),
-    it.tag ? h('small', { class: 'hint' }, it.tag) : null,
-    h('ul', {}, fits.map((f) => h('li', {}, h('span', { class: 'fit l-' + fitLevel(f), 'aria-hidden': 'true' }, initial(f.name)),
-      h('span', { class: 'nm' }, f.name), h('small', {}, FIT_WORD[fitLevel(f)])))),
-    it.why ? h('p', {}, it.why) : null,
-    it.seen_by ? h('p', { class: 'hint' }, `${it.seen_by} of you ${it.seen_by === 1 ? 'has' : 'have'} seen it`) : null);
+    it.works_line || it.tag ? h('small', { class: 'hint' }, it.works_line || it.tag) : null,
+    fits.length ? h('ul', {}, fits.map((f) => h('li', {}, h('span', { class: 'fit l-' + fitLevel(f), 'aria-hidden': 'true' }, initial(f.name)),
+      h('span', { class: 'nm' }, f.name), h('small', {}, FIT_WORD[fitLevel(f)])))) : null,
+    it.mood_line ? h('p', { class: 'fitmood' }, it.mood_line) : null,
+    reasons.length ? h('ul', { class: 'fitreasons', 'aria-label': 'Why it was picked' }, reasons.map((r) => h('li', {}, r))) : it.why ? h('p', {}, it.why) : null,
+    votesOf(it) ? h('p', {}, votesLine(it, true)) : null,
+    it.seen_by ? h('p', { class: 'hint' }, `${it.seen_by} of you ${it.seen_by === 1 ? 'has' : 'have'} seen it`) : null,
+    acts ? acts() : null);
   document.body.append(pop);
   const r = btn.getBoundingClientRect();
   let top = r.bottom + 6;
@@ -2034,37 +2074,60 @@ function fitPop(btn, it, fits) {
 document.addEventListener('click', (e) => { if (FITPOP && !FITPOP.pop.contains(e.target) && !FITPOP.btn.contains(e.target)) closeFitPop(); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && FITPOP) closeFitPop().focus(); });
 ['scroll', 'resize', 'hashchange'].forEach((ev) => window.addEventListener(ev, () => closeFitPop(), { passive: true, capture: true }));
-function fitLine(it, present) {
+// What the others said in "Your say": { want: [names], pass: [names] }. Short on the poster ("Sam and 2 others want this"),
+// every name in the small card. (`votes` on a card is the rating count from TMDB, not this.)
+const votesOf = (it) => {
+  const v = it && it.party_votes;
+  if (!v || typeof v !== 'object') return null;
+  const want = Array.isArray(v.want) ? v.want : [], pass = Array.isArray(v.pass) ? v.pass : [];
+  return want.length || pass.length ? { want, pass } : null;
+};
+function votesLine(it, full) {
+  const v = votesOf(it);
+  if (!v) return '';
+  const few = (a) => (full || a.length <= 2 ? andList(a) : `${a[0]} and ${a.length - 1} others`);
+  return [v.want.length ? `${few(v.want)} ${v.want.length === 1 ? 'wants' : 'want'} this` : '',
+    v.pass.length ? `${few(v.pass)} passed` : ''].filter(Boolean).join(full ? '. ' : ', ') + (full ? '.' : '');
+}
+// `acts`, on a party's picks, adds the party-only votes to the small card (and the line shows even with nothing else to say).
+function fitLine(it, present, acts) {
   let fits = (it && it.fits) || [];
   if (present && fits.some((f) => present.has(f.id))) fits = fits.filter((f) => present.has(f.id));
-  if (!fits.length) return null;
+  const said = votesLine(it) || (!fits.length && acts ? 'Your say' : '');
+  if (!fits.length && !said) return null;
   const b = h('button', { type: 'button', class: 'fits', 'aria-expanded': 'false', 'aria-haspopup': 'dialog',
-    'aria-label': `How ${it.title} suits each of you: ${fits.map((f) => `${f.name}, ${FIT_WORD[fitLevel(f)].toLowerCase()}`).join('; ')}`,
-    onclick: () => fitPop(b, it, fits) },
-    fits.map((f) => h('span', { class: 'fit l-' + fitLevel(f), title: `${f.name}: ${FIT_WORD[fitLevel(f)]}` }, initial(f.name))));
+    'aria-label': [fits.length ? `How ${it.title} suits each of you: ${fits.map((f) => `${f.name}, ${FIT_WORD[fitLevel(f)].toLowerCase()}`).join('; ')}` : `${it.title}`,
+      said].filter(Boolean).join('. '),
+    onclick: () => fitPop(b, it, fits, acts) },
+    fits.map((f) => h('span', { class: 'fit l-' + fitLevel(f), title: `${f.name}: ${FIT_WORD[fitLevel(f)]}` }, initial(f.name))),
+    said ? h('small', { class: 'fitvote' }, said) : null);
   return b;
 }
-// Posters in a group: the match as the badge, the tag ("Safe bet") as the line under the title, and the line of fits.
-const groupOpts = (it) => it.match == null ? { note: it.tag || null }
-  : { badge: `${Math.round(it.match)}%`, note: it.tag || null, label: `Open ${it.title}, a ${Math.round(it.match)}% match for the group` };
-const withFits = (root, present) => {
-  root.querySelectorAll('.card').forEach((c) => { const line = fitLine(c._it, present); if (line) c.querySelector('.name').after(line); });
+// Posters in a party: the match as the badge, who it works for ("Works for 3 of 4") or else the tag ("Safe bet") as the
+// line under the title, and the line of fits.
+const groupOpts = (it) => { const note = withSeen(it, it.works_line || it.tag || null);
+  // No personal quick buttons (watchlist, watched, not for me) on a party card: those change your own profile.
+  return it.match == null ? { note, quick: false } : { quick: false, badge: `${Math.round(it.match)}%`, note, label: `Open ${it.title}, a ${Math.round(it.match)}% match for the party` }; };
+const withFits = (root, present, acts) => {
+  root.querySelectorAll('.card').forEach((c) => { const line = fitLine(c._it, present, acts && (() => acts(c._it, c))); if (line) c.querySelector('.name').after(line); });
   return root;
 };
 async function viewGroupList() {
   const main = shell(spinner());
   const { parties } = await api('/api/party');
   if (!main.isConnected) return;
-  const partyCard = (p) => h('section', { class: 'statcard partycard' }, h('header', {}, h('h3', {}, p.name), p.owner ? h('span', {}, 'You made this') : null),
+  const partyCard = (p) => h('section', { class: 'statcard partycard' }, h('header', {}, h('h3', {}, p.name),
+      p.owner ? h('span', {}, 'You are the host') : p.temp ? h('span', {}, 'Added by the host · temporary') : null),
     h('div', { class: 'partywho' }, partyFaces(p.members.map((m) => m.name)),
       h('small', {}, andList([...p.members].sort((x, y) => !!y.me - !!x.me).map((m) => (m.me ? 'You' : m.name))))),
-    h('div', { class: 'actions' }, h('button', { type: 'button', 'aria-label': `Open ${p.name}`, onclick: () => go('#/group/' + encodeURIComponent(p.id)) }, 'Open')));
+    h('div', { class: 'actions partycardend' }, h('span', { class: 'hint' }, `${p.members.length} of ${seatsOf(p)} seats`),
+      h('button', { type: 'button', 'aria-label': `Open ${p.name}`, onclick: () => go('#/group/' + encodeURIComponent(p.id)) }, 'Open')));
   const list = h('div', { class: 'partylist' });
-  const paintList = () => put(list, parties.length ? parties.map(partyCard) : empty('No groups yet', 'Make one, then send the invite link to each person you watch with.'));
-  const made = h('div', {});      // the invite link of a group just made
+  const paintList = () => put(list, parties.length ? parties.map(partyCard) : empty('No parties yet', 'Start one, then send the invite link to each person you watch with.'));
+  const made = h('div', {});      // the invite link of a party just started
   const form = h('div', {});
   const newBtn = h('button', { type: 'button', class: 'primary', onclick: () => {
-    const name = h('input', { type: 'text', maxlength: 60, placeholder: 'For example, Friday film night', 'aria-label': 'Group name', autocomplete: 'off' });
+    const name = h('input', { type: 'text', maxlength: 60, placeholder: 'For example, Friday film night', 'aria-label': 'Party name', autocomplete: 'off' });
     const save = h('button', { type: 'submit', class: 'primary' }, 'Create');
     const err = h('div', { class: 'err', role: 'alert' });
     const close = () => { put(form); newBtn.hidden = false; newBtn.focus(); };
@@ -2075,14 +2138,14 @@ async function viewGroupList() {
       try {
         const p = await api('/api/party', { name: name.value.trim() });
         parties.unshift(p); paintList(); put(form); newBtn.hidden = false;
-        put(made, cardBox(`Invite people to ${p.name}`, 'Send this link to each person you want in the group. They see who is in it before they join.',
+        put(made, cardBox(`Invite people to ${p.name}`, 'Send this link to each person you want in the party. They see who is in it before they join.',
           p.code ? copyLine(groupLink(p.code), 'Invite link') : null,
-          h('div', { class: 'actions' }, h('button', { type: 'button', onclick: () => go('#/group/' + encodeURIComponent(p.id)) }, 'Open group'))));
+          h('div', { class: 'actions' }, h('button', { type: 'button', onclick: () => go('#/group/' + encodeURIComponent(p.id)) }, 'Open party'))));
         made.querySelector('input')?.focus();
       } catch (ex) { err.textContent = ex.message; save.disabled = false; }
-    } }, h('header', {}, h('h3', {}, 'New group')), h('div', { class: 'copyline plain' }, name, save, h('button', { type: 'button', class: 'ghost', onclick: close }, 'Cancel')), err));
+    } }, h('header', {}, h('h3', {}, 'Start a party')), h('div', { class: 'copyline plain' }, name, save, h('button', { type: 'button', class: 'ghost', onclick: close }, 'Cancel')), err));
     newBtn.hidden = true; put(made); name.focus();
-  } }, 'New group');
+  } }, 'Start a party');
   paintList();
   put(main, h('div', { class: 'pad partypage' },
     h('div', { class: 'partyhead' }, h('h1', { class: 'pagetitle' }, 'Group watch'), newBtn),
@@ -2098,128 +2161,650 @@ async function viewGroupJoin(code) {
   if (!main.isConnected) return;
   if (!inv) return put(main, h('div', { class: 'pad' }, empty('This invite link does not work', 'Ask whoever sent it for a new one.'), back()));
   if (inv.member) return location.replace('#/group/' + encodeURIComponent(inv.id));
-  if (inv.full) return put(main, h('div', { class: 'pad' }, empty(`${inv.name} is full`, 'No one else can join this group. Ask whoever sent the link to make room.'), back()));
+  const names = (inv.members || []).map((m) => (typeof m === 'string' ? m : m && m.name) || '');
+  const seats = Math.max(inv.seats > 0 ? inv.seats : 4, names.length);
+  const full = !!inv.full;
   const err = h('div', { class: 'err', role: 'alert' });
-  const join = h('button', { type: 'button', class: 'primary', onclick: async () => {
+  const join = h('button', { type: 'button', class: 'primary', disabled: full, onclick: async () => {
     join.disabled = true; err.textContent = '';
     try { const p = await api('/api/party/join', { code }); toast(`You joined ${p.name}`); location.replace('#/group/' + encodeURIComponent(p.id)); }
     catch (ex) { err.textContent = ex.message; join.disabled = false; }
-  } }, 'Join group');
-  const names = inv.members || [];
+  } }, 'Join party');
+  const notNow = h('button', { type: 'button', class: 'ghost', onclick: () => go('#/group') }, full ? 'Go to Group watch' : 'Not now');
   put(main, h('div', { class: 'pad' }, h('section', { class: 'statcard partyjoin', 'aria-labelledby': 'join-title' },
     h('span', { class: 'hint' }, 'Group watch invite'), h('h1', { id: 'join-title' }, inv.name),
-    h('p', {}, `${inv.owner_name} made this group.`),
+    inv.owner_name ? h('p', {}, `${inv.owner_name} is the host.`) : null,
     names.length ? h('div', { class: 'partywho' }, partyFaces(names), h('small', {}, `In it: ${andList(names)}`)) : null,
-    h('p', { class: 'dim' }, 'People in this group will see how well each title suits you. They will not see what you have watched or rated.'),
-    err, h('div', { class: 'actions' }, join, h('button', { type: 'button', class: 'ghost', onclick: () => go('#/group') }, 'Not now')))));
-  join.focus();
+    h('p', { class: 'hint' }, `${names.length} of ${seats} seats taken`),
+    full ? h('p', { class: 'moodnote' }, 'All seats are taken. Ask the host to add a seat.')
+      : h('p', { class: 'dim' }, 'People in this party will see how well each title suits you. They will not see what you have watched or rated.'),
+    err, h('div', { class: 'actions' }, join, notNow))));
+  (full ? notNow : join).focus();
 }
+// The open party page asks the server every 15 seconds whether anything changed; this stops it.
+let GROUPPOLL = null;
 async function viewGroup(id) {
+  if (GROUPPOLL) GROUPPOLL();
   const main = shell(spinner());
   const path = '/api/party/' + encodeURIComponent(id);
   let party = await api(path);
   if (!main.isConnected) return;
-  // Who is watching tonight is remembered per group on this device. At least two must be.
+  // Who is watching tonight and the rewatch choice are remembered per party on this device. At least two must be watching.
   const KEY = 'swiftrecs_group_' + id;
-  const st = { type: 'all', seen: 'hide', present: new Set() };
+  const st = { type: 'all', rewatch: 'none', present: new Set(), tab: 'picks' };
   const fixPresent = () => {
     const ids = party.members.map((m) => m.id);
     [...st.present].forEach((x) => { if (!ids.includes(x)) st.present.delete(x); });
     if (st.present.size < 2) ids.forEach((x) => st.present.add(x));
   };
-  try { const saved = JSON.parse(localStorage.getItem(KEY) || '[]'); if (Array.isArray(saved)) saved.forEach((x) => st.present.add(x)); } catch { /* none saved */ }
+  try {   // a list of who is watching (as saved before), or { present, rewatch }
+    const saved = JSON.parse(localStorage.getItem(KEY) || '[]');
+    (Array.isArray(saved) ? saved : Array.isArray(saved && saved.present) ? saved.present : []).forEach((x) => st.present.add(x));
+    if (saved && isRewatch(saved.rewatch)) st.rewatch = saved.rewatch;
+  } catch { /* none saved */ }
   fixPresent();
-  const remember = () => { try { localStorage.setItem(KEY, JSON.stringify([...st.present])); } catch { /* private mode */ } };
+  const remember = () => { try { localStorage.setItem(KEY, JSON.stringify({ present: [...st.present], rewatch: st.rewatch })); } catch { /* private mode */ } };
   const forget = () => { try { localStorage.removeItem(KEY); } catch { /* private mode */ } };
   let seq = 0, timer;
+  let picksStale = false, sayStale = true;   // each tab reloads the next time it is shown
   const later = () => { clearTimeout(timer); timer = setTimeout(load, 300); };   // taps in quick succession make one request
+  const picksChanged = () => { if (st.tab === 'picks') later(); else picksStale = true; };
+  const isHost = (m) => (m.host != null ? !!m.host : !!(m.me && party.owner));
+  const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
   const title = h('h1', { class: 'pagetitle' }, party.name);
   const manage = h('div', { class: 'partymanage', id: 'party-manage', hidden: true });
   const manageBtn = h('button', { type: 'button', class: 'ghost disclose', 'aria-expanded': 'false', 'aria-controls': 'party-manage', onclick: () => {
     manage.hidden = !manage.hidden; manageBtn.setAttribute('aria-expanded', String(!manage.hidden)); if (!manage.hidden) paintManage(); } }, 'Manage', icon(IC.chevron));
-  const who = h('div', { class: 'chips small', role: 'group', 'aria-label': 'Who is watching' });
-  const paintWho = () => put(who, party.members.map((m) => {
-    const b = h('button', { type: 'button', class: 'chip', onclick: () => {
-      if (st.present.has(m.id) && st.present.size <= 2) return toast('At least two of you need to be watching');
-      st.present.has(m.id) ? st.present.delete(m.id) : st.present.add(m.id);
-      pressed(b, st.present.has(m.id)); remember(); later(); } }, m.me ? 'You' : m.name);
-    pressed(b, st.present.has(m.id)); return b;
-  }));
-  const typeSeg = segmented('What to watch', [['all', 'All'], ['movie', 'Films'], ['tv', 'Series']], st.type, (k) => { st.type = k; load(); });
-  const seenBox = h('input', { type: 'checkbox', onchange: () => { st.seen = seenBox.checked ? 'allow' : 'hide'; load(); } });
-  // By mood: Discover's chips. Any mood chosen swaps the rows for one grid of titles that fit it; clearing brings the rows back.
-  const clearMoods = h('button', { type: 'button', class: 'ghost moodmore', hidden: true, onclick: () => { moods.clear(); moodsChanged(); load(); } }, 'Clear moods');
+
+  // The lobby: one place per seat. A person's seat says whether they are watching tonight; an empty one is for inviting someone.
+  const seats = h('div', { class: 'seats', role: 'list', 'aria-label': 'Seats' });
+  const seatNote = h('p', { class: 'hint seatnote' });
+  const inviteBox = h('div', { class: 'seatinvite' });   // the link to copy by hand where the clipboard is not allowed
+  const addSeat = h('button', { type: 'button', class: 'ghost seatadd', onclick: () => setSeats(seatsOf(party) + 1, addSeat) }, icon(PLUS), 'Add a seat');
+  const setSeats = async (n, btn) => {
+    btn.disabled = true;
+    const was = seatsOf(party);
+    try { party = await api(path, { seats: n }); } catch (ex) { btn.disabled = false; return toast(ex.message, 5000); }
+    paintSeats();
+    const now = seatsOf(party);
+    toast(now === was ? 'The seats did not change. Try again in a moment.' : now > was ? 'Seat added' : 'Seat removed');
+    (addSeat.hidden ? seats.querySelector('.seat.open button') : addSeat)?.focus();
+  };
+  const invite = async () => {
+    put(chooser);
+    if (!party.code) return put(inviteBox, h('p', { class: 'hint' }, 'There is no invite link at the moment. Make a new one in Manage.'));
+    const url = groupLink(party.code);
+    try { await navigator.clipboard.writeText(url); put(inviteBox); toast('Invite link copied'); }
+    catch { put(inviteBox, copyLine(url, 'Invite link')); const i = inviteBox.querySelector('input'); i.focus(); i.select(); }
+  };
+  // Someone the host sat in without an invite is "temporary": their taste stays as it was when they were added until they join.
+  const tempLine = (m) => m.me ? `Using your history from ${addedOn(m.added, true)}. Sign in and join to bring it up to date; the host cannot do it for you.`
+    : `Using their history from ${addedOn(m.added)}. Only they can bring it up to date, by signing in and joining; the host cannot do it for them.`;
+  const seatOf = (m) => {
+    const pick = party.members.length >= 2;     // with one person there is no one to leave out
+    const here = !pick || st.present.has(m.id);
+    const small = [m.me ? 'You' : null, m.temp ? 'Temporary' : null, m.votes > 0 ? plural(m.votes, 'vote') : null, here ? null : 'Not tonight'].filter(Boolean).join(' · ');
+    const kids = [h('span', { class: 'avatar sm', 'aria-hidden': 'true' }, initial(m.name)),
+      h('span', { class: 'seatwho' }, h('b', {}, h('span', { class: 'seatname' }, m.name), isHost(m) ? h('span', { class: 'seattag' }, 'Host') : null),
+        small ? h('small', {}, small) : null)];
+    const about = [m.temp ? tempLine(m) : null, pick ? (here ? 'Watching tonight. Press to change.' : 'Not watching tonight. Press to change.') : null].filter(Boolean).join(' ') || null;
+    const inner = pick ? h('button', { type: 'button', class: 'seatmain', 'data-id': String(m.id), 'aria-pressed': String(here), title: about, onclick: () => {
+        if (here && st.present.size <= 2) return toast('At least two of you need to be watching');
+        here ? st.present.delete(m.id) : st.present.add(m.id);
+        remember(); paintSeats(); [...seats.querySelectorAll('.seatmain[data-id]')].find((b) => b.dataset.id === String(m.id))?.focus(); picksChanged(); } }, kids)
+      : h('div', { class: 'seatmain', title: about }, kids);
+    // The host can send a temporary person the invite link straight from their seat.
+    const send = m.temp && party.owner && !m.me ? h('button', { type: 'button', class: 'seatx', 'aria-label': `Copy invite link for ${m.name}`, title: 'Copy invite link',
+      onclick: invite }, icon(LINK)) : null;
+    return h('div', { class: 'seat' + (here ? '' : ' off') + (m.temp ? ' temp' : '') + (send ? ' withx' : ''), role: 'listitem' }, inner, send);
+  };
+  // Add someone: a small chooser of the people on this server who are not in the party yet.
+  let canAdd = true;
+  const chooser = h('div', { class: 'seatchooser', role: 'group', 'aria-label': 'Add someone to a seat' });
+  const closeChooser = (focus) => { put(chooser); if (focus) (seats.querySelector('.seatadd2') || addSeat)?.focus(); };
+  chooser.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); closeChooser(true); } });
+  const openChooser = async () => {
+    put(inviteBox);
+    put(chooser, h('section', { class: 'statcard' }, spinner()));
+    let people;
+    try { ({ people } = await api(path + '/people')); }
+    catch (ex) { canAdd = false; closeChooser(); paintSeats(); if (!/not found/i.test(ex.message)) toast(ex.message, 5000); return; }
+    if (!chooser.isConnected) return;
+    const cancel = h('button', { type: 'button', class: 'ghost', onclick: () => closeChooser(true) }, people && people.length ? 'Cancel' : 'Close');
+    put(chooser, h('section', { class: 'statcard' }, h('header', {}, h('h3', {}, 'Add someone')),
+      people && people.length ? [
+        h('p', { class: 'hint' }, 'They sit in as temporary, with their history as it is today. Only they can bring it up to date, by signing in and joining.'),
+        h('div', { class: 'chips small' }, people.map((p) => {
+          const b = h('button', { type: 'button', class: 'chip', onclick: async () => {
+            chooser.querySelectorAll('button').forEach((x) => (x.disabled = true));
+            const before = new Set(party.members.map((m) => m.id));
+            try { party = await api(path, { add: p.id }); }
+            catch (ex) { chooser.querySelectorAll('button').forEach((x) => (x.disabled = false)); return toast(ex.message, 5000); }
+            party.members.forEach((m) => { if (!before.has(m.id)) st.present.add(m.id); });   // someone just sat in is watching tonight
+            fixPresent(); remember(); closeChooser(); paintSeats(); sayStale = true; picksChanged();
+            toast(`${p.name} added to the party`);
+            (seats.querySelector('.seatadd2') || addSeat).focus();
+          } }, p.name);
+          return b;
+        }))]
+        : h('p', { class: 'hint' }, 'Everyone on this server is already here.'),
+      h('div', { class: 'actions' }, cancel)));
+    (chooser.querySelector('.chip') || cancel).focus();
+  };
+  const openSeat = (last) => {
+    const ring = h('span', { class: 'avatar sm seatring', 'aria-hidden': 'true' }, party.owner ? icon(PLUS) : null);
+    if (!party.owner) return h('div', { class: 'seat open', role: 'listitem' }, h('div', { class: 'seatmain' }, ring, h('span', { class: 'seatwho' }, h('b', {}, 'Open seat'))));
+    const n = seatsOf(party);
+    const drop = last && n - 1 >= Math.max(2, party.members.length) ? h('button', { type: 'button', class: 'seatx', 'aria-label': 'Remove this empty seat',
+      title: 'Remove this empty seat', onclick: () => setSeats(n - 1, drop) }, icon(IC.x)) : null;
+    // Two ways to fill it: copy the invite link, or sit someone from this server in straight away.
+    return h('div', { class: 'seat open' + (drop ? ' withx' : ''), role: 'listitem' },
+      h('div', { class: 'seatmain' }, ring, h('span', { class: 'seatacts' },
+        h('button', { type: 'button', class: 'seatlink', title: 'Copy the invite link', onclick: invite }, 'Invite'),
+        canAdd ? h('button', { type: 'button', class: 'seatlink seatadd2', 'aria-haspopup': 'true', onclick: openChooser }, 'Add someone') : null)), drop);
+  };
+  const paintSeats = () => {
+    const n = seatsOf(party), open = Math.max(0, n - party.members.length);
+    put(seats, party.members.map(seatOf), Array.from({ length: open }, (_, i) => openSeat(i === open - 1)));
+    addSeat.hidden = !party.owner || n >= MAX_SEATS; addSeat.disabled = false;
+    if (!open) put(chooser);
+    seatNote.textContent = `${party.members.length} of ${n} seats taken.` + (party.members.length >= 2 ? ' Press a person to say whether they are watching tonight.' : '');
+    // Everyone sees, in words, whose taste is out of date.
+    put(tempNote, party.members.filter((m) => m.temp && !m.me).map((m) => h('p', { class: 'hint' }, `${m.name} is temporary. ${tempLine(m)}`)));
+  };
+  const tempNote = h('div', { class: 'seattemps' });
+  // When I am the temporary one: say so, and offer to join properly (or leave).
+  const host = () => (party.members.find(isHost) || {}).name || 'The host';
+  const joinPrompt = () => {
+    const me = party.members.find((m) => m.me) || {};
+    const end = h('div', { class: 'actions' });
+    const join = h('button', { type: 'button', class: 'primary', onclick: async () => {
+      join.disabled = true;
+      try { await api(path + '/accept', {}); } catch (ex) { join.disabled = false; return toast(ex.message, 5000); }
+      toast(`You joined ${party.name}`); viewGroup(id);
+    } }, 'Join');
+    put(end, join, h('button', { type: 'button', class: 'ghost', onclick: () => askInline(end, 'Leave this party?', 'Leave party', async () => {
+      await api(path + '/leave', {}); forget(); toast(`You left ${party.name}`); go('#/group'); }) }, 'Leave'));
+    return h('section', { class: 'statcard partynotice' },
+      h('p', {}, `${host()} added you to this party. Your picks here use your history from ${addedOn(me.added, true)}. Join to keep it up to date and to have your say. Only you can do this; the host cannot do it for you.`), end);
+  };
+
+  // Picks: who is watching, films or series, rewatches and moods shape the rows.
+  const typeSeg = segmented('What to watch', [['all', 'All'], ['movie', 'Films'], ['tv', 'Series']], st.type, (k) => { st.type = k; sayStale = true; load(); });
+  const again = rewatchSeg(st.rewatch, (k) => { st.rewatch = k; remember(); sayStale = true; load(); });
+  // Mood: the moods are kept by the server, per person. Either the host picks the mood for everyone, or each person picks
+  // their own and the picks blend them. Any mood that applies swaps the rows for one grid of titles that fit it.
+  // An older server keeps no moods: then the chips are this device's alone, as before (moodLive false).
+  const moodLive = !!(party.mood && typeof party.mood === 'object');
   const moodBox = h('div', { class: 'partymood', id: 'party-moods', hidden: true });
   const moodBtn = h('button', { type: 'button', class: 'ghost disclose', 'aria-expanded': 'false', 'aria-controls': 'party-moods', onclick: () => {
     moodBox.hidden = !moodBox.hidden; moodBtn.setAttribute('aria-expanded', String(!moodBox.hidden)); } });
-  const moodsChanged = () => { clearMoods.hidden = !moods.chosen.size; put(moodBtn, 'By mood', moods.chosen.size ? h('small', {}, `${moods.chosen.size} chosen`) : null, icon(IC.chevron)); };
-  const moods = moodPicker(() => { moodsChanged(); later(); });
-  put(moodBox, h('div', { class: 'inline' }, h('span', {}, 'Titles that fit the mood, scored for everyone watching.'), moods.count, clearMoods), moods.el);
-  moodsChanged();
+  const meOf = () => party.members.find((m) => m.me) || {};
+  const moodMode = () => (party.mood && party.mood.mode === 'each' ? 'each' : 'host');
+  const moodsOf = (mid) => { const e = ((party.mood && party.mood.moods) || []).find((x) => x && x.id === mid); return e && Array.isArray(e.moods) ? e.moods : []; };
+  const hostId = () => (party.members.find(isHost) || {}).id;
+  const iChoose = () => !party.temp && (moodMode() === 'each' || !!party.owner);
+  const moodActive = () => (moodMode() === 'host' ? moodsOf(hostId()).length > 0 : party.members.some((m) => moodsOf(m.id).length > 0));
+  const othersMoods = () => moodMode() === 'each' && party.members.some((m) => !m.me && moodsOf(m.id).length > 0);
+  // What I chose, shown at once; the server hears it a moment later (taps in quick succession make one request).
+  let moodTimer = null, moodSaving = false, moodPending = null;
+  const setLocalMine = (keys) => {
+    if (!party.mood) return;
+    const me = meOf(), list = Array.isArray(party.mood.moods) ? party.mood.moods : (party.mood.moods = []);
+    const e = list.find((x) => x && x.id === me.id);
+    if (e) e.moods = keys; else list.push({ id: me.id, name: me.name, moods: keys });
+  };
+  const saveMoods = (keys, now) => {
+    clearTimeout(moodTimer); moodPending = keys;
+    const run = async () => {
+      moodTimer = null; moodSaving = true;
+      const sent = moodPending;
+      try {
+        const p = await api(path + '/mood', { moods: sent });
+        adopt(p);
+        if (moodTimer) setLocalMine(moodPending);   // a newer choice is on its way: keep showing it
+      } catch (ex) {   // not saved: show what the server has
+        toast(ex.message, 5000);
+        try { adopt(await api(path)); } catch { /* the next check catches up */ }
+        if (!moodTimer) panels.forEach((q) => { if (q.picker) q.picker.set(moodsOf(meOf().id)); });
+      }
+      moodSaving = false;
+      if (!moodTimer) { moodPending = null; refreshMoods(); picksChanged(); }
+    };
+    if (now) return run();
+    moodTimer = setTimeout(run, 600);
+  };
+  // Who chose what, in words: "Sam: Chill and easy, Feel-good · Alex: not chosen yet".
+  const whoEl = () => h('ul', { class: 'moodwho', 'aria-label': 'Who chose which mood' }, party.members.map((m) => {
+    const k = moodsOf(m.id);
+    return h('li', {}, h('b', {}, m.me ? 'You' : m.name), ': ', k.length ? k.map(moodLabel).join(', ') : h('span', { class: 'dim' }, 'not chosen yet'));
+  }));
+  const hostLine = () => {
+    const k = moodsOf(hostId());
+    return h('p', { class: 'partymoodline' }, `${host()} is choosing the mood`, k.length ? [': ', h('b', {}, k.map(moodLabel).join(', '))] : '. Nothing chosen yet.');
+  };
+  // The same choice can be made on Picks and on Your say: each place is a panel, painted from the party.
+  const panels = [];
+  const paintPanel = (pn) => {
+    const mode = moodMode();
+    pn.picker = null; pn.mode = mode; pn.chooser = iChoose();
+    const kids = [];
+    if (pn.where === 'picks' && party.owner) {
+      const seg = segmented('Who picks the mood', [['host', 'Host picks the mood'], ['each', 'Everyone picks their own']], mode, async (k) => {
+        if (k === moodMode()) return;
+        seg.querySelectorAll('button').forEach((b) => (b.disabled = true));
+        try { adopt(await api(path, { mood_mode: k })); toast(k === 'each' ? 'Everyone picks their own mood now' : 'You pick the mood for everyone now'); }
+        catch (ex) { toast(ex.message, 5000); }
+        refreshMoods(true); picksChanged();
+        pn.box.querySelector('.partymodeseg .on')?.focus();
+      });
+      seg.classList.add('partymodeseg');
+      kids.push(seg);
+    }
+    if (iChoose()) {
+      const pk = moodPicker(() => {
+        const keys = pk.keys();
+        setLocalMine(keys);
+        panels.forEach((q) => { if (q !== pn && q.picker) q.picker.set(keys); });
+        paintWho(); paintMoodBtn(); saveMoods(keys);
+      });
+      pk.set(moodsOf(meOf().id));
+      pn.picker = pk;
+      kids.push(h('div', { class: 'inline' }, h('span', {}, mode === 'host' ? 'You choose the mood for everyone watching.' : "Choose your mood. The picks blend everyone's."), pk.count), pk.el);
+    } else if (mode === 'host') kids.push(hostLine());
+    if (mode === 'each') kids.push(whoEl());
+    if (party.temp && mode === 'each') kids.push(h('p', { class: 'hint' }, 'Join the party to choose your own mood.'));
+    put(pn.box, kids);
+  };
+  const paintWho = () => panels.forEach((pn) => { const w = pn.box.querySelector('.moodwho'); if (w) w.replaceWith(whoEl()); });
+  // After the party changed: a panel being used keeps its chips and only the words change; the others are painted again.
+  const refreshMoods = (all) => {
+    panels.forEach((pn) => {
+      const same = pn.mode === moodMode() && pn.chooser === iChoose();   // a change of mode always paints the panel again
+      if (!all && same && (moodTimer || moodSaving || pn.box.contains(document.activeElement))) {
+        const w = pn.box.querySelector('.moodwho'); if (w) w.replaceWith(whoEl());
+        const l = pn.box.querySelector('.partymoodline'); if (l) l.replaceWith(hostLine());
+      } else paintPanel(pn);
+    });
+    paintMoodBtn();
+  };
+  const paintMoodBtn = () => {
+    if (!moodLive) return put(moodBtn, 'Mood', moods.chosen.size ? h('small', {}, `${moods.chosen.size} chosen`) : null, icon(IC.chevron));
+    const n = moodMode() === 'host' ? moodsOf(hostId()).length : party.members.filter((m) => moodsOf(m.id).length).length;
+    const small = !n ? null : moodMode() === 'host' ? `${n} chosen` : `${n} of ${party.members.length} chosen`;
+    put(moodBtn, 'Mood', small ? h('small', {}, small) : null, icon(IC.chevron));
+    if (sayMoodBtn) put(sayMoodBtn, 'Your mood', small ? h('small', {}, small) : null, icon(IC.chevron));
+    if (sayMood) {
+      const readOnly = !iChoose() && moodMode() === 'host';
+      sayMoodBtn.hidden = readOnly || party.temp; if (readOnly || party.temp) { sayMoodBox.hidden = true; sayMoodBtn.setAttribute('aria-expanded', 'false'); }
+      put(sayMoodRO, readOnly && !party.temp ? hostLine() : null);
+    }
+  };
+  // "Back to all picks": clears my moods. With others' moods still chosen the button says what it does.
+  const clearMine = async (btn) => {
+    btn.disabled = true;
+    setLocalMine([]); panels.forEach((q) => q.picker && q.picker.set([]));
+    paintWho(); paintMoodBtn();
+    await saveMoods([], true);
+  };
+  // Legacy (older server): Discover's chips on this device only.
+  const moods = moodPicker(() => { paintMoodBtn(); later(); });
+  if (moodLive) panels.push({ where: 'picks', box: moodBox, picker: null });
+  else put(moodBox, h('div', { class: 'inline' }, h('span', {}, 'Titles that fit the mood, scored for everyone watching.'), moods.count,
+    h('button', { type: 'button', class: 'ghost moodmore', onclick: () => { moods.clear(); paintMoodBtn(); load(); } }, 'Clear moods')), moods.el);
+  // On Your say: the same picker, so a guest can set their mood without opening Picks; in host mode only the line about the host.
+  const sayMoodBox = moodLive ? h('div', { class: 'partymood', id: 'party-saymood', hidden: true }) : null;
+  const sayMoodBtn = moodLive ? h('button', { type: 'button', class: 'ghost disclose', 'aria-expanded': 'false', 'aria-controls': 'party-saymood', onclick: () => {
+    sayMoodBox.hidden = !sayMoodBox.hidden; sayMoodBtn.setAttribute('aria-expanded', String(!sayMoodBox.hidden)); } }) : null;
+  const sayMoodRO = moodLive ? h('div', {}) : null;
+  const sayMood = moodLive ? h('div', { class: 'partymoods partysaymood' }, sayMoodRO, sayMoodBtn, sayMoodBox) : null;
+  if (moodLive) panels.push({ where: 'say', box: sayMoodBox, picker: null });
+  panels.forEach(paintPanel);
+  paintMoodBtn();
+  // Party-only votes on a pick, inside its small card: for every member (a temporary one joins first). They never touch anyone's own ratings.
+  const pickActs = party.temp ? null : (it, c) => h('div', { class: 'fitacts', role: 'group', 'aria-label': `Your say on ${it.title}, for this party only` },
+    h('small', {}, 'For this party only'),
+    h('div', { class: 'fitactsrow' },
+      h('button', { type: 'button', class: 'partyvote', onclick: (e) => pickVote(it, c, 'want', e.currentTarget) }, "I'd watch it"),
+      h('button', { type: 'button', class: 'partyvote', title: VETO_TITLE, onclick: (e) => pickVote(it, c, 'pass', e.currentTarget) }, 'Not for this party')));
+  const pickVote = async (it, c, v, btn) => {
+    btn.disabled = true;
+    let r;
+    try { r = await vote(it, v); } catch (ex) { btn.disabled = false; return toast(ex.message, 5000); }
+    said(r, 1); sayStale = true;
+    const opener = closeFitPop();
+    if (v !== 'pass') { opener?.focus({ preventScroll: true }); return toast(`You'd watch "${it.title}". This party's picks will take it into account.`, 5000); }
+    const parent = c.parentNode, before = c.nextElementSibling, next = before || c.previousElementSibling;
+    c.remove();   // gone from this party's picks; the rest close up around it
+    (next && (next.querySelector('.fits') || next.querySelector('.art')))?.focus({ preventScroll: true });
+    loadVetoes();
+    toast(`"${it.title}" removed from this party's picks`, 7000, ['Undo', async () => {
+      try { said(await vote(it, null), -1); } catch (ex) { return toast(ex.message, 5000); }
+      if (parent && parent.isConnected) (before && before.parentNode === parent) ? parent.insertBefore(c, before) : parent.append(c);
+      loadVetoes();
+    }]);
+  };
+  // Removed from this party: every title someone said "Not for this party" to, and by whom. Only the person who removed one can put it back.
+  const vetoBox = h('div', { class: 'partyvetoes', id: 'party-vetoes', hidden: true });
+  const vetoBtn = h('button', { type: 'button', class: 'ghost disclose', 'aria-expanded': 'false', 'aria-controls': 'party-vetoes', onclick: () => {
+    vetoBox.hidden = !vetoBox.hidden; vetoBtn.setAttribute('aria-expanded', String(!vetoBox.hidden)); } }, 'Removed from this party', icon(IC.chevron));
+  let tseq = 0;
+  const loadVetoes = async () => {
+    const mine = ++tseq;
+    let items;
+    try { ({ items } = await api(path + '/vetoes')); } catch { if (mine === tseq && vetoBtn.parentNode) vetoBtn.parentNode.hidden = true; return; }
+    if (mine !== tseq || !vetoBtn.parentNode) return;
+    items = items || [];
+    vetoBtn.parentNode.hidden = !items.length;
+    if (!items.length) { vetoBox.hidden = true; vetoBtn.setAttribute('aria-expanded', 'false'); }
+    put(vetoBtn, `Removed from this party (${items.length})`, icon(IC.chevron));
+    put(vetoBox, h('div', { class: 'list votelist' }, items.map(vetoRow)));
+  };
+  const vetoRow = (it) => {
+    const by = Array.isArray(it.by) ? it.by : [];
+    const back = it.mine ? h('button', { type: 'button', 'aria-label': `Put ${it.title} back in this party's picks`, onclick: async () => {
+      back.disabled = true;
+      try { said(await vote(it, null), -1); } catch (ex) { back.disabled = false; return toast(ex.message, 5000); }
+      toast(`"${it.title}" is back in this party's picks`);
+      sayStale = true; if (st.tab === 'picks') load(); else picksStale = true;
+      await loadVetoes();
+      (vetoBox.querySelector('button') || (vetoBtn.parentNode.hidden ? moodBtn : vetoBtn)).focus();
+    } }, 'Put back') : null;
+    const row = h('div', { class: 'listrow' },
+      it.poster ? h('img', { src: IMG + 'w92' + it.poster, alt: '', loading: 'lazy' }) : h('span', { class: 'noimg' }),
+      h('span', { class: 'grow' }, h('b', {}, h('a', { href: `#/title/${it.type}/${it.id}` }, it.title)),
+        h('small', {}, [it.year, by.length ? `removed by ${andList(by)}` : 'removed'].filter(Boolean).join(' · '))),
+      back ? h('div', { class: 'rowactions' }, back) : null);
+    return row;
+  };
   const ctl = h('div', { class: 'partyctl' },
-    h('div', { class: 'field' }, h('span', {}, 'Who is watching'), who),
-    h('div', { class: 'partyopts' }, typeSeg, switchEl(seenBox, 'Include titles some of you have seen')),
-    h('div', { class: 'partymoods' }, moodBtn, moodBox));
+    h('div', { class: 'partyopts' }, typeSeg, again),
+    h('div', { class: 'partymoods' }, moodBtn, moodBox),
+    h('div', { class: 'partymoods', hidden: true }, vetoBtn, vetoBox));
   const thin = h('div', { class: 'partythin' });
   const paintThin = (members) => put(thin, (members || []).filter((m) => m.thin && st.present.has(m.id)).map((m) => h('p', { class: 'hint' },
     m.me ? "You haven't rated much yet, so your side is a rough guess." : `${m.name} hasn't rated much yet, so their side is a rough guess.`)));
   const body = h('div', { class: 'partybody' });
   const alone = () => h('div', { class: 'pad' }, empty('Only you so far', party.owner ? 'Send the invite link to the people you watch with. Picks appear once someone joins.' : 'Picks appear once someone else joins.'),
     party.owner && party.code ? h('div', { class: 'partyalone' }, copyLine(groupLink(party.code), 'Invite link')) : null);
-  const load = async () => {
+  // The party's top pick, as a banner like Home's: the picture, why it suits everyone, and the way to its page.
+  const heroVote = async (it, v, btn) => {
+    const undoing = v === 'want' && btn.getAttribute('aria-pressed') === 'true';
+    btn.disabled = true;
+    let r;
+    try { r = await vote(it, undoing ? null : v); } catch (ex) { btn.disabled = false; return toast(ex.message, 5000); }
+    said(r, undoing ? -1 : 1); sayStale = true;
+    if (v === 'want') {
+      btn.disabled = false; pressed(btn, !undoing); it.my_vote = undoing ? null : 'want';
+      return toast(undoing ? `Vote on "${it.title}" cleared` : `You'd watch "${it.title}". This party's picks will take it into account.`, 5000);
+    }
+    loadVetoes();
+    const back = () => load(true).then(() => body.querySelector('.partyhero .primary, .card .art')?.focus({ preventScroll: true }));
+    back();
+    toast(`"${it.title}" removed from this party's picks`, 7000, ['Undo', async () => {
+      try { said(await vote(it, null), -1); } catch (ex) { return toast(ex.message, 5000); }
+      loadVetoes(); back();
+    }]);
+  };
+  const heroEl = (it) => {
+    const reasons = (Array.isArray(it.reasons) ? it.reasons : []).filter(Boolean).slice(0, 3);
+    const art = [it.backdrop ? `--wide:url(${IMG}w1280${it.backdrop})` : '', it.poster ? `--poster:url(${IMG}w780${it.poster})` : ''].filter(Boolean).join(';');
+    const want = pickActs ? h('button', { type: 'button', class: 'partyvote', onclick: (e) => heroVote(it, 'want', e.currentTarget) }, "I'd watch it") : null;
+    if (want) pressed(want, it.my_vote === 'want');
+    const pass = pickActs ? h('button', { type: 'button', class: 'partyvote', title: VETO_TITLE, onclick: (e) => heroVote(it, 'pass', e.currentTarget) }, 'Not for this party') : null;
+    const fits = fitLine(it, st.present, null);
+    return h('section', { class: 'partyhero', 'aria-labelledby': 'party-hero-title' },
+      h('div', { class: 'partyheroart', style: art, 'aria-hidden': 'true' }),
+      h('div', { class: 'partyheroin' },
+        it.poster ? h('img', { class: 'partyheroposter', src: IMG + 'w342' + it.poster, alt: '' }) : null,
+        h('div', { class: 'partyherotext' },
+          h('span', { class: 'kicker' }, 'Top pick for the party'),
+          h('h2', { id: 'party-hero-title' }, it.title),
+          h('div', { class: 'facts' }, [it.type === 'tv' ? 'Series' : 'Movie', it.year].filter(Boolean).map((f) => h('span', {}, String(f))),
+            it.match != null ? h('span', { class: 'partymatch' }, `${Math.round(it.match)}% match`) : null, rateEl(it, 'inline')),
+          it.works_line ? h('p', { class: 'partyworks' }, it.works_line) : it.tag ? h('p', { class: 'partyworks' }, it.tag) : null,
+          reasons.length ? h('ul', { class: 'partyreasons', 'aria-label': 'Why it was picked' }, reasons.map((x) => h('li', {}, x)))
+            : it.why ? h('p', { class: 'partyreasons' }, it.why) : null,
+          fits),
+        h('div', { class: 'actions partyheroacts', role: 'group', 'aria-label': `${it.title}, the party's top pick` },
+          h('button', { type: 'button', class: 'primary', onclick: () => go(`#/title/${it.type}/${it.id}`) }, 'View details'), want, pass)));
+  };
+  // Mood results: the server's sentence on how well they fit, then one grid. Each poster says how it fits the mood.
+  const moodResults = (r) => {
+    const items = r.items || [];
+    const mineSet = moodsOf(meOf().id).length > 0 && (moodMode() === 'each' || party.owner);
+    const backBtn = mineSet ? h('button', { type: 'button', class: 'ghost', onclick: (e) => clearMine(e.currentTarget) },
+      othersMoods() ? 'Clear my moods' : 'Back to all picks') : null;
+    const used = (Array.isArray(r.moods_used) ? r.moods_used : []).filter((u) => u && Array.isArray(u.moods) && u.moods.length);
+    let grid = null;
+    if (items.length) {
+      grid = withFits(gridEl(items, (it) => ({ ...groupOpts(it), note: withSeen(it, it.mood_line || it.works_line || it.tag || null) })), st.present, pickActs);
+      grid.querySelectorAll('.card').forEach((c) => { const it = c._it;
+        if (it.mood_line && it.works_line) c.querySelector('.sub')?.after(h('div', { class: 'sub partyworksub' }, it.works_line)); });
+    }
+    return h('div', { class: 'pad partymoodres' },
+      h('div', { class: 'partymoodhead' }, h('h2', { class: 'partysummary' }, r.summary || 'Picks for the mood'), backBtn),
+      used.length ? h('p', { class: 'hint' }, used.map((u) => `${u.name}: ${u.moods.map(moodLabel).join(', ')}`).join(' · ')) : null,
+      grid || empty('Nothing matched', 'Try a different mood, or allow rewatches.'));
+  };
+  // A reload the person did not ask for (someone else changed something) keeps the page where it was: same height
+  // while it swaps, the same scroll position, and each row scrolled as far as before.
+  const keepPlace = (box, fn) => {
+    const y = window.scrollY, tall = box.offsetHeight;
+    const lefts = [...box.querySelectorAll('.row')].map((r) => [r.dataset.row || '', r.querySelector('.strip')?.scrollLeft || 0]);
+    box.style.minHeight = tall + 'px';
+    fn();
+    [...box.querySelectorAll('.row')].forEach((r, i) => { const was = lefts.find(([k]) => k && k === r.dataset.row) || (!r.dataset.row && lefts[i]);
+      const s = r.querySelector('.strip'); if (s && was && was[1]) s.scrollLeft = was[1]; });
+    box.style.minHeight = '';
+    if (box.offsetHeight < tall) box.style.minHeight = tall + 'px';
+    if (window.scrollY !== y) window.scrollTo({ top: y, behavior: 'instant' });
+  };
+  const load = async (quiet) => {
     clearTimeout(timer);
+    picksStale = false;
     const mine = ++seq;
     ctl.hidden = party.members.length < 2;
     if (party.members.length < 2) { paintThin([]); return put(body, alone()); }
     const present = [...st.present];
-    put(body, h('div', { class: 'partywait', role: 'status' }, spinner(), h('p', { class: 'dim' }, 'Working out what suits all of you')));
+    if (!quiet) { body.style.minHeight = ''; put(body, h('div', { class: 'partywait', role: 'status' }, spinner(), h('p', { class: 'dim' }, 'Working out what suits all of you'))); }
+    const show = (...kids) => (quiet ? keepPlace(body, () => put(body, ...kids)) : put(body, ...kids));
     try {
-      if (moods.chosen.size) {
-        const f = { moods: moods.keys(), sort: 'for_you', hide_seen: st.seen === 'hide', langs: [], present, seen: st.seen, ...(st.type === 'all' ? {} : { type: st.type }) };
-        const r = await api(path + '/moodpick', f);
+      const typeQ = st.type === 'all' ? {} : { type: st.type };
+      if (moodLive && moodActive()) {
+        let r = null;
+        try { r = await api(path + '/moodpick', { present, rewatch: st.rewatch, ...typeQ }); }
+        catch (ex) { if (!/nobody has chosen/i.test(ex.message)) throw ex; }   // then the usual rows
+        if (mine !== seq || !body.isConnected) return;
+        if (r) { if (r.members) paintThin(r.members); return show(moodResults(r)); }
+      } else if (!moodLive && moods.chosen.size) {
+        const r = await api(path + '/moodpick', { moods: moods.keys(), sort: 'for_you', langs: [], present, rewatch: st.rewatch, ...typeQ });
         if (mine !== seq || !body.isConnected) return;
         if (r.members) paintThin(r.members);
-        put(body, h('div', { class: 'pad' }, moodNote(r, moods.names()), r.items.length ? withFits(gridEl(r.items, groupOpts), st.present)
-          : empty('Nothing matched', 'Try removing a mood, or include titles some of you have seen.')));
-      } else {
-        const r = await api(`${path}/recs?` + new URLSearchParams({ present: present.join(','), type: st.type, seen: st.seen }));
-        if (mine !== seq || !body.isConnected) return;
-        paintThin(r.members);
-        put(body, r.rows.length ? r.rows.map((row) => withFits(rowEl(row, groupOpts), st.present))
-          : h('div', { class: 'pad' }, empty('Nothing to suggest yet', 'Try including titles some of you have seen, or a different mix of people.')));
+        return show(h('div', { class: 'pad' }, moodNote(r, moods.names()), r.items.length ? withFits(gridEl(r.items, groupOpts), st.present, pickActs)
+          : empty('Nothing matched', 'Try removing a mood, or allow rewatches.')));
       }
-    } catch (ex) { if (mine === seq && body.isConnected) put(body, h('div', { class: 'pad' }, empty('Could not load picks', ex.message))); }
+      const r = await api(`${path}/recs?` + new URLSearchParams({ present: present.join(','), type: st.type, rewatch: st.rewatch }));
+      if (mine !== seq || !body.isConnected) return;
+      paintThin(r.members);
+      const rows = (r.rows || []).filter((row) => row && Array.isArray(row.items) && row.items.length);
+      show(r.hero ? heroEl(r.hero) : null,
+        rows.map((row) => withFits(rowEl({ ...row, subtitle: row.why || row.subtitle }, groupOpts), st.present, pickActs)),
+        rows.length || r.hero ? null : h('div', { class: 'pad' }, empty('Nothing to suggest yet', 'Try allowing rewatches, or a different mix of people.')));
+    } catch (ex) {
+      if (mine !== seq || !body.isConnected) return;
+      if (quiet) picksStale = true;   // what is on screen stays; the next check tries again
+      else put(body, h('div', { class: 'pad' }, empty('Could not load picks', ex.message)));
+    }
   };
-  // Manage: the owner renames, shares or renews the link and removes people; anyone can leave.
+
+  // Your say: optional votes on titles from the others' picks. Each vote reshapes the party's picks.
+  const ballot = h('div', { class: 'partyballot' });
+  const votesBox = h('div', { class: 'partyvotes', id: 'party-votes', hidden: true });
+  let voteCount = (party.members.find((m) => m.me) || {}).votes;
+  const votesBtn = h('button', { type: 'button', class: 'ghost disclose', 'aria-expanded': 'false', 'aria-controls': 'party-votes', onclick: () => {
+    votesBox.hidden = !votesBox.hidden; votesBtn.setAttribute('aria-expanded', String(!votesBox.hidden)); if (!votesBox.hidden) loadVotes(); } });
+  const paintCount = () => put(votesBtn, typeof voteCount === 'number' ? `Your votes (${voteCount})` : 'Your votes', icon(IC.chevron));
+  const setCount = (n) => {
+    if (typeof n !== 'number' || n < 0) return;
+    voteCount = n; paintCount();
+    const me = party.members.find((m) => m.me);
+    if (me && me.votes !== n) { me.votes = n; if (!seats.contains(document.activeElement)) paintSeats(); }
+  };
+  // After a vote: the picks are out of date, and the count is the server's, or worked out here if it does not say.
+  const said = (r, delta) => { picksStale = true; setCount(r && typeof r.votes === 'number' ? r.votes : typeof voteCount === 'number' ? voteCount + delta : undefined); };
+  const vote = (it, v) => api(path + '/vote', { type: it.type, id: it.id, vote: v });
+  const myVote = (it) => (it.my_vote === 'want' || it.my_vote === 'pass' ? it.my_vote : null);
+  let bseq = 0, vseq = 0;
+  const loadBallot = async (focus, quiet) => {
+    sayStale = false;
+    const mine = ++bseq;
+    if (party.temp) return put(ballot, joinPrompt());   // a temporary member's votes would not count, so ask them to join first
+    if (!quiet) { ballot.style.minHeight = ''; put(ballot, h('div', { class: 'partywait', role: 'status' }, spinner(), h('p', { class: 'dim' }, 'Finding titles to ask you about'))); }
+    try {
+      const r = await api(`${path}/ballot?` + new URLSearchParams({ type: st.type, rewatch: st.rewatch }));
+      if (mine !== bseq || !ballot.isConnected) return;
+      setCount(r.votes);
+      if (quiet) keepPlace(ballot, () => paintBallot(r.items || [], false)); else paintBallot(r.items || [], focus);
+    } catch (ex) {
+      if (mine !== bseq || !ballot.isConnected) return;
+      if (quiet) sayStale = true; else put(ballot, empty('Could not load titles', ex.message));
+    }
+  };
+  const paintBallot = (items, focus) => {
+    if (!items.length) return put(ballot, party.members.length < 2 ? empty('Nothing to vote on yet', 'Titles appear here once someone else joins the party.')
+      : empty('You are all caught up', 'There is nothing new from the others right now. Check back after they have rated a few more.'));
+    const grid = withFits(gridEl(items, (it) => ({ ...groupOpts(it), quick: false })), st.present);
+    grid.classList.add('ballot');
+    grid.querySelectorAll('.card').forEach((c) => c.append(ballotActs(c)));
+    put(ballot, grid);
+    if (focus) grid.querySelector('.ballotacts button')?.focus({ preventScroll: true });
+  };
+  const ballotActs = (c) => {
+    const it = c._it;
+    const press = async (v) => {
+      btns.forEach((b) => (b.disabled = true));
+      let r;
+      try { r = await vote(it, v); } catch (ex) { btns.forEach((b) => (b.disabled = false)); return toast(ex.message, 5000); }
+      said(r, 1);
+      const hadFocus = c.contains(document.activeElement);
+      const parent = c.parentNode, before = c.nextElementSibling, next = before || c.previousElementSibling;
+      c.remove();   // the rest close up around it; nothing above moves
+      if (next) { if (hadFocus) next.querySelector('.ballotacts button')?.focus({ preventScroll: true }); } else loadBallot(hadFocus);
+      if (!votesBox.hidden) loadVotes();
+      if (v === 'pass') loadVetoes();
+      toast(v === 'want' ? `You'd watch "${it.title}"` : `"${it.title}" removed from this party's picks`, 6000, ['Undo', async () => {
+        try { said(await vote(it, null), -1); } catch (ex) { return toast(ex.message, 5000); }
+        btns.forEach((b) => (b.disabled = false));
+        if (parent && parent.isConnected) (before && before.parentNode === parent) ? parent.insertBefore(c, before) : parent.append(c);
+        else loadBallot();
+        if (!votesBox.hidden) loadVotes();
+        if (v === 'pass') loadVetoes();
+      }]);
+    };
+    const btns = [h('button', { type: 'button', onclick: () => press('want') }, "I'd watch it"),
+      h('button', { type: 'button', class: 'ghost partyvote', title: VETO_TITLE, onclick: () => press('pass') }, 'Not for this party')];
+    return h('div', { class: 'ballotacts', role: 'group', 'aria-label': `Your say on ${it.title}` }, btns);
+  };
+  const loadVotes = async () => {
+    const mine = ++vseq;
+    if (!votesBox.firstChild) put(votesBox, spinner());
+    try {
+      const r = await api(path + '/votes');
+      if (mine !== vseq || !votesBox.isConnected) return;
+      const items = r.items || [];
+      setCount(items.length);
+      put(votesBox, items.length ? h('div', { class: 'list votelist' }, items.map(voteRow)) : h('p', { class: 'hint' }, 'You have not voted on anything yet.'));
+    } catch (ex) { if (mine === vseq && votesBox.isConnected) put(votesBox, h('p', { class: 'hint' }, ex.message)); }
+  };
+  const voteRow = (it) => {
+    let cur = myVote(it);
+    const set = async (v) => {
+      if (v === cur) return;
+      const all = [want, pass, clear];
+      all.forEach((b) => (b.disabled = true));
+      try { said(await vote(it, v), v === null ? -1 : cur ? 0 : 1); } catch (ex) { all.forEach((b) => (b.disabled = false)); return toast(ex.message, 5000); }
+      cur = v;
+      if (v === null) {
+        const next = row.nextElementSibling || row.previousElementSibling;
+        row.remove();
+        if (next) next.querySelector('.rowactions button')?.focus({ preventScroll: true });
+        else { put(votesBox, h('p', { class: 'hint' }, 'You have not voted on anything yet.')); votesBtn.focus(); }
+        sayStale = true;   // the title can come back to vote on
+        return toast(`Vote on "${it.title}" cleared`);
+      }
+      all.forEach((b) => (b.disabled = false));
+      pressed(want, cur === 'want'); pressed(pass, cur === 'pass');
+      loadVetoes();
+      toast(cur === 'want' ? `You'd watch "${it.title}"` : `"${it.title}" removed from this party's picks`);
+    };
+    const want = h('button', { type: 'button', onclick: () => set('want') }, "I'd watch it");
+    const pass = h('button', { type: 'button', title: VETO_TITLE, onclick: () => set('pass') }, 'Not for this party');
+    const clear = h('button', { type: 'button', class: 'ghost', 'aria-label': `Clear your vote on ${it.title}`, onclick: () => set(null) }, 'Clear');
+    pressed(want, cur === 'want'); pressed(pass, cur === 'pass');
+    const row = h('div', { class: 'listrow' },
+      it.poster ? h('img', { src: IMG + 'w92' + it.poster, alt: '', loading: 'lazy' }) : h('span', { class: 'noimg' }),
+      h('span', { class: 'grow' }, h('b', {}, h('a', { href: `#/title/${it.type}/${it.id}` }, it.title)), h('small', {}, subOf(it))),
+      h('div', { class: 'rowactions', role: 'group', 'aria-label': `Your vote on ${it.title}` }, want, pass, clear));
+    return row;
+  };
+  paintCount();
+
+  // Two tabs for everyone: the picks, and the optional say on them.
+  const picksPanel = h('div', { id: 'party-picks', role: 'tabpanel', 'aria-labelledby': 'party-tab-picks' }, h('div', { class: 'pad' }, ctl, thin), body);
+  const sayPanel = h('div', { class: 'pad partysay', id: 'party-say', role: 'tabpanel', 'aria-labelledby': 'party-tab-say', hidden: true },
+    h('p', { class: 'dim partyintro' }, `Optional. Say what you would watch from the others' picks and the party's picks update. Do nothing and the picks use what ${CFG.name} already knows about you.`),
+    h('p', { class: 'partyonly' }, 'Votes only affect this party. They never change your own history, ratings or picks.'),
+    party.temp ? null : sayMood, ballot, party.temp ? null : h('div', { class: 'partyvotesbox' }, votesBtn, votesBox));
+  const TABS = [['picks', 'Picks', picksPanel], ['say', 'Your say', sayPanel]];
+  const tabs = h('div', { class: 'segmented partytabs', role: 'tablist', 'aria-label': party.name },
+    TABS.map(([k, label, panel]) => h('button', { type: 'button', role: 'tab', id: 'party-tab-' + k, 'aria-controls': panel.id, onclick: () => showTab(k) }, label)));
+  tabs.addEventListener('keydown', (e) => {   // arrow keys move between the tabs, as in any tab list
+    const i = TABS.findIndex(([k]) => k === st.tab);
+    const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: TABS.length - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault(); showTab(TABS[(to + TABS.length) % TABS.length][0], true);
+  });
+  const showTab = (key, focus) => {
+    st.tab = key;
+    TABS.forEach(([k, , panel], i) => { const t = tabs.children[i], on = k === key;
+      t.classList.toggle('on', on); t.setAttribute('aria-selected', String(on)); t.tabIndex = on ? 0 : -1; panel.hidden = !on; });
+    if (focus) tabs.children[TABS.findIndex(([k]) => k === key)].focus();
+    if (key === 'picks' && picksStale) load();
+    if (key === 'say' && sayStale) loadBallot();
+  };
+
+  // Manage: the host renames, shares or renews the link and removes people; anyone can leave.
   const paintManage = () => {
-    const nameIn = h('input', { type: 'text', value: party.name, maxlength: 60, 'aria-label': 'Group name', autocomplete: 'off' });
+    const nameIn = h('input', { type: 'text', value: party.name, maxlength: 60, 'aria-label': 'Party name', autocomplete: 'off' });
     const saveName = h('button', { type: 'submit' }, 'Save');
     const rename = h('form', { class: 'copyline plain', onsubmit: async (e) => {
       e.preventDefault();
       const name = nameIn.value.trim();
       if (!name || name === party.name) return;
       saveName.disabled = true;
-      try { party = await api(path, { name }); title.textContent = party.name; toast('Group renamed'); } catch (ex) { toast(ex.message, 5000); }
+      try { party = await api(path, { name }); title.textContent = party.name; tabs.setAttribute('aria-label', party.name); toast('Party renamed'); } catch (ex) { toast(ex.message, 5000); }
       saveName.disabled = false;
     } }, nameIn, saveName);
     const renew = h('button', { type: 'button', class: 'ghost', onclick: async () => {
       renew.disabled = true;
-      try { party = await api(path, { renew_code: true }); paintManage(); toast('New link made'); manage.querySelector('.copyline:not(.plain) input')?.focus(); }
+      try { party = await api(path, { renew_code: true }); put(inviteBox); paintManage(); toast('New link made'); manage.querySelector('.copyline:not(.plain) input')?.focus(); }
       catch (ex) { toast(ex.message, 5000); renew.disabled = false; }
     } }, 'New link');
     const people = h('div', { class: 'list' }, party.members.map((m) => {
       const acts = h('div', { class: 'rowactions' }, m.me ? null : h('button', { type: 'button', class: 'ghost', 'aria-label': `Remove ${m.name}`, onclick: () =>
         askInline(acts, `Remove ${m.name}?`, 'Remove', async () => {
-          party = await api(path, { remove: m.id }); fixPresent(); remember(); paintWho(); paintManage(); load(); toast(`${m.name} removed from the group`); }) }, 'Remove'));
+          party = await api(path, { remove: m.id }); fixPresent(); remember(); paintSeats(); paintManage(); sayStale = true;
+          st.tab === 'picks' ? load() : (picksStale = true); toast(`${m.name} removed from the party`); }) }, 'Remove'));
       return h('div', { class: 'listrow' }, h('span', { class: 'avatar sm', 'aria-hidden': 'true' }, initial(m.name)),
-        h('span', { class: 'grow' }, h('b', {}, m.name), m.me ? h('small', {}, 'You') : null), acts);
+        h('span', { class: 'grow' }, h('b', {}, m.name), m.me || m.temp ? h('small', {}, [m.me ? 'You' : null, m.temp ? 'Temporary' : null].filter(Boolean).join(' · ')) : null), acts);
     }));
     const end = h('div', { class: 'actions' },
-      h('button', { type: 'button', onclick: () => askInline(end, 'Leave this group? You would need a new invite to join again.', 'Leave group', async () => {
-        await api(path + '/leave', {}); forget(); toast(`You left ${party.name}`); go('#/group'); }) }, 'Leave group'),
-      party.owner ? h('button', { type: 'button', class: 'ghost', onclick: () => askInline(end, 'Delete this group for everyone? This cannot be undone.', 'Delete group', async () => {
-        await api(path, undefined, 'DELETE'); forget(); toast(`${party.name} deleted`); go('#/group'); }) }, 'Delete group') : null);
+      h('button', { type: 'button', onclick: () => askInline(end, 'Leave this party? You would need a new invite to join again.', 'Leave party', async () => {
+        await api(path + '/leave', {}); forget(); toast(`You left ${party.name}`); go('#/group'); }) }, 'Leave party'),
+      party.owner ? h('button', { type: 'button', class: 'ghost', onclick: () => askInline(end, 'Delete this party for everyone? This cannot be undone.', 'Delete party', async () => {
+        await api(path, undefined, 'DELETE'); forget(); toast(`${party.name} deleted`); go('#/group'); }) }, 'Delete party') : null);
     put(manage, h('section', { class: 'statcard' }, party.owner ? [
       h('div', { class: 'field partysec' }, h('span', {}, 'Name'), rename),
       h('div', { class: 'field partysec' }, h('span', {}, 'Invite link'), party.code ? copyLine(groupLink(party.code), 'Invite link') : null,
@@ -2227,9 +2812,83 @@ async function viewGroup(id) {
       h('div', { class: 'field partysec' }, h('span', {}, 'People'), people)] : null,
     h('div', { class: 'partysec' }, end)));
   };
-  paintWho();
-  put(main, h('div', { class: 'pad partypage' }, h('div', { class: 'partyhead' }, title, manageBtn), manage, ctl, thin), body);
+  paintSeats();
+  put(main, h('div', { class: 'pad partypage' }, h('div', { class: 'partyhead' }, title, manageBtn), party.temp ? joinPrompt() : null, manage,
+    h('div', { class: 'lobby' }, seats, h('div', { class: 'seatfoot' }, seatNote, addSeat), tempNote, inviteBox, chooser), tabs), picksPanel, sayPanel);
+  // The host has the main screen, so Picks comes first for them; everyone else starts on Your say. Someone the host sat
+  // in starts on Picks, under the prompt to join. Nothing about the tab is remembered between visits.
+  showTab(party.owner || party.temp ? 'picks' : 'say');
   load();
+  loadVetoes();
+
+  // Live: while the page is open and on screen, ask every 15 seconds whether anything changed (`rev`). When it did, the
+  // seats, counts and moods change in place, and the picks and the say reload: the one on screen straight away, unless
+  // it is in use (a small card open, or focus inside it), in which case it waits for the next check.
+  let lastRev = party.rev, seatsDirty = false;
+  function adopt(p) {
+    if (!p || !Array.isArray(p.members)) return;
+    const before = new Set(party.members.map((m) => m.id));
+    party = p;
+    if (p.rev !== undefined) lastRev = p.rev;
+    const joined = party.members.filter((m) => !before.has(m.id));
+    joined.forEach((m) => st.present.add(m.id));   // someone who just joined is watching tonight
+    fixPresent();
+    if (joined.length) remember();
+    title.textContent = party.name; tabs.setAttribute('aria-label', party.name);
+    paintSeatsSafely();
+    const me = party.members.find((m) => m.me);
+    if (me && typeof me.votes === 'number' && me.votes !== voteCount) { voteCount = me.votes; paintCount(); }
+    if (!manage.hidden && !manage.contains(document.activeElement)) paintManage();
+    refreshMoods();
+  }
+  function paintSeatsSafely() {
+    const f = document.activeElement;
+    const fid = seats.contains(f) && f.dataset && f.dataset.id;
+    if (chooser.firstChild || (seats.contains(f) && !fid)) { seatsDirty = true; return; }   // in use: next time
+    seatsDirty = false;
+    paintSeats();
+    if (fid) [...seats.querySelectorAll('.seatmain[data-id]')].find((b) => b.dataset.id === fid)?.focus({ preventScroll: true });
+  }
+  const inUse = (box) => !!(FITPOP && box.contains(FITPOP.btn)) || (box.contains(document.activeElement) && document.activeElement !== box);
+  const freshen = () => {
+    if (seatsDirty) paintSeatsSafely();
+    if (st.tab === 'picks' && picksStale && !inUse(body) && !moodTimer && !moodSaving) load(true);
+    if (st.tab === 'say' && sayStale && !party.temp && !inUse(ballot)) loadBallot(false, true);
+  };
+  if (party.rev === undefined) return;   // an older server: no live updates
+  const EVERY = 15000;
+  let pollT = null, lastAsk = Date.now(), asking = false;
+  const ask = async () => {
+    pollT = null;
+    if (!main.isConnected) return stop();
+    if (document.hidden || asking) return;
+    asking = true; lastAsk = Date.now();
+    let p = null;
+    try { p = await api(path); }
+    catch (ex) { if (/not found|not in this party|no longer/i.test(ex.message)) { asking = false; return stop(); } }
+    asking = false;
+    if (!main.isConnected) return stop();
+    if (p && p.rev !== undefined && p.rev !== lastRev) {
+      // A change made on this page (a seat, a rename) already brought the party back with its new rev: nothing to do.
+      if (p.rev === party.rev) lastRev = p.rev; else { adopt(p); picksStale = true; sayStale = true; }
+    }
+    freshen();
+    clearTimeout(pollT); pollT = document.hidden ? null : setTimeout(ask, EVERY);
+  };
+  const onVis = () => {
+    if (!main.isConnected) return stop();
+    clearTimeout(pollT); pollT = null;
+    if (!document.hidden && !asking) pollT = setTimeout(ask, Math.max(0, EVERY - (Date.now() - lastAsk)));
+  };
+  const onHash = () => setTimeout(() => { if (!main.isConnected) stop(); }, 0);
+  function stop() {
+    clearTimeout(pollT); pollT = null;
+    document.removeEventListener('visibilitychange', onVis); window.removeEventListener('hashchange', onHash);
+    if (GROUPPOLL === stop) GROUPPOLL = null;
+  }
+  GROUPPOLL = stop;
+  document.addEventListener('visibilitychange', onVis); window.addEventListener('hashchange', onHash);
+  pollT = setTimeout(ask, EVERY);
 }
 
 const _normTitle = (s) => (s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -2305,6 +2964,10 @@ async function viewImport(onboarding = false, preloaded = null) {
         h('div', { class: 'switches' },
           sw('fav_import', 'Import my favourites', 'Keeps your favourites in step with your server and counts each one as "Liked".'),
           d.prefs.fav_import ? sw('fav_watched', 'Treat favourites as watched', 'On: favourites are left out of your picks. Off: a favourite you have not watched can still be recommended.') : null)),
+      // Group watch: whether a party's rows may name a title this person rated highly ("Because Sam liked Heat").
+      'party_titles' in d.prefs ? h('section', { class: 'statcard narrow' }, h('header', {}, h('h3', {}, 'Group watch')),
+        h('div', { class: 'switches' },
+          sw('party_titles', 'Let my parties name titles I liked', "Off: a party only sees how well each title fits you. On: rows such as 'Because Sam liked Heat' may name a title you rated highly."))) : null,
       nfBox,
       d.groups.find((g) => g.id === 'netflix')?.items.length ? h('div', { class: 'actions', style: 'margin-top:10px' }, h('button', { class: 'ghost', onclick: async () => {
         if (!await confirmBox('Remove everything imported from Netflix?', 'Those titles stop counting as watched. Ratings you gave them yourself are kept.', 'Remove')) return;
@@ -2350,7 +3013,7 @@ async function viewPreferences() {
     ...languageCards(langs, dub, dirty),
     section('Moods and genres', 'What you are usually in the mood for. Pick as many as you like.',
       watch(chipSet(p.all_groups.map((g) => [g.key, g.label]), moods, (v) => (v ? 0 : 1)))),
-    section('Imported from your server', 'Favourites, watched titles and your watchlist are read from your account. Choose how favourites are used, and rate what was imported.',
+    section('Imported from your server', 'Favourites, watched titles and your watchlist are read from your account. Choose how favourites are used, whether your Group watch parties may name titles you liked, and rate what was imported.',
       h('div', { class: 'actions' }, h('button', { onclick: () => go('#/import') }, 'Review imported titles'))),
     section('Titles you have rated', `${p.profile.liked || 0} liked and ${p.profile.disliked || 0} disliked titles also shape your picks.`,
       h('div', { class: 'actions' }, h('button', { onclick: () => go('#/taste/rate') }, 'Rate more titles'), h('button', { onclick: () => go('#/taste/history') }, 'Rate from my history'),

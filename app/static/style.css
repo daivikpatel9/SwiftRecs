@@ -1045,12 +1045,132 @@ html.cinema, html.cinema body { overscroll-behavior: none; }
 .partywait { padding: 0 var(--gutter); text-align: center; } .partywait .spinner { margin: 56px auto 14px; }
 .partyalone { max-width: 560px; margin: 0 auto; }
 .partymanage { max-width: 760px; } .partymanage .statcard { display: grid; gap: 20px; } .partymanage .copyline { margin: 0; } .partymanage .list { margin-top: 0; }
+.partycardend { justify-content: space-between; }
+.partyjoin .moodnote { margin-top: 0; }
+/* The lobby: a seat per place in the party. A taken seat shows who (and, pressed, whether they are watching tonight);
+   an open seat is dashed: for the host it copies the invite link, for everyone else it only says the seat is free. */
+.lobby { margin-top: 14px; }
+.seats { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); gap: 10px; }
+.seat { position: relative; display: flex; min-width: 0; }
+.seat .seatmain { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 8px 14px 8px 9px; border: 1px solid #2a2a2a;
+  border-radius: 999px; background: #151515; box-shadow: none; color: var(--text); font-weight: 400; text-align: left; }
+.seat button.seatmain:hover { background: #1d1d1d; border-color: #3a3a3a; }
+.seat .avatar { transition: background .15s, color .15s; }
+.seat.off .avatar { background: #333; color: var(--dim); } .seat.off .seatname { color: var(--dim); }
+.seatwho { display: grid; min-width: 0; line-height: 1.25; }
+.seatwho b { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 14px; font-weight: 550; }
+.seatname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.seatwho small { color: var(--faint); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.seattag { flex: none; padding: 1px 7px; border-radius: 999px; background: rgba(216,30,40,.18); color: var(--accent-text); font-size: 11px; font-weight: 600; }
+.seat.open .seatmain { border-style: dashed; border-color: #3a3a3a; background: none; color: var(--dim); }
+.seat.open button.seatmain:hover { border-color: #5a5a5a; background: rgba(255,255,255,.03); color: var(--text); }
+.seat.open .seatwho b { font-weight: 500; }
+.seat.withx .seatmain { padding-right: 46px; }
+.seatring { background: none; box-shadow: inset 0 0 0 1.5px #4a4a4a; color: inherit; } .seatring svg { width: 14px; height: 14px; }
+.seatx { position: absolute; right: 9px; top: 50%; transform: translateY(-50%); width: 32px; height: 32px; padding: 0; display: grid; place-items: center;
+  border: 0; border-radius: 50%; background: none; box-shadow: none; color: var(--faint); }
+.seatx:hover { background: var(--raised); color: var(--text); } .seatx svg { width: 14px; height: 14px; }
+.seatfoot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 10px; } .seatnote { margin: 0 auto 0 0; }
+.seatadd { display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; font-size: 14px; } .seatadd svg { width: 15px; height: 15px; }
+.seatinvite { max-width: 560px; } .seatinvite:empty { display: none; }
+/* An open seat for the host: two small actions stacked beside the ring. */
+.seatacts { display: grid; justify-items: start; gap: 2px; min-width: 0; }
+.seat .seatlink { min-height: 24px; padding: 2px 8px; margin-left: -8px; border: 0; border-radius: 999px; background: none; box-shadow: none; backdrop-filter: none;
+  color: var(--dim); font-size: 13.5px; font-weight: 550; text-align: left; white-space: nowrap; }
+.seat .seatlink:hover { background: var(--raised); color: var(--text); }
+@media (pointer: coarse) { .seat .seatlink { min-height: 28px; } }
+.seat.temp .avatar { background: none; box-shadow: inset 0 0 0 1.5px var(--accent); color: var(--accent-text); }
+.seat.temp.off .avatar { box-shadow: inset 0 0 0 1.5px #555; color: var(--dim); }
+.seattemps { display: grid; gap: 2px; margin-top: 6px; } .seattemps:empty { display: none; }
+.seatchooser { max-width: 560px; } .seatchooser:empty { display: none; } .seatchooser .statcard { display: grid; gap: 10px; margin-top: 12px; }
+.seatchooser .statcard header { margin-bottom: 0; } .seatchooser .chips { margin-top: 0; } .seatchooser .actions { margin-top: 0; }
+.partynotice { display: grid; gap: 12px; max-width: 760px; } .partynotice .actions { margin-top: 0; }
+.partysay .partynotice { margin-top: 18px; }
+/* Party-only votes: plain text pills (never the poster's personal thumbs, tick or cross), and a line saying they stay in the party. */
+.partyonly { margin-top: 6px; color: var(--text); font-size: 14px; font-weight: 500; }
+.partyvote { padding: 6px 12px; font-size: 13px; }
+.fitpop .fitacts { display: grid; gap: 6px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,.08); }
+.fitpop .fitacts small { color: var(--faint); font-size: 12px; }
+.fitactsrow { display: flex; flex-wrap: wrap; gap: 6px; }
+.partyvetoes { width: 100%; max-width: 760px; } .partyvetoes .list { margin-top: 0; }
+html[data-look="minimal"] .seat .seatmain { background: var(--glass); border-color: transparent; backdrop-filter: blur(20px) saturate(1.6); }
+html[data-look="minimal"] .seat button.seatmain:hover { background: var(--glass-hi); }
+html[data-look="minimal"] .seat.open .seatmain { background: none; border-color: rgba(255,255,255,.2); backdrop-filter: none; }
+html[data-look="minimal"] .seat.open button.seatmain:hover { background: rgba(255,255,255,.05); border-color: rgba(255,255,255,.35); }
+html[data-look="minimal"] .seat.off .avatar { background: rgba(255,255,255,.12); }
+/* Picks and Your say: tabs for everyone in the party. */
+.partytabs { margin: 22px 0 0; }
+.partysay .partyintro { margin-top: 16px; }
+.ballot .ballotacts { display: grid; gap: 6px; margin-top: 8px; } .ballot .ballotacts button { width: 100%; min-width: 0; box-sizing: border-box; padding: 7px 6px; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ballot > * { min-width: 0; }
+@media (max-width: 480px) { .ballot { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; } }
+.partyvotesbox { display: grid; gap: 10px; justify-items: start; margin-top: 28px; }
+.partyvotes { width: 100%; max-width: 760px; } .partyvotes .list { margin-top: 0; }
+/* Mood: who picks it (the host, or everyone), the chips, and who chose what, in words. */
+.partymodeseg { display: flex; max-width: 100%; margin: 0 0 6px; }
+.partymodeseg button { flex: 1 1 auto; min-width: 0; white-space: normal; line-height: 1.25; font-size: 14px; padding: 7px 14px; }
+.partymoodline { font-size: 14px; color: var(--text); } .partymoodline b { font-weight: 600; }
+.moodwho { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 2px 0; color: var(--dim); font-size: 13px; line-height: 1.5; }
+.moodwho li { min-width: 0; overflow-wrap: anywhere; } .moodwho li + li::before { content: "\00b7"; padding: 0 8px; color: var(--faint); }
+.moodwho b { color: var(--text); font-weight: 550; }
+.partysaymood { margin-top: 18px; }
+.partymoodres { padding-top: 6px; }
+.partymoodhead { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 16px; }
+.partysummary { margin: 0 auto 0 0; min-width: 0; font-size: 18px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+.partymoodres > .hint { margin-top: 4px; }
+.card .sub.partyworksub { margin-top: 0; }
+/* The party's top pick: a banner like Home's, but inside the page, with the reasons it suits everyone. */
+.partyhero { position: relative; isolation: isolate; display: flex; align-items: flex-end; min-height: clamp(340px, 34vw, 480px); margin: 18px var(--gutter) 4px;
+  border-radius: 20px; overflow: hidden; background: #141414; box-shadow: 0 0 0 1px rgba(255,255,255,.06); }
+.partyheroart { position: absolute; inset: 0; z-index: -1; background: center 22% / cover no-repeat; background-image: var(--wide, var(--poster, none)); }
+.partyheroart::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, rgba(12,12,12,.92) 0%, rgba(12,12,12,.62) 38%, rgba(12,12,12,0) 72%),
+  linear-gradient(0deg, rgba(12,12,12,.92) 0%, rgba(12,12,12,.4) 30%, rgba(12,12,12,0) 60%), radial-gradient(ellipse 40% 50% at 96% 0%, rgba(216,30,40,.14), transparent 70%); }
+.partyheroin { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; width: 100%; max-width: 680px; min-width: 0; padding: 30px clamp(18px, 3vw, 40px); }
+.partyheroposter { display: none; }
+.partyherotext { display: grid; gap: 10px; justify-items: start; min-width: 0; }
+.partyherotext h2 { margin: 0; font-size: clamp(26px, 3.2vw, 42px); line-height: 1.08; color: #fff; overflow-wrap: anywhere; }
+.partyhero .facts { align-items: center; color: #d0d0d0; }
+.partymatch { padding: 2px 10px; border-radius: 999px; background: var(--red-fill); color: #fff; font-size: 13px; font-weight: 600; }
+.partyworks { color: #fff; font-size: 15px; font-weight: 550; }
+.partyreasons { margin: 0; padding-left: 18px; display: grid; gap: 3px; max-width: 56ch; color: #d6d6d6; font-size: 14px; line-height: 1.45; }
+p.partyreasons { padding-left: 0; }
+.partyheroacts { margin-top: 0; }
+.partyhero .fits { display: flex; gap: 3px; width: max-content; max-width: 100%; padding: 2px; min-height: 0; overflow: hidden; border: 0; border-radius: 999px; background: rgba(0,0,0,.25); box-shadow: none; backdrop-filter: none; }
+.partyhero .fits:hover { background: rgba(255,255,255,.1); }
+.partyhero .fits .fitvote { min-width: 0; padding: 0 6px 0 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #d0d0d0; font-size: 12px; font-weight: 500; line-height: 18px; }
+.partyvote.on { background: var(--red-fill); border-color: var(--accent); color: #fff; }
+html[data-look="minimal"] .partyhero { border-radius: 24px; box-shadow: none; }
+@media (max-width: 760px) {
+  /* Phones: compact, the poster beside the words and the picture faint behind them. */
+  .partyhero { min-height: 0; margin: 14px var(--gutter) 4px; border-radius: 18px; }
+  .partyheroart { background-position: center top; }
+  .partyheroart::after { background: linear-gradient(0deg, rgba(12,12,12,.97) 0%, rgba(12,12,12,.9) 50%, rgba(12,12,12,.62) 100%); }
+  .partyheroin { grid-template-columns: 88px minmax(0, 1fr); gap: 12px 14px; padding: 16px; align-items: start; }
+  .partyheroposter { display: block; width: 88px; aspect-ratio: 2 / 3; height: auto; border-radius: 12px; object-fit: cover; box-shadow: 0 8px 20px rgba(0,0,0,.5); }
+  .partyherotext { gap: 6px; }
+  .partyherotext h2 { font-size: 20px; }
+  .partyhero .facts { gap: 4px 10px; font-size: 13px; }
+  .partyworks { font-size: 14px; }
+  .partyreasons { font-size: 13px; padding-left: 16px; }
+  .partyheroacts { grid-column: 1 / -1; }
+  .partyheroacts .primary { flex: 1 1 auto; }
+}
+html[data-look="minimal"] .partyhero .kicker { display: none; }
+.votelist .listrow { flex-wrap: wrap; row-gap: 8px; } .votelist .grow { flex-basis: 140px; }
+.votelist .grow a { color: inherit; text-decoration: none; } .votelist .grow a:hover { text-decoration: underline; }
+.votelist .rowactions { margin-left: auto; flex-wrap: wrap; }
+/* Rewatches: none, fewer or allowed, wherever picks are searched for; and the quiet "Seen" on what came back anyway. */
+.rewatch { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-width: 0; } .rewatch .segmented { margin: 0; }
+.rewatchlabel { color: var(--dim); font-size: 13px; font-weight: 500; } .rewatch .hint { font-size: 12.5px; }
+.formend .rewatch { margin-right: auto; }
+.seenmark { color: var(--dim); }
 .askline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; } .askline > span { margin-right: 4px; font-size: 14px; }
 .rowactions .askline { flex-wrap: nowrap; }
 /* How well a title suits each person: a line of small initials under the title, and a small card on a press. */
 .card .fits { display: flex; gap: 3px; width: max-content; max-width: 100%; margin-top: 6px; padding: 2px; min-height: 0; overflow: hidden;
   border: 0; border-radius: 999px; background: none; box-shadow: none; backdrop-filter: none; }
 .card .fits:hover { background: rgba(255,255,255,.06); }
+.card .fits .fitvote { min-width: 0; padding: 0 6px 0 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); font-size: 11.5px; font-weight: 500; line-height: 18px; }
 .fit { width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; flex: none; font-size: 10px; font-weight: 700; line-height: 1; letter-spacing: 0; }
 .fit.l-love { background: var(--accent); color: #fff; }
 .fit.l-like { background: #e4e4e4; color: #141414; }
@@ -1065,9 +1185,12 @@ html.cinema, html.cinema body { overscroll-behavior: none; }
 .fitpop li { display: flex; align-items: center; gap: 9px; } .fitpop .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fitpop li small { color: var(--dim); font-size: 13px; }
 .fitpop p { color: var(--dim); font-size: 13px; line-height: 1.45; } .fitpop p.hint { color: var(--faint); }
+.fitpop ul.fitreasons { list-style: disc; padding-left: 18px; gap: 3px; color: var(--dim); font-size: 13px; line-height: 1.45; } .fitpop ul.fitreasons li { display: list-item; }
+.fitpop p.fitmood { color: var(--text); }
 html[data-look="minimal"] .fitpop { background: rgba(30,30,32,.9); border-color: rgba(255,255,255,.07); border-radius: 20px; backdrop-filter: blur(30px) saturate(1.7); box-shadow: 0 20px 50px rgba(0,0,0,.45); }
 @media (max-width: 760px) {
   .partyhead { margin-top: 18px; }
   .partyopts { gap: 12px 18px; }
   .partyjoin { margin-top: 18px; }
 }
+.seat:has(.seatx) { padding-right: 46px; }

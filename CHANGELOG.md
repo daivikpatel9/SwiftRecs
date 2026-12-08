@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.7.0 - 2026-12-08
+
+### Added
+- **Group watch is now a party.** A party has a host and seats (4 to start, up to 8). The host fills an empty seat
+  with the invite link, or adds someone on this server straight away.
+- **Temporary seats.** A person the host adds is marked Temporary: the party uses their taste from the day they were
+  added. Only they can bring it up to date, by signing in and joining. They see the party in their list and can leave.
+- **Your say.** A second tab where anyone, the host included, can say "I'd watch it" or "Not for this party" on titles
+  from the others' picks. It is optional: with no votes the picks use what SwiftRecs already knows. "Not for this
+  party" removes the title from that party only, shows who removed it, and only that person can put it back.
+  Votes never change anyone's own history, ratings or picks.
+- **A Home page for the party.** A top pick with its reasons, then rows that combine people's tastes: top films and
+  series, everyone's picks, because of things each of you liked, one person's genre meeting another's, each
+  person's turn, works for most of you, genres and languages you share, new releases and hidden gems.
+- **Why each title is picked.** "Works for everyone" or "Works for 3 of 4 - a stretch for Sam" under every card, and
+  up to three reasons in its small card.
+- **Mood for the party, two ways.** The host picks the mood for everyone, or everyone picks their own on their own
+  device. Titles that fit everyone's mood come first, then those that fit most, and each says whose mood it misses.
+- **Rewatches: None, Fewer or Allow.** Under the mood and filter searches in Discover and in a party. None leaves out
+  what you have seen (as before), Fewer allows it ranked a little lower, Allow ranks it as normal.
+- **Let my parties name titles I liked** (Imported titles page, off by default). When on, a party row may read
+  "Because Sam liked Heat"; when off it only speaks of the kind of thing you go for.
+
+### Changed
+- Picks opens first for the host, Your say for everyone else. A party page refreshes itself when someone votes,
+  joins or picks a mood.
+- Party cards no longer carry your own watchlist, watched and "Not for me" buttons.
+- A host can now seat a person without that person opening an invite. The party then sees how well each title fits
+  them (never what they watched or rated) until they leave.
+
+### Upgrading
+- The database gains a table for party votes and a few columns. A backup of the old database is written first.
+  Existing groups become parties with their members kept and at least 4 seats.
+
 ## 0.6.0 - 2026-12-08
 
 ### Added

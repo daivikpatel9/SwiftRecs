@@ -54,6 +54,11 @@ try:
         expect("POST", "/api/profile/dub", body, BAD)
     for body in ({"moods": 5}, {"moods": [1, 2]}, {"moods": ["laugh"], "langs": 7}):
         expect("POST", "/api/moodpick", body, BAD)
+    # Seen titles: rewatch is none, less or any; anything else is refused before TMDB is asked.
+    for bad in ("maybe", "NONE", "hide", 1, ["any"], True):
+        r = expect("POST", "/api/moodpick", {"moods": ["laugh"], "rewatch": bad}, (400,))
+        assert r.json()["detail"] == "rewatch is none, less or any", r.text
+        expect("POST", "/api/filter", {"genres": [35], "rewatch": bad}, (400,))
     expect("POST", "/api/progress", {"id": 1e20, "season": 1, "episode": 1}, BAD)
     expect("POST", "/api/progress", {"id": 5, "season": "x", "episode": 1}, BAD)
     r = expect("GET", "/api/progress", None, (200,), "(no Remux: an empty map)")
@@ -69,6 +74,9 @@ try:
     expect("POST", "/api/import/netflix/save", {"items": [{"type": "movie", "id": 7}, {"type": "movie", "id": "x"}]}, BAD)
     assert not db.one("SELECT 1 FROM signals WHERE source='netflix'"), "part of a bad Netflix import was stored"
     expect("POST", "/api/import/prefs", {"fav_import": "nope"}, BAD)
+    expect("POST", "/api/import/prefs", {"party_titles": "maybe"}, BAD)
+    r = expect("POST", "/api/import/prefs", {"party_titles": "false"}, (200,))
+    assert r.json()["prefs"]["party_titles"] is False, '"false" switched party_titles on'
     expect("POST", "/api/scores", {"items": 5}, BAD)
     r = expect("POST", "/api/admin/film-model", {"on": "false"}, (200,))
     assert r.json()["on"] is False, '"false" switched the film model on'

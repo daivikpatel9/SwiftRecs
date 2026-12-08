@@ -8,7 +8,7 @@ from . import config
 
 _lock = threading.RLock()
 # Bump this whenever the tables below change. On start-up an older database is backed up first, then upgraded.
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 _path = config.DATA_DIR / "swiftrecs.db"
 _existing = _path.exists() and _path.stat().st_size > 0
 _conn = sqlite3.connect(_path, check_same_thread=False, isolation_level=None)
@@ -88,6 +88,11 @@ CREATE TABLE IF NOT EXISTS addon_feeds(user_id TEXT PRIMARY KEY, token TEXT UNIQ
 CREATE TABLE IF NOT EXISTS parties(id TEXT PRIMARY KEY, name TEXT, owner_id TEXT, code TEXT UNIQUE, created REAL);
 CREATE TABLE IF NOT EXISTS party_members(party_id TEXT, user_id TEXT, joined REAL, PRIMARY KEY(party_id, user_id));
 CREATE INDEX IF NOT EXISTS party_members_user ON party_members(user_id);
+-- A member's say on a title inside one party: 'want' or 'pass'. Seen by that party by name, nowhere else.
+CREATE TABLE IF NOT EXISTS party_votes(
+  party_id TEXT, user_id TEXT, media_type TEXT, tmdb_id INT, vote TEXT, ts REAL,
+  PRIMARY KEY(party_id, user_id, media_type, tmdb_id));
+CREATE INDEX IF NOT EXISTS party_votes_user ON party_votes(user_id);
 """)
 
 
@@ -100,6 +105,19 @@ if "app_admin" not in [r["name"] for r in _conn.execute("PRAGMA table_info(users
     _conn.execute("UPDATE users SET app_admin=1 WHERE is_admin=1 AND (onboarded=1 OR id IN (SELECT user_id FROM sessions))")
 if "prefs" not in [r["name"] for r in _conn.execute("PRAGMA table_info(users)")]:
     _conn.execute("ALTER TABLE users ADD COLUMN prefs TEXT DEFAULT '{}'")
+if "seats" not in [r["name"] for r in _conn.execute("PRAGMA table_info(parties)")]:
+    _conn.execute("ALTER TABLE parties ADD COLUMN seats INTEGER NOT NULL DEFAULT 4")
+    # Groups made before seats existed keep room for everyone already in them.
+    _conn.execute("UPDATE parties SET seats = MAX(4, (SELECT COUNT(*) FROM party_members m WHERE m.party_id = parties.id))")
+if "temp" not in [r["name"] for r in _conn.execute("PRAGMA table_info(party_members)")]:
+    # Someone the host added without an invite: their taste as it was then (snapshot, JSON) until they join themselves.
+    _conn.execute("ALTER TABLE party_members ADD COLUMN temp INTEGER NOT NULL DEFAULT 0")
+    _conn.execute("ALTER TABLE party_members ADD COLUMN snapshot TEXT")
+if "mood_mode" not in [r["name"] for r in _conn.execute("PRAGMA table_info(parties)")]:
+    # Shared mood: 'host' (the host's moods apply to everyone) or 'each' (every member's own, JSON list in moods).
+    _conn.execute("ALTER TABLE parties ADD COLUMN mood_mode TEXT NOT NULL DEFAULT 'host'")
+if "moods" not in [r["name"] for r in _conn.execute("PRAGMA table_info(party_members)")]:
+    _conn.execute("ALTER TABLE party_members ADD COLUMN moods TEXT")
 
 
 def canon_uid(value):
@@ -117,7 +135,7 @@ def _merge_duplicate_users():
     refs = [(t, c) for t, c in (("sessions", "user_id"), ("signals", "user_id"), ("events", "user_id"), ("user_lists", "user_id"),
                                 ("plays", "user_id"), ("tv_access", "user_id"), ("aspects", "user_id"),
                                 ("api_tokens", "user_id"), ("tvs", "owner"), ("party_members", "user_id"),
-                                ("parties", "owner_id"))]
+                                ("parties", "owner_id"), ("party_votes", "user_id"))]
     stray = {r[0] for t, c in refs for r in _conn.execute(f"SELECT DISTINCT {c} FROM {t}") if r[0] and canon_uid(r[0]) != r[0]}
     if not odd and not stray:
         return

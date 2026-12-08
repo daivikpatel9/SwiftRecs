@@ -639,8 +639,12 @@ running may miss recent changes that are still in the `-wal` file.
 - Sign-in sessions, each holding the person's Remux access token. Passwords are never stored.
 - Taste signals (watched, favourites, ratings, feedback) and the viewing log, keyed by TMDB id.
 - Webhook events, including a copy of each event payload (up to 4,000 characters).
-- Group watch groups: each group's name, invite code and members. People in a group see how well a title
-  suits each member, never anyone's history or ratings. Nobody is added to a group without opening its invite link.
+- Group watch parties: each party's name, invite code, seats, members, the moods they chose and their votes.
+  People in a party see how well a title suits each member, never anyone's history or ratings, unless a member
+  switches on "Let my parties name titles I liked". A host can seat another person on the server without an
+  invite: that person is marked Temporary, sees the party in their own list and can leave. For a temporary
+  member the party keeps a copy of their taste from the day they were added, removed when they join or leave.
+  Party votes are kept apart from everyone's own history and ratings.
 - Personal MDBList list addresses, a cache of TMDB responses, cached recommendations, an IMDb-to-TMDB id map
   (which also remembers which Remux item each title is) and the audio languages known for titles.
 
