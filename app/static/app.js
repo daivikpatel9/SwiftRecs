@@ -18,9 +18,10 @@ function h(tag, attrs = {}, ...kids) {
   for (const kid of kids.flat(3)) if (kid != null && kid !== false) el.append(kid.nodeType ? kid : document.createTextNode(kid));
   return el;
 }
-async function api(path, body) {
-  const r = await fetch(path, body === undefined ? {} : {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+// GET without a body, POST with one; `method` is only for the odd other verb (DELETE).
+async function api(path, body, method) {
+  const r = await fetch(path, body === undefined ? (method ? { method } : {}) : {
+    method: method || 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   if (r.status === 401 && path !== '/api/login') { ME = null; viewLogin(); throw new Error('Signed out'); }
   const data = await r.json().catch(() => ({}));
   // The server explains failures in `detail`: a sentence, or (for invalid input) a list of problems.
@@ -292,15 +293,16 @@ const NAV = [['#/home', 'Home', 'home', 'M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6
   ['#/releases', 'Releases', 'releases', 'M4 6h16v14H4zM4 10h16M8 3v5M16 3v5'],
   ['#/catalogs', 'Catalogs', 'catalogs', 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z'],
   ['#/watchlist', 'Watchlist', 'watchlist', 'M6 3h12v18l-6-4-6 4z'],
+  ['#/group', 'Group watch', 'group', 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20a6.5 6.5 0 0 1 13 0M16 4.3a3.5 3.5 0 0 1 0 6.4M18 14a6.5 6.5 0 0 1 3.5 6'],
   ['#/taste', 'My taste', 'taste', 'M12 21s-7-4.6-9.3-9A5.4 5.4 0 0 1 12 6.3 5.4 5.4 0 0 1 21.3 12C19 16.4 12 21 12 21z']];
 // The bottom bar has room for five: Watchlist moves under "Me" there.
 const TABBAR = [...NAV.slice(0, 4), ['#/profile', 'Me', 'me', 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0']];
 // Everything personal lives in the profile menu (the avatar), so the top bar never runs out of room.
-const MENU = [['#/profile', 'Profile'], ['#/taste', 'My taste'], ['#/history', 'History'], ['#/preferences', 'Preferences'], ['#/import', 'Imported titles'], ['#/tvs', 'TVs'], ['#/remote', 'Remote']];
+const MENU = [['#/profile', 'Profile'], ['#/taste', 'My taste'], ['#/group', 'Group watch'], ['#/history', 'History'], ['#/preferences', 'Preferences'], ['#/import', 'Imported titles'], ['#/tvs', 'TVs'], ['#/remote', 'Remote']];
 // Which top-level section a page belongs to. Title, person and search pages belong to none, everywhere.
 function navSection(cur) {
   const p = cur.split('/')[1] || 'home';
-  if (['home', 'discover', 'releases', 'catalogs', 'watchlist', 'taste'].includes(p)) return p;
+  if (['home', 'discover', 'releases', 'catalogs', 'watchlist', 'group', 'taste'].includes(p)) return p;
   if (p === 'franchise') return 'catalogs';
   if (['profile', 'history', 'preferences', 'import', 'admin', 'tvs', 'remote'].includes(p)) return 'me';
   return '';
@@ -350,7 +352,7 @@ function shell(...content) {
   put(HEAD.nav, NAV.map(([href, label, key]) => [h('a', { href, ...here(key) }, label),
     key === 'home' && homeTab ? h('span', { class: 'subnav' }, TABS.map(([k, l]) => h('a', { href: '#/home/' + k, class: k === homeTab ? 'sub on' : 'sub', 'aria-current': k === homeTab ? 'page' : null }, l))) : null]));
   HEAD.head.classList.toggle('athome', !!homeTab);
-  put(HEAD.tabbar, TABBAR.map(([href, label, key, d]) => h('a', { href, ...here(key === 'me' && ['watchlist', 'taste'].includes(sec) ? sec : key) }, h('i', { class: 'tabicon', style: `--m:url(/static/tabs/${key}.png)`, 'aria-hidden': 'true' }), h('span', {}, label))));
+  put(HEAD.tabbar, TABBAR.map(([href, label, key, d]) => h('a', { href, ...here(key === 'me' && ['watchlist', 'group', 'taste'].includes(sec) ? sec : key) }, h('i', { class: 'tabicon', style: `--m:url(/static/tabs/${key}.png)`, 'aria-hidden': 'true' }), h('span', {}, label))));
   HEAD.user.classList.toggle('on', sec === 'me');   // My taste has its own place in the top bar
   HEAD.setMenu(false);
   const page = '#/' + (cur.split('/')[1] || '');
@@ -997,16 +999,18 @@ const setLoud = (on) => { LOUD = !!on; try { localStorage.setItem('swiftrecs_sou
 const paintSoundBtn = (b) => { put(b, icon(LOUD ? IC.sound : IC.muted)); b.title = LOUD ? 'Turn the trailer sound off' : 'Turn the trailer sound on';
   b.setAttribute('aria-label', b.title); b.classList.toggle('on', LOUD); };
 // `audible` says, at the moment the video is first shown, whether it should have sound.
-// Phones and tablets too; not for people who asked their device for less motion or to save data.
-const bgAllowed = () => !matchMedia('(prefers-reduced-motion: reduce)').matches && !(navigator.connection && navigator.connection.saveData);
-function bgTrailer(box, key, wait = 0, audible = null) {
-  if (!key || !bgAllowed()) return null;
-  if (!CFG.direct_trailers) return ytTrailer(box, key, wait, audible);
+// Phones and tablets too; not for people who asked their device to save data. The device's wish for less motion is
+// not followed here: trailers behind pages, the depth on scrolling and the pull to the player are the look itself.
+const bgAllowed = () => !(navigator.connection && navigator.connection.saveData);
+// `asked`: someone pressed a button to see this trailer, so it plays whatever the device says about motion or data.
+function bgTrailer(box, key, wait = 0, audible = null, asked = false) {
+  if (!key || !(asked || bgAllowed())) return null;
+  if (!CFG.direct_trailers) return ytTrailer(box, key, wait, audible, asked);
   // The plain video first; YouTube's own player if this trailer cannot be had that way.
   let stopped = false, held = false;
-  let impl = fileTrailer(box, key, wait, audible, () => { if (stopped) return; impl = ytTrailer(box, key, 0, audible); if (held) impl.hold(true); });
+  let impl = fileTrailer(box, key, wait, audible, () => { if (stopped) return; impl = ytTrailer(box, key, 0, audible, asked); if (held) impl.hold(true); });
   return { key, get f() { return impl.f; }, live: () => impl.live(), hold: (on) => { held = !!on; impl.hold(on); },
-    stop: () => { stopped = true; impl.stop(); }, sound: (on) => impl.sound(on) };
+    stop: () => { stopped = true; impl.stop(); }, sound: (on) => impl.sound(on), get ctl() { return impl.ctl; } };
 }
 // A trailer as a plain video passed on by the server (app/trailers.py): nothing is drawn over it and it starts at
 // once. Picture and sound are separate files, so the sound is a second player kept in step with the picture.
@@ -1019,10 +1023,13 @@ function fileTrailer(box, key, wait, audible, fail) {
   const sync = () => { if (!a || !loud) return;
     if (Math.abs(a.currentTime - v.currentTime) > 0.35) a.currentTime = v.currentTime;
     if (a.paused && !v.paused) a.play().catch(() => {}); };
+  // Sound comes up over a second and a half, never all at once.
+  let ramp = null;
+  const swell = () => { clearInterval(ramp); let n = 0; a.volume = 0; ramp = setInterval(() => { a.volume = Math.min(1, ++n / 30) ** 2; if (n >= 30) clearInterval(ramp); }, 50); };
   const sound = (on) => { on = !!on; if (!live || on === loud) return; loud = on;
-    if (!on) { if (a) a.pause(); return; }
+    if (!on) { clearInterval(ramp); if (a) a.pause(); return; }
     if (!a) { a = new Audio(`/api/trailer/${key}/audio`); a.preload = 'auto'; }
-    sync(); };
+    swell(); sync(); };
   v.addEventListener('playing', () => { if (held || dead) return; sync();
     clearTimeout(shown); shown = setTimeout(() => { v.classList.add('on'); if (!live) { live = true; if (audible && audible()) sound(true); } }, 120); });
   v.addEventListener('waiting', () => { if (a) a.pause(); });
@@ -1034,22 +1041,24 @@ function fileTrailer(box, key, wait, audible, fail) {
   return { key, f: v, live: () => live && v.classList.contains('on'),
     hold: (on) => { held = !!on; if (on) { clearTimeout(shown); v.classList.remove('on'); v.pause(); } else v.play().catch(() => {}); },
     stop: () => { dead = true; if (v.currentTime > 3) TRAILER_AT[key] = Math.floor(v.currentTime); clearTimeout(timer); clearTimeout(shown);
-      if (a) { a.pause(); a.removeAttribute('src'); a.load(); } v.pause(); v.removeAttribute('src'); v.load(); v.remove(); },
-    sound };
+      clearInterval(ramp); if (a) { a.pause(); a.removeAttribute('src'); a.load(); } v.pause(); v.removeAttribute('src'); v.load(); v.remove(); },
+    sound, ctl: { paused: () => v.paused, toggle: () => { if (v.paused) v.play().catch(() => {}); else v.pause(); }, time: () => v.currentTime || 0,
+      dur: () => (isFinite(v.duration) ? v.duration : 0), seek: (t) => { v.currentTime = t; } } };
 }
 // YouTube's own player, for when the plain video is switched off or a trailer cannot be had that way.
-function ytTrailer(box, key, wait = 0, audible = null) {
-  if (!key || !bgAllowed()) return null;
+function ytTrailer(box, key, wait = 0, audible = null, asked = false) {
+  if (!key || !(asked || bgAllowed())) return null;
   const f = h('iframe', { class: 'bgvid', title: 'Trailer', tabindex: '-1', 'aria-hidden': 'true', allow: 'autoplay; encrypted-media',
     src: `https://www.youtube-nocookie.com/embed/${key}?autoplay=1&mute=1&controls=0&playsinline=1&rel=0&loop=1&playlist=${key}&modestbranding=1&iv_load_policy=3&disablekb=1&fs=0&enablejsapi=1${TRAILER_AT[key] ? '&start=' + TRAILER_AT[key] : ''}` });
   // The video stays hidden until YouTube says it is really playing, and a little longer: its own play and pause
   // buttons show for the first seconds, and only the film should ever be seen. If it never plays, the picture stays.
-  let shown = null, at = 0, live = false, loud = false, state = null, held = false;
+  let shown = null, at = 0, live = false, loud = false, state = null, held = false, long = 0;
   const hear = (e) => {
     if (!f.isConnected) return window.removeEventListener('message', hear);
     if (e.source !== f.contentWindow) return;
     let d = e.data; try { if (typeof d === 'string') d = JSON.parse(d); } catch { return; }
     if (d && d.info && d.info.currentTime > 0) at = d.info.currentTime;
+    if (d && d.info && d.info.duration > 0) long = d.info.duration;
     if (!d || !d.info || d.info.playerState === undefined) return;
     // The player shows its buttons whenever it starts or restarts (a stall, the loop coming round). So the video is
     // only on screen once it has been playing without a break for a few seconds, and leaves again at any break.
@@ -1068,16 +1077,138 @@ function ytTrailer(box, key, wait = 0, audible = null) {
     if (f.contentWindow) f.contentWindow.postMessage(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }), '*'); }, 250);
   f.addEventListener('load', () => { asks = 0; });
   const timer = setTimeout(() => { if (box.isConnected) box.append(f); }, wait);
-  const say = (func) => { if (f.contentWindow) f.contentWindow.postMessage(JSON.stringify({ event: 'command', func, args: [] }), '*'); };
+  const say = (func, args = []) => { if (f.contentWindow) f.contentWindow.postMessage(JSON.stringify({ event: 'command', func, args }), '*'); };
+  let ramp = null; const vol = (n) => say('setVolume', [n]);
   return { key, f, live: () => live && f.classList.contains('on'),
     // Held: stopped where it is, with the picture showing in its place, until let go.
     hold: (on) => { held = !!on; say(on ? 'pauseVideo' : 'playVideo'); if (on) { clearTimeout(shown); f.classList.remove('on'); } },
-    stop: () => { if (at > 3) TRAILER_AT[key] = Math.floor(at); clearTimeout(timer); clearTimeout(shown); window.removeEventListener('message', hear); f.remove(); }, sound: (on) => { if (!live || !!on === loud) return; loud = !!on; say(on ? 'unMute' : 'mute'); } };   // a needless command makes the player flash its buttons
+    stop: () => { if (at > 3) TRAILER_AT[key] = Math.floor(at); clearTimeout(timer); clearTimeout(shown); window.removeEventListener('message', hear); f.remove(); }, sound: (on) => { if (!live || !!on === loud) return; loud = !!on; clearInterval(ramp);   // a needless command makes the player flash its buttons
+      if (!on) return say('mute');
+      let n = 0; vol(0); say('unMute'); ramp = setInterval(() => { vol(Math.round(100 * (++n / 10) ** 2)); if (n >= 10 || !f.isConnected) clearInterval(ramp); }, 150); },
+    ctl: { paused: () => state === 2, toggle: () => say(state === 1 ? 'pauseVideo' : 'playVideo'), time: () => at, dur: () => long,
+      seek: (t) => { at = t; if (f.contentWindow) f.contentWindow.postMessage(JSON.stringify({ event: 'command', func: 'seekTo', args: [t, true] }), '*'); } } };
+}
+// The player. One for every trailer: the picture fills the window with a few plain controls of our own over it (play,
+// a line to move along, sound, full screen, close) that go away while nothing is touched. On a title page it is the
+// trailer already playing behind the page, grown to fill the window, so nothing restarts.
+const CINE = { vid: null, stage: null, exit: null };
+const IC_FULL = 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5';
+const mmss = (t) => { t = Math.max(0, Math.floor(t || 0)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
+function cineEnter(stage, vid, o = {}) {
+  if (CINE.exit) CINE.exit();
+  const root = document.documentElement, ctl = () => vid.ctl || {};
+  let loud = o.loud !== undefined ? o.loud : LOUD, idle = null, drag = false;
+  const bPlay = h('button', { onclick: () => { ctl().toggle && ctl().toggle(); setTimeout(paint, 60); wake(); } });
+  const bSound = h('button', { onclick: () => { loud = !loud; setLoud(loud); vid.sound(loud); paint(); wake(); } });
+  const bFull = document.fullscreenEnabled ? h('button', { title: 'Full screen', 'aria-label': 'Full screen', onclick: () => {
+    if (document.fullscreenElement) document.exitFullscreen(); else root.requestFullscreen().catch(() => {}); wake(); } }, icon(IC_FULL)) : null;
+  const bar = h('input', { type: 'range', min: '0', max: '1000', value: '0', 'aria-label': 'Move through the trailer' });
+  const clockEl = h('time', {}, '0:00');
+  bar.addEventListener('input', () => { drag = true; const d = ctl().dur ? ctl().dur() : 0; clockEl.textContent = mmss(d * bar.value / 1000) + ' / ' + mmss(d); wake(); });
+  bar.addEventListener('change', () => { const d = ctl().dur ? ctl().dur() : 0; if (d && ctl().seek) ctl().seek(d * bar.value / 1000); drag = false; });
+  const mid = h('div', { class: 'cinemid', onclick: () => bPlay.click(), ondblclick: () => bFull && bFull.click() });
+  const ui = h('div', { class: 'cinebar' },
+    h('div', { class: 'cinetop' }, h('button', { title: 'Close', 'aria-label': 'Close the trailer', onclick: () => exit() }, icon(IC.x)), o.title ? h('b', {}, o.title) : null),
+    mid, h('div', { class: 'cinelow' }, bPlay, clockEl, bar, bSound, bFull));
+  const paint = () => {
+    const c = ctl(), paused = c.paused ? c.paused() : false;
+    put(bPlay, icon(paused ? IC.play : IC.pause)); bPlay.title = paused ? 'Play' : 'Pause'; bPlay.setAttribute('aria-label', bPlay.title);
+    put(bSound, icon(loud ? IC.sound : IC.muted)); bSound.title = loud ? 'Turn the sound off' : 'Turn the sound on'; bSound.setAttribute('aria-label', bSound.title);
+    if (drag) return;
+    const d = c.dur ? c.dur() : 0, t = c.time ? c.time() : 0;
+    bar.value = d ? Math.round(1000 * t / d) : 0; bar.style.setProperty('--at', (d ? 100 * t / d : 0) + '%'); clockEl.textContent = mmss(t) + ' / ' + mmss(d);
+    if (paused) wake(false);
+  };
+  const wake = (sleep = true) => { ui.classList.remove('idle'); clearTimeout(idle); if (sleep) idle = setTimeout(() => { if (!drag && !(ctl().paused && ctl().paused())) ui.classList.add('idle'); }, 2600); };
+  const key = (e) => {
+    if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && e.target !== bar) return;
+    const c = ctl(), k = e.key;
+    if (k === 'Escape') { if (!document.fullscreenElement) exit(); }
+    else if (k === ' ' || k === 'k') bPlay.click();
+    else if (k === 'm') bSound.click();
+    else if (k === 'f') { if (bFull) bFull.click(); }
+    else if ((k === 'ArrowLeft' || k === 'ArrowRight') && c.seek) { c.seek(Math.max(0, c.time() + (k === 'ArrowLeft' ? -5 : 5))); wake(); }
+    else return;
+    e.preventDefault(); e.stopPropagation();
+  };
+  const move = () => wake();
+  const tick = setInterval(() => { if (!stage.isConnected) return exit(); vid.sound(loud); paint(); }, 250);
+  // The picture grows from where it sits in the page to the whole window, and shrinks back the same way, while the
+  // rest of the page sinks and fades (the stylesheet, from the classes set here). The video itself is never touched.
+  const EASE = { duration: 520, easing: 'cubic-bezier(.22,.7,.2,1)' }, back = h('div', { class: 'cineback' });
+  const box = (r) => ({ top: r.top + 'px', left: r.left + 'px', width: r.width + 'px', height: r.height + 'px' });
+  let spacer = null;
+  const settle = () => { root.classList.add('cineout'); setTimeout(() => root.classList.remove('cineout'), 560); };
+  const exit = () => {
+    if (CINE.exit !== exit) return;
+    CINE.exit = CINE.stage = null; clearInterval(tick); clearTimeout(idle);
+    document.removeEventListener('keydown', key, true); document.removeEventListener('pointermove', move); window.removeEventListener('hashchange', exit);
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    ui.remove(); root.classList.remove('cinema'); settle();
+    back.classList.add('out'); setTimeout(() => back.remove(), 540);
+    // Opened again before it had finished closing: the new opening owns the picture now.
+    const done = () => { if (spacer) spacer.remove(); if (CINE.stage !== stage) stage.classList.remove('cine', 'cineleave'); };
+    const now = stage.getBoundingClientRect(); stage.classList.remove('cine');
+    const home = !o.own && stage.isConnected && stage.animate ? stage.getBoundingClientRect() : null;
+    stage.classList.add('cine');
+    if (!home) done();
+    else { stage.classList.add('cineleave'); const a = stage.animate([box(now), box(home)], EASE); a.onfinish = a.oncancel = done; }
+    if (vid.ctl && vid.ctl.paused && vid.ctl.paused()) vid.ctl.toggle();
+    vid.sound(LOUD);
+    if (o.onClose) o.onClose();
+  };
+  CINE.exit = exit; CINE.stage = stage;
+  const from = stage.getBoundingClientRect();
+  if (!o.own) { spacer = h('div', { class: 'cinespacer', style: `height:${from.height}px` }); if (/absolute|fixed/.test(getComputedStyle(stage).position)) spacer.classList.add('out'); stage.before(spacer); }
+  stage.classList.remove('cineleave'); stage.classList.add('cine'); root.classList.remove('pulling'); root.classList.add('cinema'); document.body.append(back, ui);
+  if (!o.own && stage.animate) stage.animate([box(from), box(stage.getBoundingClientRect())], EASE);
+  vid.sound(loud);
+  document.addEventListener('keydown', key, true); document.addEventListener('pointermove', move); window.addEventListener('hashchange', exit);
+  if (o.restart && ctl().seek) ctl().seek(0);
+  // Opened with the Trailer button, the controls show at first; pulled open, the picture is left alone until the pointer moves over it.
+  paint(); if (o.quiet) ui.classList.add('idle'); else wake();
 }
 function playTrailer(key, title, onClose) {
-  openModal(h('div', { class: 'video' }, h('iframe', { src: `https://www.youtube-nocookie.com/embed/${key}?autoplay=1&rel=0`, title,
-    allow: 'autoplay; encrypted-media; fullscreen', allowfullscreen: true })), onClose);
+  // Anywhere but a title page the player gets a stage of its own.
+  const wrap = h('div', { class: 'bgwrap' }), stage = h('div', { class: 'cinestage' }, wrap);
+  document.body.append(stage);
+  const vid = bgTrailer(wrap, key, 0, () => true, true);
+  if (!vid) return stage.remove();
+  cineEnter(stage, vid, { title, loud: true, own: true, onClose: () => { vid.stop(); stage.remove(); if (onClose) onClose(); } });
 }
+// Depth and the pull. As a page scrolls, the big picture at its top moves more slowly than the page and the title a
+// little faster, so the words float in front of the picture (the amounts are in the stylesheet, from --sy). On a
+// title page, going on up past the top lifts the words away and the trailer playing there fills the window.
+(() => {
+  const root = document.documentElement;
+  let queued = false, acc = 0, calm = null, ty = null;
+  const paint = () => { queued = false; root.style.setProperty('--sy', String(Math.max(0, Math.min(Math.round(scrollY), 1200)))); };
+  addEventListener('scroll', () => { if (!queued) { queued = true; requestAnimationFrame(paint); } }, { passive: true });
+  const ready = () => { const v = CINE.vid, f = v && v.f; return !CINE.exit && $modal.hidden && f && f.isConnected && f.closest('.titlehero') && v.live() ? v : null; };
+  const pull = (p) => { if (!(p > 0) && root.classList.contains('pulling')) { root.classList.add('cineout'); setTimeout(() => root.classList.remove('cineout'), 560); }
+    root.classList.toggle('pulling', p > 0); root.style.setProperty('--pull', String(Math.max(0, Math.min(1, p)))); };
+  const go = (v) => { acc = 0; cineEnter(v.f.closest('.titlehero'), v, { title: ((h1) => (h1 && (h1.textContent || (h1.querySelector('img') || {}).alt)) || '')(document.querySelector('.titlebody h1')), loud: true, quiet: true }); };
+  addEventListener('wheel', (e) => {
+    if (CINE.exit) { if (e.deltaY > 30 && !(e.target.closest && e.target.closest('.cinelow'))) CINE.exit(); return; }
+    if (scrollY > 0 || e.deltaY >= 0) { if (acc) { acc = 0; pull(0); } return; }
+    const v = ready(); if (!v) return;
+    acc += Math.min(140, -e.deltaY); clearTimeout(calm); calm = setTimeout(() => { acc = 0; pull(0); }, 320);
+    if (acc >= 420) { clearTimeout(calm); go(v); } else pull(acc / 420);
+  }, { passive: true });
+  addEventListener('touchstart', (e) => { ty = e.touches.length === 1 && (CINE.exit || scrollY <= 0) ? e.touches[0].clientY : null; }, { passive: true });
+  addEventListener('touchmove', (e) => {
+    if (ty == null) return;
+    const dy = e.touches[0].clientY - ty;
+    if (CINE.exit) { if (dy < -70 && !(e.target.closest && e.target.closest('.cinelow'))) { ty = null; CINE.exit(); } return; }
+    if (scrollY > 0 || dy <= 0 || !ready()) return pull(0);
+    pull(dy / 150);
+  }, { passive: true });
+  addEventListener('touchend', (e) => {
+    if (ty == null || CINE.exit) return;
+    const dy = (e.changedTouches[0] || {}).clientY - ty, v = ready(); ty = null;
+    if (v && dy >= 150 && scrollY <= 0) go(v); else pull(0);
+  }, { passive: true });
+})();
 // Asks before an important change. Cancel is the safe default: it has the focus, and Escape or a click outside also cancels.
 function confirmBox(title, text, okLabel = 'Confirm', typed = '') {
   return new Promise((resolve) => {
@@ -1309,7 +1440,7 @@ async function viewTitle(type, id) {
   let vid = null;
   const bSound = x.trailer && bgAllowed() ? h('button', { class: 'round', onclick: () => { setLoud(!LOUD); if (vid) vid.sound(LOUD); paintSoundBtn(bSound); } }) : null;
   if (bSound) paintSoundBtn(bSound);
-  const bTrailer = x.trailer ? h('button', { onclick: () => { if (vid) vid.hold(true); playTrailer(x.trailer, t.title, () => { if (vid) vid.hold(false); }); } }, 'Trailer') : null;
+  const bTrailer = x.trailer ? h('button', { onclick: () => { if (vid && vid.f && vid.f.isConnected) cineEnter(heroBg.parentNode, vid, { title: t.title, loud: true, restart: true }); else playTrailer(x.trailer, t.title); } }, 'Trailer') : null;
   put(main,
    h('section', { class: 'titletop' },
     h('div', { class: 'titlehero', style: (t.backdrop ? `--wide:url(${IMG}w1280${t.backdrop});` : '') + (t.poster ? `--poster:url(${IMG}w780${t.poster})` : '') }, heroBg),
@@ -1359,6 +1490,7 @@ async function viewTitle(type, id) {
           x.reviews_more.rt ? h('a', { class: 'chip', href: x.reviews_more.rt, target: '_blank', rel: 'noopener noreferrer' }, 'See reviews on Rotten Tomatoes') : null))) : null,
     x.similar.length ? rowEl({ title: 'More like this', items: x.similar }) : null);
   if (bSound) { vid = takeOver(heroBg, x.trailer) || bgTrailer(heroBg, x.trailer, CFG.direct_trailers ? 250 : 200, () => LOUD); if (vid) vid.sound(LOUD); }
+  CINE.vid = vid;
   progressMap().then((map) => {
     const p = map[`${t.type}:${t.id}`];
     if (!p || !(p.percent > 0)) return;
@@ -1434,6 +1566,49 @@ async function showDevices(t, panel) {
 // Page-level switches between two views of one page are links, so each view has its own address.
 const pageTabs = (base, opts, cur) => h('div', { class: 'segmented' }, opts.map(([k, l]) =>
   h('a', { href: base + k, class: k === cur ? 'on' : '', 'aria-current': k === cur ? 'page' : null }, l)));
+// Moods for Discover and Group watch: [label, key, section]. Section 0 is how it should feel, section 1 is what it is about.
+const MOODS = [['Chill and easy', 'chill', 0], ['Make me laugh', 'laugh', 0], ['Witty and fun', 'fun', 0], ['Feel-good', 'feelgood', 0],
+  ['Something moving', 'moving', 0], ['Romantic', 'romantic', 0], ['Edge of my seat', 'edge', 0], ['Big action', 'action', 0], ['Scare me', 'scare', 0],
+  ['Mind-bending', 'mind', 0], ['Dark comedy', 'darkcomedy', 0], ['Family night', 'family', 0],
+  ['Crime and gangsters', 'crime', 1], ['Cops and detectives', 'cops', 1], ['Case of the week', 'procedural', 1], ['A good mystery', 'mystery', 1],
+  ['Sitcoms', 'sitcom', 1], ['Rom-com', 'romcom', 1], ['Friends and found family', 'friends', 1], ['Small town', 'smalltown', 1], ['Coming of age', 'comingofage', 1],
+  ['True story', 'true', 1], ['Sci-fi', 'scifi', 1], ['Fantasy', 'fantasy', 1], ['Adventure', 'adventure', 1], ['Heists', 'heist', 1], ['Spies', 'spy', 1],
+  ['Revenge', 'revenge', 1], ['Serial killers', 'killer', 1], ['Courtroom', 'court', 1], ['Superheroes', 'hero', 1], ['Out in space', 'space', 1],
+  ['Time travel', 'time', 1], ['End of the world', 'dystopia', 1], ['Survival', 'survival', 1], ['Supernatural', 'supernatural', 1], ['War', 'war', 1],
+  ['Western', 'western', 1], ['Martial arts', 'martial', 1], ['Sports', 'sports', 1], ['Musical', 'musical', 1], ['Animated', 'animated', 1],
+  ['Anime', 'anime', 1], ['Documentary', 'docs', 1]];
+// Only the moods most people reach for show at first; "Show more" brings the rest. A chosen one never hides.
+const COMMON = new Set(['chill', 'laugh', 'feelgood', 'moving', 'romantic', 'edge', 'action', 'scare',
+  'crime', 'mystery', 'sitcom', 'romcom', 'true', 'scifi', 'fantasy', 'adventure', 'hero', 'animated']);
+const MAX_MOODS = 3;   // every mood must match, so more than a few leaves nothing
+// The mood chips, in their two sections with "Show more". onChange runs after every tap.
+function moodPicker(onChange) {
+  const chosen = new Set();
+  const count = h('span', { class: 'moodcount' });
+  let all = false;
+  const more = h('button', { type: 'button', class: 'ghost moodmore', onclick: () => { all = !all; paint(); } });
+  const btns = MOODS.map(([label], i) => {
+    const b = h('button', { type: 'button', class: 'chip', 'aria-pressed': 'false', onclick: () => {
+      if (!chosen.has(i) && chosen.size >= MAX_MOODS) return;
+      chosen.has(i) ? chosen.delete(i) : chosen.add(i); pressed(b, chosen.has(i)); paint(); onChange(); } }, label);
+    return b;
+  });
+  const paint = () => {
+    const full = chosen.size >= MAX_MOODS;
+    btns.forEach((c, j) => { c.disabled = full && !chosen.has(j); c.hidden = !all && !COMMON.has(MOODS[j][1]) && !chosen.has(j); });
+    count.textContent = chosen.size ? `${chosen.size} of ${MAX_MOODS} chosen` : `Choose up to ${MAX_MOODS}`;
+    more.textContent = all ? 'Show fewer' : `Show more (${MOODS.length - COMMON.size} more)`; more.setAttribute('aria-expanded', String(all));
+  };
+  const el = h('div', {}, ['How it should feel', 'What it is about'].map((label, sec) => h('div', { class: 'field moodsec' }, h('span', {}, label),
+    h('div', { class: 'chips' }, btns.filter((_, i) => MOODS[i][2] === sec)))), more);
+  paint();
+  return { el, count, chosen, keys: () => [...chosen].map((i) => MOODS[i][1]), names: () => [...chosen].map((i) => MOODS[i][0]),
+    clear: () => { chosen.clear(); btns.forEach((b) => pressed(b, false)); paint(); } };
+}
+// Say plainly when mood results are not everything that was asked for.
+const moodNote = (r, names) => r.thin && r.message ? h('p', { class: 'moodnote' }, r.message) : r.all || !names.length ? null : h('p', { class: 'moodnote' },
+  r.exact ? `Only ${r.exact} title${r.exact === 1 ? ' is' : 's are'} all of: ${names.join(', ')}. ` : `Nothing is all of: ${names.join(', ')}. `,
+  (r.dropped || []).length ? `The rest match everything except "${r.dropped[0]}".` : 'Try removing a mood.');
 async function viewDiscover(mode = 'mood') {
   const results = h('div', {});
   const tabs = pageTabs('#/discover/', [['mood', 'By mood'], ['filter', 'By filters']], mode);
@@ -1442,17 +1617,6 @@ async function viewDiscover(mode = 'mood') {
   let form;
   if (mode === 'mood') {
     // Tap-to-build mood: every tap refreshes the results, ordered by the person's own taste.
-    // [label, key, section]. Section 0 is how it should feel, section 1 is what it is about.
-    const MOODS = [['Chill and easy', 'chill', 0], ['Make me laugh', 'laugh', 0], ['Witty and fun', 'fun', 0], ['Feel-good', 'feelgood', 0],
-      ['Something moving', 'moving', 0], ['Romantic', 'romantic', 0], ['Edge of my seat', 'edge', 0], ['Big action', 'action', 0], ['Scare me', 'scare', 0],
-      ['Mind-bending', 'mind', 0], ['Dark comedy', 'darkcomedy', 0], ['Family night', 'family', 0],
-      ['Crime and gangsters', 'crime', 1], ['Cops and detectives', 'cops', 1], ['Case of the week', 'procedural', 1], ['A good mystery', 'mystery', 1],
-      ['Sitcoms', 'sitcom', 1], ['Rom-com', 'romcom', 1], ['Friends and found family', 'friends', 1], ['Small town', 'smalltown', 1], ['Coming of age', 'comingofage', 1],
-      ['True story', 'true', 1], ['Sci-fi', 'scifi', 1], ['Fantasy', 'fantasy', 1], ['Adventure', 'adventure', 1], ['Heists', 'heist', 1], ['Spies', 'spy', 1],
-      ['Revenge', 'revenge', 1], ['Serial killers', 'killer', 1], ['Courtroom', 'court', 1], ['Superheroes', 'hero', 1], ['Out in space', 'space', 1],
-      ['Time travel', 'time', 1], ['End of the world', 'dystopia', 1], ['Survival', 'survival', 1], ['Supernatural', 'supernatural', 1], ['War', 'war', 1],
-      ['Western', 'western', 1], ['Martial arts', 'martial', 1], ['Sports', 'sports', 1], ['Musical', 'musical', 1], ['Animated', 'animated', 1],
-      ['Anime', 'anime', 1], ['Documentary', 'docs', 1]];
     const year = new Date().getFullYear();
     const GROUPS = [
       ['What to watch', 'type', [['Anything', {}], ['A movie', { type: 'movie' }], ['A series', { type: 'tv' }]]],
@@ -1460,11 +1624,11 @@ async function viewDiscover(mode = 'mood') {
       ['From when', 'era', [['Any time', {}], ['Brand new', { year_from: year - 2 }], ['2010s', { year_from: 2010, year_to: 2019 }], ['2000s', { year_from: 2000, year_to: 2009 }], ['90s', { year_from: 1990, year_to: 1999 }], ['Classics', { year_to: 1989 }]]],
       ['What kind', 'kind', [['Best for me', {}], ['Crowd favourites', { min_votes: 1500 }], ['Hidden gems', { max_votes: 2500, min_rating: 6.8 }], ['Critically loved', { min_rating: 7.6, min_votes: 300 }]]],
     ];
-    const pick = { moods: new Set(), type: 0, len: 0, era: 0, kind: 0, langs: { ...Object.fromEntries(Object.keys(ME.langs || {}).map((l) => [l, 1])) } };
+    const pick = { type: 0, len: 0, era: 0, kind: 0, langs: { ...Object.fromEntries(Object.keys(ME.langs || {}).map((l) => [l, 1])) } };
     let seq = 0, timer;
     const run = () => { clearTimeout(timer); timer = setTimeout(async () => {
       const mine = ++seq;
-      const f = { moods: [...pick.moods].map((i) => MOODS[i][1]), sort: 'for_you', hide_seen: true,
+      const f = { moods: moods.keys(), sort: 'for_you', hide_seen: true,
         langs: Object.keys(pick.langs).filter((l) => pick.langs[l]) };
       for (const [, key, opts] of GROUPS) Object.assign(f, opts[pick[key]][1]);
       if (pick.type) Object.assign(f, GROUPS[0][2][pick.type][1]);   // an explicit movie/series choice wins over a length default
@@ -1472,12 +1636,7 @@ async function viewDiscover(mode = 'mood') {
       try {
         const r = await api('/api/moodpick', f);
         if (mine !== seq) return;
-        const names = [...pick.moods].map((i) => MOODS[i][0]);
-        // Say plainly when the results are not everything that was asked for.
-        const note = r.thin && r.message ? h('p', { class: 'moodnote' }, r.message) : r.all || !names.length ? null : h('p', { class: 'moodnote' },
-          r.exact ? `Only ${r.exact} title${r.exact === 1 ? ' is' : 's are'} all of: ${names.join(', ')}. ` : `Nothing is all of: ${names.join(', ')}. `,
-          r.dropped.length ? `The rest match everything except "${r.dropped[0]}".` : 'Try removing a mood.');
-        show(r.items, note);
+        show(r.items, moodNote(r, moods.names()));
       } catch (ex) { if (mine === seq) results.replaceChildren(empty('Could not load picks', ex.message)); }
     }, 250); };
     const single = (key, opts) => h('div', { class: 'chips small' }, opts.map(([label], i) => {
@@ -1486,35 +1645,10 @@ async function viewDiscover(mode = 'mood') {
       pressed(b, pick[key] === i);
       return b;
     }));
-    const MAX_MOODS = 3;   // every mood must match, so more than a few leaves nothing
-    const moodCount = h('span', { class: 'moodcount' });
-    const paintMoods = () => {
-      const full = pick.moods.size >= MAX_MOODS;
-      moodBtns.forEach((c, j) => { c.disabled = full && !pick.moods.has(j); });
-      moodCount.textContent = pick.moods.size ? `${pick.moods.size} of ${MAX_MOODS} chosen` : `Choose up to ${MAX_MOODS}`;
-      paintMore();
-    };
-    const moodBtns = MOODS.map(([label], i) => {
-      const b = h('button', { type: 'button', class: 'chip', 'aria-pressed': 'false', onclick: () => {
-        if (!pick.moods.has(i) && pick.moods.size >= MAX_MOODS) return;
-        pick.moods.has(i) ? pick.moods.delete(i) : pick.moods.add(i); pressed(b, pick.moods.has(i)); paintMoods(); run(); } }, label);
-      return b;
-    });
-    // Only the moods most people reach for show at first; "Show more" brings the rest. A chosen one never hides.
-    const COMMON = new Set(['chill', 'laugh', 'feelgood', 'moving', 'romantic', 'edge', 'action', 'scare',
-      'crime', 'mystery', 'sitcom', 'romcom', 'true', 'scifi', 'fantasy', 'adventure', 'hero', 'animated']);
-    let allMoods = false;
-    const moreBtn = h('button', { type: 'button', class: 'ghost moodmore', onclick: () => { allMoods = !allMoods; paintMoods(); } });
-    const paintMore = () => {
-      moodBtns.forEach((c, j) => { c.hidden = !allMoods && !COMMON.has(MOODS[j][1]) && !pick.moods.has(j); });
-      moreBtn.textContent = allMoods ? 'Show fewer' : `Show more (${MOODS.length - COMMON.size} more)`; moreBtn.setAttribute('aria-expanded', String(allMoods));
-    };
-    const moodChips = h('div', {}, ['How it should feel', 'What it is about'].map((label, sec) => h('div', { class: 'field moodsec' }, h('span', {}, label),
-      h('div', { class: 'chips' }, moodBtns.filter((_, i) => MOODS[i][2] === sec)))), moreBtn);
-    paintMoods();
+    const moods = moodPicker(run);
     const langChips = chipSet(Object.entries(CFG.languages), pick.langs, (v) => (v ? 0 : 1));
     langChips.classList.add('small'); langChips.addEventListener('click', run);
-    form = h('div', { class: 'moodform' }, h('h2', {}, 'What are you in the mood for? ', moodCount), moodChips,
+    form = h('div', { class: 'moodform' }, h('h2', {}, 'What are you in the mood for? ', moods.count), moods.el,
       h('div', { class: 'moodgrid' }, GROUPS.map(([label, key, opts]) => h('div', { class: 'field' }, h('span', {}, label), single(key, opts))),
         h('div', { class: 'field' }, h('span', {}, 'Language'), langChips)),
       h('p', { class: 'hint' }, 'Every mood you tap has to match, so more moods means fewer, more specific results. They are ordered by your taste and skip what you have watched.'));
@@ -1853,6 +1987,251 @@ async function viewWatchlist() {
       : empty('Your watchlist is empty', 'Use the bookmark on any poster, or "Add to watchlist" on a title page.')));
 }
 
+// ------------------------------------------------------------------ group watch
+// A few people choosing together. Each joins with an invite link; the server scores titles for whoever is watching
+// tonight and says how well each suits each of them, never what anyone has watched or rated.
+const groupLink = (code) => location.origin + location.pathname + '#/group/join/' + code;
+const initial = (name) => ((name || '').trim()[0] || '?').toUpperCase();
+const andList = (a) => (a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`);
+const partyFaces = (names) => h('span', { class: 'partyfaces', 'aria-hidden': 'true' }, names.map((n) => h('span', { class: 'avatar sm', title: n }, initial(n))));
+// A link to copy, as on the catalog card: where the clipboard is not allowed, Copy selects the link instead.
+const copyLine = (url, label) => {
+  const link = h('input', { type: 'text', readonly: true, value: url, 'aria-label': label, onclick: (e) => e.target.select() });
+  return h('div', { class: 'copyline' }, link, h('button', { type: 'button', onclick: async () => {
+    try { await navigator.clipboard.writeText(link.value); toast('Link copied'); } catch { link.select(); } } }, 'Copy'));
+};
+// Asks for a yes in place rather than in a window: the box holds the question, the action and Cancel until one is pressed.
+function askInline(box, text, okLabel, run) {
+  const before = [...box.childNodes];
+  const ok = h('button', { type: 'button', class: 'primary', onclick: async () => {
+    ok.disabled = true; try { await run(); } catch (ex) { toast(ex.message, 5000); ok.disabled = false; } } }, okLabel);
+  const cancel = h('button', { type: 'button', class: 'ghost', onclick: () => { box.replaceChildren(...before); box.querySelector('button')?.focus(); } }, 'Cancel');
+  box.replaceChildren(h('div', { class: 'askline', role: 'group' }, h('span', {}, text), ok, cancel));
+  cancel.focus();
+}
+// How well a title suits each person watching: one small initial per person, tinted by how much they would like it.
+// Pressing the line opens a small card with the names, the words and why the title was picked.
+const FIT_WORD = { love: 'Loves it', like: 'Likes it', ok: 'Fine with it', no: 'Not for them' };
+const fitLevel = (f) => (FIT_WORD[f.level] ? f.level : 'ok');
+let FITPOP = null;
+const closeFitPop = () => { const p = FITPOP; if (!p) return null; FITPOP = null; p.pop.remove(); p.btn.setAttribute('aria-expanded', 'false'); return p.btn; };
+function fitPop(btn, it, fits) {
+  if (closeFitPop() === btn) return;
+  const pop = h('div', { class: 'fitpop', role: 'dialog', 'aria-label': `How ${it.title} suits each of you`, tabindex: '-1' }, h('b', {}, it.title),
+    it.tag ? h('small', { class: 'hint' }, it.tag) : null,
+    h('ul', {}, fits.map((f) => h('li', {}, h('span', { class: 'fit l-' + fitLevel(f), 'aria-hidden': 'true' }, initial(f.name)),
+      h('span', { class: 'nm' }, f.name), h('small', {}, FIT_WORD[fitLevel(f)])))),
+    it.why ? h('p', {}, it.why) : null,
+    it.seen_by ? h('p', { class: 'hint' }, `${it.seen_by} of you ${it.seen_by === 1 ? 'has' : 'have'} seen it`) : null);
+  document.body.append(pop);
+  const r = btn.getBoundingClientRect();
+  let top = r.bottom + 6;
+  if (top + pop.offsetHeight > innerHeight - 8) top = Math.max(8, r.top - pop.offsetHeight - 6);
+  pop.style.left = Math.max(8, Math.min(r.left, innerWidth - pop.offsetWidth - 8)) + 'px'; pop.style.top = top + 'px';
+  btn.setAttribute('aria-expanded', 'true'); FITPOP = { pop, btn };
+  pop.focus({ preventScroll: true });
+}
+document.addEventListener('click', (e) => { if (FITPOP && !FITPOP.pop.contains(e.target) && !FITPOP.btn.contains(e.target)) closeFitPop(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && FITPOP) closeFitPop().focus(); });
+['scroll', 'resize', 'hashchange'].forEach((ev) => window.addEventListener(ev, () => closeFitPop(), { passive: true, capture: true }));
+function fitLine(it, present) {
+  let fits = (it && it.fits) || [];
+  if (present && fits.some((f) => present.has(f.id))) fits = fits.filter((f) => present.has(f.id));
+  if (!fits.length) return null;
+  const b = h('button', { type: 'button', class: 'fits', 'aria-expanded': 'false', 'aria-haspopup': 'dialog',
+    'aria-label': `How ${it.title} suits each of you: ${fits.map((f) => `${f.name}, ${FIT_WORD[fitLevel(f)].toLowerCase()}`).join('; ')}`,
+    onclick: () => fitPop(b, it, fits) },
+    fits.map((f) => h('span', { class: 'fit l-' + fitLevel(f), title: `${f.name}: ${FIT_WORD[fitLevel(f)]}` }, initial(f.name))));
+  return b;
+}
+// Posters in a group: the match as the badge, the tag ("Safe bet") as the line under the title, and the line of fits.
+const groupOpts = (it) => it.match == null ? { note: it.tag || null }
+  : { badge: `${Math.round(it.match)}%`, note: it.tag || null, label: `Open ${it.title}, a ${Math.round(it.match)}% match for the group` };
+const withFits = (root, present) => {
+  root.querySelectorAll('.card').forEach((c) => { const line = fitLine(c._it, present); if (line) c.querySelector('.name').after(line); });
+  return root;
+};
+async function viewGroupList() {
+  const main = shell(spinner());
+  const { parties } = await api('/api/party');
+  if (!main.isConnected) return;
+  const partyCard = (p) => h('section', { class: 'statcard partycard' }, h('header', {}, h('h3', {}, p.name), p.owner ? h('span', {}, 'You made this') : null),
+    h('div', { class: 'partywho' }, partyFaces(p.members.map((m) => m.name)),
+      h('small', {}, andList([...p.members].sort((x, y) => !!y.me - !!x.me).map((m) => (m.me ? 'You' : m.name))))),
+    h('div', { class: 'actions' }, h('button', { type: 'button', 'aria-label': `Open ${p.name}`, onclick: () => go('#/group/' + encodeURIComponent(p.id)) }, 'Open')));
+  const list = h('div', { class: 'partylist' });
+  const paintList = () => put(list, parties.length ? parties.map(partyCard) : empty('No groups yet', 'Make one, then send the invite link to each person you watch with.'));
+  const made = h('div', {});      // the invite link of a group just made
+  const form = h('div', {});
+  const newBtn = h('button', { type: 'button', class: 'primary', onclick: () => {
+    const name = h('input', { type: 'text', maxlength: 60, placeholder: 'For example, Friday film night', 'aria-label': 'Group name', autocomplete: 'off' });
+    const save = h('button', { type: 'submit', class: 'primary' }, 'Create');
+    const err = h('div', { class: 'err', role: 'alert' });
+    const close = () => { put(form); newBtn.hidden = false; newBtn.focus(); };
+    put(form, h('form', { class: 'statcard narrow', onsubmit: async (e) => {
+      e.preventDefault();
+      if (!name.value.trim()) return name.focus();
+      save.disabled = true; err.textContent = '';
+      try {
+        const p = await api('/api/party', { name: name.value.trim() });
+        parties.unshift(p); paintList(); put(form); newBtn.hidden = false;
+        put(made, cardBox(`Invite people to ${p.name}`, 'Send this link to each person you want in the group. They see who is in it before they join.',
+          p.code ? copyLine(groupLink(p.code), 'Invite link') : null,
+          h('div', { class: 'actions' }, h('button', { type: 'button', onclick: () => go('#/group/' + encodeURIComponent(p.id)) }, 'Open group'))));
+        made.querySelector('input')?.focus();
+      } catch (ex) { err.textContent = ex.message; save.disabled = false; }
+    } }, h('header', {}, h('h3', {}, 'New group')), h('div', { class: 'copyline plain' }, name, save, h('button', { type: 'button', class: 'ghost', onclick: close }, 'Cancel')), err));
+    newBtn.hidden = true; put(made); name.focus();
+  } }, 'New group');
+  paintList();
+  put(main, h('div', { class: 'pad partypage' },
+    h('div', { class: 'partyhead' }, h('h1', { class: 'pagetitle' }, 'Group watch'), newBtn),
+    h('p', { class: 'dim partyintro' }, 'Pick something everyone will enjoy. Each person joins with an invite link, and nobody sees anyone else\'s history or ratings.'),
+    form, made, list));
+}
+async function viewGroupJoin(code) {
+  const main = shell(spinner());
+  const back = () => h('div', { class: 'actions partyback' }, h('button', { type: 'button', onclick: () => go('#/group') }, 'Go to Group watch'));
+  let inv;
+  try { inv = code ? await api('/api/party/invite/' + encodeURIComponent(code)) : null; }
+  catch (ex) { if (main.isConnected) put(main, h('div', { class: 'pad' }, empty('This invite link does not work', ex.message), back())); return; }
+  if (!main.isConnected) return;
+  if (!inv) return put(main, h('div', { class: 'pad' }, empty('This invite link does not work', 'Ask whoever sent it for a new one.'), back()));
+  if (inv.member) return location.replace('#/group/' + encodeURIComponent(inv.id));
+  if (inv.full) return put(main, h('div', { class: 'pad' }, empty(`${inv.name} is full`, 'No one else can join this group. Ask whoever sent the link to make room.'), back()));
+  const err = h('div', { class: 'err', role: 'alert' });
+  const join = h('button', { type: 'button', class: 'primary', onclick: async () => {
+    join.disabled = true; err.textContent = '';
+    try { const p = await api('/api/party/join', { code }); toast(`You joined ${p.name}`); location.replace('#/group/' + encodeURIComponent(p.id)); }
+    catch (ex) { err.textContent = ex.message; join.disabled = false; }
+  } }, 'Join group');
+  const names = inv.members || [];
+  put(main, h('div', { class: 'pad' }, h('section', { class: 'statcard partyjoin', 'aria-labelledby': 'join-title' },
+    h('span', { class: 'hint' }, 'Group watch invite'), h('h1', { id: 'join-title' }, inv.name),
+    h('p', {}, `${inv.owner_name} made this group.`),
+    names.length ? h('div', { class: 'partywho' }, partyFaces(names), h('small', {}, `In it: ${andList(names)}`)) : null,
+    h('p', { class: 'dim' }, 'People in this group will see how well each title suits you. They will not see what you have watched or rated.'),
+    err, h('div', { class: 'actions' }, join, h('button', { type: 'button', class: 'ghost', onclick: () => go('#/group') }, 'Not now')))));
+  join.focus();
+}
+async function viewGroup(id) {
+  const main = shell(spinner());
+  const path = '/api/party/' + encodeURIComponent(id);
+  let party = await api(path);
+  if (!main.isConnected) return;
+  // Who is watching tonight is remembered per group on this device. At least two must be.
+  const KEY = 'swiftrecs_group_' + id;
+  const st = { type: 'all', seen: 'hide', present: new Set() };
+  const fixPresent = () => {
+    const ids = party.members.map((m) => m.id);
+    [...st.present].forEach((x) => { if (!ids.includes(x)) st.present.delete(x); });
+    if (st.present.size < 2) ids.forEach((x) => st.present.add(x));
+  };
+  try { const saved = JSON.parse(localStorage.getItem(KEY) || '[]'); if (Array.isArray(saved)) saved.forEach((x) => st.present.add(x)); } catch { /* none saved */ }
+  fixPresent();
+  const remember = () => { try { localStorage.setItem(KEY, JSON.stringify([...st.present])); } catch { /* private mode */ } };
+  const forget = () => { try { localStorage.removeItem(KEY); } catch { /* private mode */ } };
+  let seq = 0, timer;
+  const later = () => { clearTimeout(timer); timer = setTimeout(load, 300); };   // taps in quick succession make one request
+
+  const title = h('h1', { class: 'pagetitle' }, party.name);
+  const manage = h('div', { class: 'partymanage', id: 'party-manage', hidden: true });
+  const manageBtn = h('button', { type: 'button', class: 'ghost disclose', 'aria-expanded': 'false', 'aria-controls': 'party-manage', onclick: () => {
+    manage.hidden = !manage.hidden; manageBtn.setAttribute('aria-expanded', String(!manage.hidden)); if (!manage.hidden) paintManage(); } }, 'Manage', icon(IC.chevron));
+  const who = h('div', { class: 'chips small', role: 'group', 'aria-label': 'Who is watching' });
+  const paintWho = () => put(who, party.members.map((m) => {
+    const b = h('button', { type: 'button', class: 'chip', onclick: () => {
+      if (st.present.has(m.id) && st.present.size <= 2) return toast('At least two of you need to be watching');
+      st.present.has(m.id) ? st.present.delete(m.id) : st.present.add(m.id);
+      pressed(b, st.present.has(m.id)); remember(); later(); } }, m.me ? 'You' : m.name);
+    pressed(b, st.present.has(m.id)); return b;
+  }));
+  const typeSeg = segmented('What to watch', [['all', 'All'], ['movie', 'Films'], ['tv', 'Series']], st.type, (k) => { st.type = k; load(); });
+  const seenBox = h('input', { type: 'checkbox', onchange: () => { st.seen = seenBox.checked ? 'allow' : 'hide'; load(); } });
+  // By mood: Discover's chips. Any mood chosen swaps the rows for one grid of titles that fit it; clearing brings the rows back.
+  const clearMoods = h('button', { type: 'button', class: 'ghost moodmore', hidden: true, onclick: () => { moods.clear(); moodsChanged(); load(); } }, 'Clear moods');
+  const moodBox = h('div', { class: 'partymood', id: 'party-moods', hidden: true });
+  const moodBtn = h('button', { type: 'button', class: 'ghost disclose', 'aria-expanded': 'false', 'aria-controls': 'party-moods', onclick: () => {
+    moodBox.hidden = !moodBox.hidden; moodBtn.setAttribute('aria-expanded', String(!moodBox.hidden)); } });
+  const moodsChanged = () => { clearMoods.hidden = !moods.chosen.size; put(moodBtn, 'By mood', moods.chosen.size ? h('small', {}, `${moods.chosen.size} chosen`) : null, icon(IC.chevron)); };
+  const moods = moodPicker(() => { moodsChanged(); later(); });
+  put(moodBox, h('div', { class: 'inline' }, h('span', {}, 'Titles that fit the mood, scored for everyone watching.'), moods.count, clearMoods), moods.el);
+  moodsChanged();
+  const ctl = h('div', { class: 'partyctl' },
+    h('div', { class: 'field' }, h('span', {}, 'Who is watching'), who),
+    h('div', { class: 'partyopts' }, typeSeg, switchEl(seenBox, 'Include titles some of you have seen')),
+    h('div', { class: 'partymoods' }, moodBtn, moodBox));
+  const thin = h('div', { class: 'partythin' });
+  const paintThin = (members) => put(thin, (members || []).filter((m) => m.thin && st.present.has(m.id)).map((m) => h('p', { class: 'hint' },
+    m.me ? "You haven't rated much yet, so your side is a rough guess." : `${m.name} hasn't rated much yet, so their side is a rough guess.`)));
+  const body = h('div', { class: 'partybody' });
+  const alone = () => h('div', { class: 'pad' }, empty('Only you so far', party.owner ? 'Send the invite link to the people you watch with. Picks appear once someone joins.' : 'Picks appear once someone else joins.'),
+    party.owner && party.code ? h('div', { class: 'partyalone' }, copyLine(groupLink(party.code), 'Invite link')) : null);
+  const load = async () => {
+    clearTimeout(timer);
+    const mine = ++seq;
+    ctl.hidden = party.members.length < 2;
+    if (party.members.length < 2) { paintThin([]); return put(body, alone()); }
+    const present = [...st.present];
+    put(body, h('div', { class: 'partywait', role: 'status' }, spinner(), h('p', { class: 'dim' }, 'Working out what suits all of you')));
+    try {
+      if (moods.chosen.size) {
+        const f = { moods: moods.keys(), sort: 'for_you', hide_seen: st.seen === 'hide', langs: [], present, seen: st.seen, ...(st.type === 'all' ? {} : { type: st.type }) };
+        const r = await api(path + '/moodpick', f);
+        if (mine !== seq || !body.isConnected) return;
+        if (r.members) paintThin(r.members);
+        put(body, h('div', { class: 'pad' }, moodNote(r, moods.names()), r.items.length ? withFits(gridEl(r.items, groupOpts), st.present)
+          : empty('Nothing matched', 'Try removing a mood, or include titles some of you have seen.')));
+      } else {
+        const r = await api(`${path}/recs?` + new URLSearchParams({ present: present.join(','), type: st.type, seen: st.seen }));
+        if (mine !== seq || !body.isConnected) return;
+        paintThin(r.members);
+        put(body, r.rows.length ? r.rows.map((row) => withFits(rowEl(row, groupOpts), st.present))
+          : h('div', { class: 'pad' }, empty('Nothing to suggest yet', 'Try including titles some of you have seen, or a different mix of people.')));
+      }
+    } catch (ex) { if (mine === seq && body.isConnected) put(body, h('div', { class: 'pad' }, empty('Could not load picks', ex.message))); }
+  };
+  // Manage: the owner renames, shares or renews the link and removes people; anyone can leave.
+  const paintManage = () => {
+    const nameIn = h('input', { type: 'text', value: party.name, maxlength: 60, 'aria-label': 'Group name', autocomplete: 'off' });
+    const saveName = h('button', { type: 'submit' }, 'Save');
+    const rename = h('form', { class: 'copyline plain', onsubmit: async (e) => {
+      e.preventDefault();
+      const name = nameIn.value.trim();
+      if (!name || name === party.name) return;
+      saveName.disabled = true;
+      try { party = await api(path, { name }); title.textContent = party.name; toast('Group renamed'); } catch (ex) { toast(ex.message, 5000); }
+      saveName.disabled = false;
+    } }, nameIn, saveName);
+    const renew = h('button', { type: 'button', class: 'ghost', onclick: async () => {
+      renew.disabled = true;
+      try { party = await api(path, { renew_code: true }); paintManage(); toast('New link made'); manage.querySelector('.copyline:not(.plain) input')?.focus(); }
+      catch (ex) { toast(ex.message, 5000); renew.disabled = false; }
+    } }, 'New link');
+    const people = h('div', { class: 'list' }, party.members.map((m) => {
+      const acts = h('div', { class: 'rowactions' }, m.me ? null : h('button', { type: 'button', class: 'ghost', 'aria-label': `Remove ${m.name}`, onclick: () =>
+        askInline(acts, `Remove ${m.name}?`, 'Remove', async () => {
+          party = await api(path, { remove: m.id }); fixPresent(); remember(); paintWho(); paintManage(); load(); toast(`${m.name} removed from the group`); }) }, 'Remove'));
+      return h('div', { class: 'listrow' }, h('span', { class: 'avatar sm', 'aria-hidden': 'true' }, initial(m.name)),
+        h('span', { class: 'grow' }, h('b', {}, m.name), m.me ? h('small', {}, 'You') : null), acts);
+    }));
+    const end = h('div', { class: 'actions' },
+      h('button', { type: 'button', onclick: () => askInline(end, 'Leave this group? You would need a new invite to join again.', 'Leave group', async () => {
+        await api(path + '/leave', {}); forget(); toast(`You left ${party.name}`); go('#/group'); }) }, 'Leave group'),
+      party.owner ? h('button', { type: 'button', class: 'ghost', onclick: () => askInline(end, 'Delete this group for everyone? This cannot be undone.', 'Delete group', async () => {
+        await api(path, undefined, 'DELETE'); forget(); toast(`${party.name} deleted`); go('#/group'); }) }, 'Delete group') : null);
+    put(manage, h('section', { class: 'statcard' }, party.owner ? [
+      h('div', { class: 'field partysec' }, h('span', {}, 'Name'), rename),
+      h('div', { class: 'field partysec' }, h('span', {}, 'Invite link'), party.code ? copyLine(groupLink(party.code), 'Invite link') : null,
+        h('div', { class: 'inline' }, renew, h('span', { class: 'hint' }, 'The old link stops working when you make a new one.'))),
+      h('div', { class: 'field partysec' }, h('span', {}, 'People'), people)] : null,
+    h('div', { class: 'partysec' }, end)));
+  };
+  paintWho();
+  put(main, h('div', { class: 'pad partypage' }, h('div', { class: 'partyhead' }, title, manageBtn), manage, ctl, thin), body);
+  load();
+}
+
 const _normTitle = (s) => (s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
 // ------------------------------------------------------------------ imported from the server
@@ -2070,6 +2449,7 @@ async function viewProfile() {
       link('#/preferences', 'Preferences', 'Languages, dubbed content and the moods you chose at the start'),
       link('#/taste/history', 'Rate from my history', 'Tell SwiftRecs how you felt about what you have watched'),
       link('#/watchlist', 'Watchlist', 'Titles you have saved for later'),
+      link('#/group', 'Group watch', 'Pick something everyone watching with you will enjoy'),
       link('#/import', 'Imported from your server', 'Favourites, watched titles and watchlist read from your account'),
       link('#/history', 'History', 'Everything you have watched and rated'),
       link('#/home/stats', 'Stats', 'Hours, streaks and what you watch most'),
@@ -2873,6 +3253,7 @@ function routeTo(force) {
   if (page === 'discover') return viewDiscover(a || 'mood');
   if (page === 'catalogs') return viewCatalogs(a, b);
   if (page === 'watchlist') return viewWatchlist();
+  if (page === 'group') { let c = b; try { c = b && decodeURIComponent(b); } catch { /* used as typed */ } return a === 'join' ? viewGroupJoin(c || '') : a ? viewGroup(a) : viewGroupList(); }
   if (page === 'releases') return viewReleases(a);
   if (page === 'import') return viewImport();
   if (page === 'franchise' && a && b) return viewFranchise(a, b);

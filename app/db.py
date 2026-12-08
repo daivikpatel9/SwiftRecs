@@ -8,7 +8,7 @@ from . import config
 
 _lock = threading.RLock()
 # Bump this whenever the tables below change. On start-up an older database is backed up first, then upgraded.
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 _path = config.DATA_DIR / "swiftrecs.db"
 _existing = _path.exists() and _path.stat().st_size > 0
 _conn = sqlite3.connect(_path, check_same_thread=False, isolation_level=None)
@@ -84,6 +84,10 @@ CREATE TABLE IF NOT EXISTS api_tokens(
   id TEXT PRIMARY KEY, hash TEXT UNIQUE, user_id TEXT, name TEXT, created REAL, last_used REAL DEFAULT 0);
 -- A person's private catalog link (see addon.py). No row: the link is switched off.
 CREATE TABLE IF NOT EXISTS addon_feeds(user_id TEXT PRIMARY KEY, token TEXT UNIQUE, created REAL);
+-- Group watch (see app/party.py). Nobody can add someone else: people join by creating a group or opening its code.
+CREATE TABLE IF NOT EXISTS parties(id TEXT PRIMARY KEY, name TEXT, owner_id TEXT, code TEXT UNIQUE, created REAL);
+CREATE TABLE IF NOT EXISTS party_members(party_id TEXT, user_id TEXT, joined REAL, PRIMARY KEY(party_id, user_id));
+CREATE INDEX IF NOT EXISTS party_members_user ON party_members(user_id);
 """)
 
 
@@ -112,7 +116,8 @@ def _merge_duplicate_users():
     odd = [r["id"] for r in _conn.execute("SELECT id FROM users") if canon_uid(r["id"]) != r["id"]]
     refs = [(t, c) for t, c in (("sessions", "user_id"), ("signals", "user_id"), ("events", "user_id"), ("user_lists", "user_id"),
                                 ("plays", "user_id"), ("tv_access", "user_id"), ("aspects", "user_id"),
-                                ("api_tokens", "user_id"), ("tvs", "owner"))]
+                                ("api_tokens", "user_id"), ("tvs", "owner"), ("party_members", "user_id"),
+                                ("parties", "owner_id"))]
     stray = {r[0] for t, c in refs for r in _conn.execute(f"SELECT DISTINCT {c} FROM {t}") if r[0] and canon_uid(r[0]) != r[0]}
     if not odd and not stray:
         return

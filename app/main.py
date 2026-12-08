@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 
 import httpx
 
-from . import addon, audio, config, db, engine, extras, importers, remux, settings, sync, tmdb, trailers, tv
+from . import addon, audio, config, db, engine, extras, importers, party, remux, settings, sync, tmdb, trailers, tv
 
 STATIC = Path(__file__).parent / "static"
 COOKIE = "swiftrecs_session"
@@ -448,6 +448,7 @@ app.include_router(importers.router)
 app.include_router(tv.router)
 app.include_router(addon.router)
 app.include_router(trailers.router)
+app.include_router(party.router)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 

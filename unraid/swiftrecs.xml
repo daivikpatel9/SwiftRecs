@@ -20,7 +20,13 @@
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/person.jpg</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/title.jpg</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/your-stuff.jpg</Screenshot>
-  <Changes>### 0.5.12
+  <Changes>### 0.6.0
+- Group watch: invite people to a group and get picks that suit everyone, with a match and a per-person fit
+- One player for every trailer, with our own controls; pull past the top of a title page to fill the window
+- Depth on scrolling; trailer sound fades in; a stand-in when a trailer has gone from YouTube
+- No more zoom on two quick taps on iPhone
+
+### 0.5.12
 - Minimal on mid-size windows: Home's pages sit under the banner, not on top of it
 
 ### 0.5.11

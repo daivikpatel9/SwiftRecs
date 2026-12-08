@@ -27,6 +27,7 @@ MAX_HEIGHT = 1080                # sharp across a full-width page; 720 looked so
 _found = {}                      # key -> (good until, {"video": {...}, "audio": {...}}); an empty dict: not to be had
 _looking = {}                    # key -> the task looking it up, so two requests for one trailer share the work
 _slots = asyncio.Semaphore(3)    # lookups at once: a row of posters asks for eight trailers together
+_others = {}                     # key -> the title's other trailers, tried in turn when that one cannot be had
 _client = None
 
 
@@ -93,6 +94,22 @@ async def resolve(key):
     return await asyncio.shield(task)
 
 
+def stand_ins(key, others):
+    if len(_others) > 3000:
+        _others.clear()
+    _others[key] = [k for k in others if KEY.match(k)][:4]
+
+
+async def resolve_any(key):
+    """The trailer's files, or those of the title's next trailer when this one has gone from YouTube."""
+    found = await resolve(key)
+    for other in ([] if found else _others.get(key, [])):
+        found = await resolve(other)
+        if found:
+            break
+    return found
+
+
 def prepare(key):
     """Start looking a trailer up without waiting: called when a page that will show it is being built."""
     if key and KEY.match(key) and available() and not (_found.get(key) and _found[key][0] > time.time()) and key not in _looking:
@@ -109,7 +126,7 @@ async def stream(key: str, kind: str, request: Request, me=Depends(extras.curren
     if _client is None:
         _client = httpx.AsyncClient(timeout=httpx.Timeout(20, read=40), follow_redirects=True)
     for attempt in (0, 1):
-        src = (await resolve(key)).get(kind)
+        src = (await resolve_any(key)).get(kind)
         if not src:
             raise HTTPException(404, "This trailer is not available as a plain video")
         headers = dict(src["headers"])
@@ -121,7 +138,8 @@ async def stream(key: str, kind: str, request: Request, me=Depends(extras.curren
             raise HTTPException(502, "Could not reach the trailer")
         if r.status_code in (403, 410) and attempt == 0:      # the address went stale: look it up again, once
             await r.aclose()
-            _found.pop(key, None)
+            for k in [key, *_others.get(key, [])]:
+                _found.pop(k, None)
             continue
         break
     if r.status_code >= 400:

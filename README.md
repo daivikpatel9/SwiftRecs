@@ -639,6 +639,8 @@ running may miss recent changes that are still in the `-wal` file.
 - Sign-in sessions, each holding the person's Remux access token. Passwords are never stored.
 - Taste signals (watched, favourites, ratings, feedback) and the viewing log, keyed by TMDB id.
 - Webhook events, including a copy of each event payload (up to 4,000 characters).
+- Group watch groups: each group's name, invite code and members. People in a group see how well a title
+  suits each member, never anyone's history or ratings. Nobody is added to a group without opening its invite link.
 - Personal MDBList list addresses, a cache of TMDB responses, cached recommendations, an IMDb-to-TMDB id map
   (which also remembers which Remux item each title is) and the audio languages known for titles.
 

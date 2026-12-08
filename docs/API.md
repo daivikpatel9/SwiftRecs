@@ -1,6 +1,7 @@
 # SwiftRecs HTTP API
 
-These are the endpoints the SwiftRecs web page uses. They are defined in `app/main.py` and `app/extras.py`.
+These are the endpoints the SwiftRecs web page uses. They are defined in `app/main.py`, `app/extras.py` and the
+other modules under `app/` (Group watch in `app/party.py`).
 They are an internal interface for the bundled page, not a stable public API, and may change between
 versions. The automatic FastAPI docs pages are switched off.
 
@@ -62,6 +63,35 @@ versions. The automatic FastAPI docs pages are switched off.
 | GET | `/api/releases` | User | Release tracker. Query: `window` (`released`: last 45 days, `upcoming`: next 90), `type` (`movie`, `tv`, `both`), `size` (`all`, `notable`), `langs` (comma list, default the person's own, up to five), `sort` (`date`, `score`), `tracked=1` (watchlist only). Returns `groups` (one per week, `tba` last) of cards with `released`, `tracked`, `seen`, `why`, and for a new season of a series the person follows `new_season` (its number; `why` is "Season N"); also `count`, `tracked_count`, `partial` (languages with more releases than one request budget reads) and `ms`. |
 | GET | `/api/watchlist` | User | Titles saved for later, in SwiftRecs (`from: "SwiftRecs"`) or on the Remux watchlist (`from: "Remux"`), newest first. Everything on either list is returned; `state` is `Started` or `Watched` for a title already begun or seen, `own` is true when it was added in SwiftRecs. |
 | POST | `/api/scores` | User | Body: `items`, a list of `"movie:603"`-style keys (40 at most). Rotten Tomatoes scores (`rt`, `rt_audience`) from MDBList for those posters; empty without an MDBList key. |
+
+## Group watch
+
+Picks for several people watching together, defined in `app/party.py` (a group is a "party" in code and in these
+paths). Nobody can add someone else: a person is in a party only because they created it or opened its invite code.
+Every route on a party answers `404` to anyone who is not in it, as for a party that does not exist. A member never
+sees another member's history, ratings or devices: per title only each present member's `fit` is shared, and every
+sentence is built from those fits. At most 8 people per party and 12 parties per person (`400` beyond that). A party
+object is `id`, `name`, `owner` (the caller runs it), `members` (`id`, `name`, `me`) and `created`, plus `code` where
+noted.
+
+| Method | Path | Access | Purpose |
+| --- | --- | --- | --- |
+| GET | `/api/party` | User | `parties`: the caller's own parties (no `code`). |
+| POST | `/api/party` | User | Body: `name` (trimmed, 1 to 40 characters). Creates a party with the caller as its only member and owner. Returns the party object with `code`. |
+| GET | `/api/party/invite/{code}` | User | What the code would join, before joining: `id`, `name`, `owner_name`, `members` (names only), `member` (the caller is in it) and `full`. `404` for an unknown or renewed code. |
+| POST | `/api/party/join` | User | Body: `code`. Joins (doing it twice changes nothing) and returns the party object. `404` for an unknown code, `400` when the party is full. |
+| GET | `/api/party/{id}` | User (member) | The party object; `code` only for the owner. |
+| POST | `/api/party/{id}` | User (owner) | Body: any of `name`, `renew_code` (true: a new code, the old one stops working), `remove` (a member's id; the owner leaves with `/leave` instead). Returns the party object with `code`. `403` for other members. |
+| POST | `/api/party/{id}/leave` | User (member) | Leaves. When the owner leaves, the longest-standing member takes over; the party is deleted when its last member leaves. |
+| DELETE | `/api/party/{id}` | User (owner) | Deletes the party for everyone. |
+| GET | `/api/party/{id}/recs` | User (member) | Rows for the people watching. Query: `present` (comma list of member ids; default everyone, others are ignored; fewer than two is `400`), `type` (`all`, `movie`, `tv`), `seen` (`hide`: drop anything any of them has watched, rated or dismissed; `allow`: drop only what all of them have). Returns `rows`, `members` (`id`, `name`, `me`, `thin`: little taste data yet, still counted), `present` and `built_at`. Rows (each shown with 4 titles or more): `top-movies`, `top-tv` (fair turns, so nobody compromises on every pick), `everyone`, `turn-<member id>` (one per person, only when tastes clearly differ), `common-<genre id>` (genres all of them like), `seen-some` (with `seen=allow`) and `trending`. Kept for 10 minutes per party, people present, `type` and `seen`; any member's new rating rebuilds it. |
+| POST | `/api/party/{id}/moodpick` | User (member) | As `/api/moodpick`, ranked for the group. Extra body fields: `present` (list of member ids) and `seen` (as above). Same answer shape. |
+
+Cards in both answers add to the usual fields: `score` (the group score, 0..1), `match` (0..100), `fits` (one per
+person present: `id`, `name`, `fit` 0..1, `level` `love`, `like`, `ok` or `no`), `best_for` (a name or `null`),
+`differs` (`{name, dir: "less"|"more"}` for the person it suits clearly less or more than the rest, or `null`), `tag`
+(`Everyone's pick`, `Safe bet`, `Best for <name>`, `A stretch for <name>` or `null`), `why` (one sentence built from
+those) and, with `seen=allow`, `seen_by` (how many of those present have seen it; a number, never names).
 
 ## Titles, people and franchises
 
@@ -146,7 +176,7 @@ acts as the person who made it, on these routes only.
 | POST | `/api/admin/set-admin` | Admin | Body: `user_id`, `admin` (true/false). Gives or removes SwiftRecs admin rights. Refuses to remove the last admin. |
 | POST | `/api/admin/sync` | Admin | Reads history from Remux for all users now. |
 | POST | `/api/admin/rebuild` | Admin | Clears cached recommendations for everyone. |
-| POST | `/api/admin/reset-user` | Admin | Body: `user_id`. Clears that person's languages, taste groups, dub choice, every signal (ratings, feedback, watchlist, seen marks, episode progress, Netflix import, history read from Remux), every logged viewing (hand-logged, Netflix and Remux) and their playback events. Kept: the account, admin rights, sign-ins, import settings and added lists. Remux history is read again on the next sync, but only each title's latest play date comes back. `404` for an unknown person. |
+| POST | `/api/admin/reset-user` | Admin | Body: `user_id`. Clears that person's languages, taste groups, dub choice, every signal (ratings, feedback, watchlist, seen marks, episode progress, Netflix import, history read from Remux), every logged viewing (hand-logged, Netflix and Remux) and their playback events, and takes them out of their Group watch parties. Kept: the account, admin rights, sign-ins, import settings and added lists. Remux history is read again on the next sync, but only each title's latest play date comes back. `404` for an unknown person. |
 | POST | `/api/admin/film-model` | Admin | Body: `on`. Switches the bundled trained film model, series table and feel table on or off for everyone and clears everyone's cached picks. Returns `on`. The overview's `film_model` gives `on` and `info` (file, films, size in MB, source, citation; `null` without a usable model file). |
 | POST | `/api/admin/buttons` | Admin | Body: any of `jellyfin`, `remux`, `moonfin` (true/false). Which "Open in ..." buttons title pages show. Returns `buttons`. |
 | POST | `/api/admin/omdb` | Admin | Body: `key`. Tests and saves the OMDb key (IMDb and Metacritic scores); an empty key removes it. Returns `has_key` and a sample score. |

@@ -504,13 +504,23 @@ async def tracking(me=Depends(current)):
 
 
 # ---------------------------------------------------------------- trailers
-def pick_trailer(videos):
+def pick_trailers(videos):
+    """A title's trailers, the best first: the others stand in when that one has gone from YouTube."""
     vids = [v for v in (videos.get("results") or []) if v.get("site") == "YouTube" and v.get("key")]
+    out = []
     for kind in ("Trailer", "Teaser"):
-        best = sorted([v for v in vids if v.get("type") == kind], key=lambda v: (not v.get("official"), v.get("published_at") or ""))
-        if best:
-            return best[0]["key"]
-    return None
+        out += [v["key"] for v in sorted([v for v in vids if v.get("type") == kind], key=lambda v: (not v.get("official"), v.get("published_at") or ""))]
+    return list(dict.fromkeys(out))
+
+
+def pick_trailer(videos):
+    from . import trailers
+    keys = pick_trailers(videos)
+    if keys:
+        # When every trailer has gone, a scene from the film is still better behind the page than nothing.
+        clips = [v["key"] for v in (videos.get("results") or []) if v.get("site") == "YouTube" and v.get("key") and v.get("type") == "Clip"]
+        trailers.stand_ins(keys[0], [*keys[1:], *clips])
+    return keys[0] if keys else None
 
 
 @router.get("/api/trailers")
@@ -853,7 +863,8 @@ async def admin_film_model(body: dict = Body(...), me=Depends(admin)):
 async def admin_reset(body: dict = Body(...), me=Depends(admin)):
     """Forget everything SwiftRecs holds about a person's taste: languages, taste groups, dub choice, every signal
     (ratings, feedback, watchlist, seen marks, episode progress, Netflix import, history read from Remux) and every
-    logged viewing (hand-logged, Netflix and Remux plays) with the playback events behind them. Kept: the account,
+    logged viewing (hand-logged, Netflix and Remux plays) with the playback events behind them, and their places in
+    Group watch parties. Kept: the account,
     admin rights, sign-ins, import settings and added lists. Remux history is read again on the next sync, but
     Remux keeps only the latest play date, so earlier dates of repeat viewings do not come back."""
     uid = str(body.get("user_id") or "")
@@ -865,6 +876,8 @@ async def admin_reset(body: dict = Body(...), me=Depends(admin)):
     db.run("DELETE FROM aspects WHERE user_id=?", (uid,))
     db.run("UPDATE users SET onboarded=0, langs='{}', groups='[]', dub='{}', synced_at=0 WHERE id=?", (uid,))
     db.run("DELETE FROM rec_cache WHERE user_id=?", (uid,))
+    from . import party   # imported here: party imports this module
+    party.leave_all(uid)
     db.bump(uid)
     return {"ok": True}
 
@@ -1984,9 +1997,10 @@ def _mood_terms(key, mt):
     return None, kws   # no such genre for series: fall back to keywords
 
 
-async def _mood_search(me, moods, f, types):
+async def _mood_search(me, moods, f, types, rank=None):
     """Titles satisfying every mood in `moods`. Genres and the first keyword group go to TMDB; any further keyword
-    groups are checked against each title's own keywords."""
+    groups are checked against each title's own keywords. rank(items) orders them (Group watch ranks for several
+    people); by default they are ranked for `me`."""
     langs = [l for l in f.get("langs") or [] if l in engine.LANG_NAMES] or [None]
     jobs, checks = [], {}
     for mt in types:
@@ -2032,7 +2046,8 @@ async def _mood_search(me, moods, f, types):
                 extra = {"with_original_language": l} if l else {}
                 for sort in ("vote_count.desc", "popularity.desc"):
                     jobs.append(tmdb.discover(mt, pages=2, sort_by=sort, **extra, **params))
-    items = await ranked(me, fit_runtime([x for lst in await asyncio.gather(*jobs) for x in lst], f), hide=True, limit=120)
+    found = fit_runtime([x for lst in await asyncio.gather(*jobs) for x in lst], f)
+    items = await rank(found) if rank else await ranked(me, found, hide=True, limit=120)
     need = [it for it in items if checks.get(it["type"])]
     if need:   # verify the remaining keyword moods on the title's own keyword list
         dets = await asyncio.gather(*[tmdb.details(it["type"], it["id"]) for it in need])
@@ -2050,6 +2065,11 @@ async def _mood_search(me, moods, f, types):
 async def moodpick(body: dict = Body(...), me=Depends(current)):
     """Discover by mood. Every chosen mood has to match. If nothing does, the closest combinations are offered and
     the response says which mood was left out, so results are never silently off-target."""
+    return await moodpick_with(body, lambda moods, f, types: _mood_search(me, moods, f, types))
+
+
+async def moodpick_with(body, search):
+    """The mood pick itself; search(moods, filters, types) finds and ranks the titles."""
     moods = [m for m in dict.fromkeys(as_str_list(body.get("moods"), "moods")) if m in MOOD_DEFS][:3]   # the page allows three
     types = [body["type"]] if body.get("type") in ("movie", "tv") else ["movie", "tv"]
     langs = [l for l in as_str_list(body.get("langs"), "languages") if l in engine.LANG_NAMES]
@@ -2062,7 +2082,7 @@ async def moodpick(body: dict = Body(...), me=Depends(current)):
             floors += [10, 3]
         for floor in floors:
             f["min_votes"] = body.get("min_votes") or floor
-            items = await _mood_search(me, moods, f, types)
+            items = await search(moods, f, types)
             if len(items) >= 12:
                 break
         body = f
@@ -2080,7 +2100,7 @@ async def moodpick(body: dict = Body(...), me=Depends(current)):
         # Too few titles are all of these things at once: try leaving out one mood at a time, keep the best fit.
         options = []
         for i in range(len(moods)):
-            alt = await _mood_search(me, moods[:i] + moods[i + 1:], body, types)
+            alt = await search(moods[:i] + moods[i + 1:], body, types)
             options.append((len(alt), -i, moods[i], alt))
         n, _, left_out, alt = max(options)
         seen = {(it["type"], it["id"]) for it in items}

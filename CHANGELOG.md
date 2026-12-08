@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.6.0 - 2026-12-08
+
+### Added
+- **Group watch.** Pick something everyone will enjoy. Make a group and share its invite link; each person joins by
+  opening the link themselves. Every title gets a match for the group, a tag (Everyone's pick, Safe bet, Best for
+  someone, A stretch for someone) and one dot per person showing how well it suits them. Rows take turns so the same
+  person is not the one compromising on every pick, and there is a row of each person's favourites that the rest
+  should enjoy. Choose who is watching tonight, films or series, whether to include titles some have seen, and a
+  mood. People in a group see how well a title suits each other, never what anyone has watched or rated.
+- **One player for every trailer.** The trailer fills the window with a few controls of our own (play, a line to move
+  along, sound, full screen, close) that go away until the pointer moves. The Trailer button opens it from the start.
+- **Pull past the top of a title page** and the page sinks and fades while the trailer playing there grows to fill
+  the window, without restarting. Scroll down, swipe up or press Escape to go back.
+- **Depth on scrolling.** The big picture moves more slowly than the page and the title a little faster.
+- **A stand-in when a trailer has gone from YouTube**: the title's next trailer, then a clip from the film.
+
+### Changed
+- Trailer sound comes up over a second and a half.
+- Trailers behind pages no longer switch off when a device asks for less motion. Data-saving mode still stops them.
+- The top bar holds Home's pages only on windows 1600 wide and up, to make room for Group watch.
+
+### Fixed
+- Two quick taps on a button no longer zoom the page on an iPhone.
+
+### Upgrading
+- The database gains two tables for groups. A backup of the old database is written first, as always.
+
 ## 0.5.12 - 2026-12-06
 
 ### Fixed
