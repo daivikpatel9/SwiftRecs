@@ -395,15 +395,17 @@ const NAV = [['#/home', 'Home', 'home', 'M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6
   ['#/group', 'Group watch', 'group', 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20a6.5 6.5 0 0 1 13 0M16 4.3a3.5 3.5 0 0 1 0 6.4M18 14a6.5 6.5 0 0 1 3.5 6'],
   ['#/taste', 'My taste', 'taste', 'M12 21s-7-4.6-9.3-9A5.4 5.4 0 0 1 12 6.3 5.4 5.4 0 0 1 21.3 12C19 16.4 12 21 12 21z']];
 // The bottom bar has room for five: Watchlist moves under "Me" there.
-const TABBAR = [...NAV.slice(0, 4), ['#/profile', 'Me', 'me', 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0']];
+const TABBAR = [...NAV.slice(0, 4), ['#/settings', 'More', 'me', 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0']];
 // Everything personal lives in the profile menu (the avatar), so the top bar never runs out of room.
-const MENU = [['#/profile', 'Profile'], ['#/taste', 'My taste'], ['#/group', 'Group watch'], ['#/history', 'History'], ['#/preferences', 'Preferences'], ['#/import', 'Imported titles'], ['#/tvs', 'TVs'], ['#/remote', 'Remote']];
+// The account menu is short on purpose: the three things you reach for, nothing the top bar already has. Everything
+// that is a setting lives on the Settings page.
+const MENU = [['#/settings', 'Settings'], ['#/history', 'History'], ['#/remote', 'Remote']];
 // Which top-level section a page belongs to. Title, person and search pages belong to none, everywhere.
 function navSection(cur) {
   const p = cur.split('/')[1] || 'home';
   if (['home', 'discover', 'releases', 'catalogs', 'watchlist', 'group', 'taste'].includes(p)) return p;
   if (p === 'franchise') return 'catalogs';
-  if (['profile', 'history', 'preferences', 'import', 'admin', 'tvs', 'remote'].includes(p)) return 'me';
+  if (['profile', 'settings', 'history', 'preferences', 'import', 'admin', 'tvs', 'remote'].includes(p)) return 'me';
   return '';
 }
 let HEAD = null;
@@ -495,7 +497,7 @@ const pxOf = (v) => (v < 1 ? v * innerWidth : v);
 //  deep:    content (a title, a person, a universe, a catalog, a party). A poster grows into its page; otherwise
 //           the pages glide side by side.
 const PAGE_KINDS = {
-  overlay: ['profile', 'preferences', 'import', 'admin', 'history', 'tvs', 'remote', 'search', 'taste/history', 'taste/rate'],
+  overlay: ['profile', 'settings', 'preferences', 'import', 'admin', 'history', 'tvs', 'remote', 'search', 'taste/history', 'taste/rate'],
   deep: ['title', 'person', 'franchise', 'group/*', 'catalogs/*/*'],
 };
 const LAYER_PAGES = PAGE_KINDS.overlay;
@@ -1119,7 +1121,7 @@ function shell(...content) {
   HEAD.user.classList.toggle('on', sec === 'me');   // My taste has its own place in the top bar
   HEAD.setMenu(false);
   const page = '#/' + (cur.split('/')[1] || '');
-  put(HEAD.menu, [...MENU, ...(ME?.is_admin ? [['#/admin', 'Admin']] : [])].map(([href, label]) =>
+  put(HEAD.menu, MENU.map(([href, label]) =>
     h('a', { href, role: 'menuitem', class: page === href ? 'on' : '', 'aria-current': page === href ? 'page' : null }, label)),
     h('hr', {}), h('button', { type: 'button', role: 'menuitem', class: 'ghost', onclick: signOut }, 'Sign out'));
   HEAD.back.hidden = cur === '#/home' || cur.startsWith('#/home/') || cur === '#/';   // nothing to go back to from the start page
@@ -4227,26 +4229,28 @@ function catalogCard() {
 
 // ------------------------------------------------------------------ profile
 async function viewProfile() {
-  // Nothing here repeats the top bar or Home's own tabs. Where the top bar is replaced by the phone's tab bar (which has
-  // no room for My taste, Watchlist and Group watch), those three show here instead (.barless, style.css).
-  const link = (href, title, text, cls = '') => h('a', { class: 'linkcard ' + cls, href }, h('span', {}, h('b', {}, title), h('small', {}, text)), icon('M9 5l7 7-7 7'));
+  // The Settings page: every setting, once, in groups. Nothing here repeats the top bar, Home's tabs or the account
+  // menu. Where the top bar is replaced by the phone's tab bar (which has no room for them, and no account menu), the
+  // pages that are otherwise reached from there are listed first (.onlybarless, style.css).
+  const link = (href, title, text) => h('a', { class: 'linkcard', href }, h('span', {}, h('b', {}, title), h('small', {}, text)), icon('M9 5l7 7-7 7'));
+  const group = (title, cls, ...links) => h('section', { class: 'setgroup ' + cls }, h('h3', {}, title), h('div', { class: 'linkgrid' }, links));
   shell(h('div', { class: 'pad profilepage' },
-    h('div', { class: 'profilehead' }, h('span', { class: 'avatar big' }, (ME.name || '?')[0].toUpperCase()),
-      h('div', {}, h('h1', {}, ME.name), h('span', { class: 'role' + (ME.is_admin ? ' admin' : '') }, ME.is_admin ? 'Admin' : 'Viewer'),
-        h('p', { class: 'dim' }, 'Signed in with your Remux account.'))),
-    h('div', { class: 'linkgrid' },
-      link('#/preferences', 'Preferences', 'Languages, dubbed content and the moods you chose at the start'),
-      link('#/taste/history', 'Rate from my history', 'Tell SwiftRecs how you felt about what you have watched'),
-      link('#/import', 'Imported from your server', 'Favourites, watched titles and watchlist read from your account'),
+    h('div', { class: 'sethead' }, h('h1', {}, 'Settings'),
+      h('p', { class: 'dim' }, h('span', { class: 'avatar' }, (ME.name || '?')[0].toUpperCase()), ' Signed in as ', h('b', {}, ME.name), ME.is_admin ? h('span', { class: 'role admin' }, 'Admin') : null)),
+    group('Pages', 'onlybarless',
+      link('#/taste', 'My taste', 'What your picks are built from, and the titles you have rated'),
+      link('#/watchlist', 'Watchlist', 'Titles you have saved for later'),
+      link('#/group', 'Group watch', 'Pick something everyone watching with you will enjoy'),
       link('#/history', 'History', 'Everything you have watched and rated'),
-      link('#/taste', 'My taste', 'What your picks are built from, and the titles you have rated', 'barless'),
-      link('#/watchlist', 'Watchlist', 'Titles you have saved for later', 'barless'),
-      link('#/group', 'Group watch', 'Pick something everyone watching with you will enjoy', 'barless'),
-      link('#/tvs', 'TVs', 'Connect a TV so SwiftRecs can switch it on and play on it'),
-      link('#/remote', 'Remote', 'Pause, skip and change the volume of what is playing'),
-      ME.is_admin ? link('#/admin', 'Admin', 'People, the Remux connection and maintenance') : null),
-    h('section', { class: 'statcard' }, h('header', {}, h('h3', {}, 'Account')),
-      h('p', { class: 'hint' }, 'Signing out only affects this browser profile. Your taste and history are kept.'),
+      link('#/remote', 'Remote', 'Pause, skip and change the volume of what is playing')),
+    group('Your picks', '',
+      link('#/preferences', 'Preferences', 'Languages, dubbed content, moods and animations'),
+      link('#/import', 'Imported from your server', 'Favourites, watched titles and watchlist read from your account')),
+    group('Playing on a TV', '',
+      link('#/tvs', 'TVs', 'Connect a TV so SwiftRecs can switch it on and play on it')),
+    ME.is_admin ? group('This server', '',
+      link('#/admin', 'Admin', 'People, the Remux connection and maintenance')) : null,
+    h('section', { class: 'setgroup onlybarless' }, h('h3', {}, 'Account'),
       h('div', { class: 'actions' }, h('button', { onclick: signOut }, 'Sign out')))));
 }
 
@@ -5059,7 +5063,8 @@ function routeTo(force) {
   if (page === 'history') return viewHistory();
   if (page === 'taste') return a === 'history' ? viewRateHistory() : a === 'rate' ? viewRateMore() : viewTaste();
   if (page === 'admin') return viewAdmin();
-  if (page === 'profile') return viewProfile();
+  if (page === 'profile') return location.replace('#/settings');      // its old name
+  if (page === 'settings') return viewProfile();
   if (page === 'preferences') return viewPreferences();
   if (page === 'tvs') return viewTVs();
   if (page === 'remote') { let s = null; try { s = a ? decodeURIComponent(a) : null; } catch { s = a; } return viewRemote(s); }

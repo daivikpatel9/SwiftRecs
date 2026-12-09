@@ -1400,3 +1400,9 @@ body { min-height: 100vh; }
    curvature), pills included; they stay exactly as round as before. Only true circles (avatars, round icon buttons,
    spinners, dots) keep circular corners, by their own rules. Zero specificity, so any rule that says otherwise wins. */
 :where(*, *::before, *::after) { corner-shape: squircle; }
+
+/* Settings page: groups of settings; .onlybarless shows only where the phone tab bar replaces the top bar */
+.sethead { margin: 30px 0 8px; } .sethead p { display: flex; align-items: center; gap: 8px; margin-top: 8px; } .sethead .avatar { flex: none; }
+.setgroup { margin: 22px 0 0; } .setgroup > h3 { margin: 0 0 10px; }
+.onlybarless { display: none; }
+@media (max-width: 900px) { .onlybarless { display: block; } .sethead { margin-top: 18px; } }

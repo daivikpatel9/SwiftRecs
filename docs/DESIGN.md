@@ -170,3 +170,7 @@ Smoothness is mostly decided before any animation plays.
 - 2026-12-08: Catalogs, confirmed: full grid while nothing is picked; once a catalog is picked the sidebar is
   always visible and never leaves. The extension's catalogs page follows the same rule.
 - 2026-12-08: pills a little rounder (pill curve 1.3 to 1.18), still a squircle curve.
+- 2026-12-08: the menu under the name holds only the important things (Settings, History, Remote, Sign out) and
+  nothing the top bar already has. The page that holds the settings is called Settings, never Profile; it is the
+  second menu for everything else, each thing listed once.
+- 2026-12-08: pressing the link of the page you are already on does nothing (no redraw).

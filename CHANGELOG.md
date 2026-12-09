@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.9.2 - 2026-12-08
+
+### Changed
+- **A short account menu.** Under your name there is now only Settings, History, Remote and Sign out. Links that the
+  top bar already has (My taste, Group watch) are gone from it.
+- **Profile is now Settings**, because that is what the page is. It lists each setting once, in groups: Your picks
+  (Preferences, Imported from your server), Playing on a TV (TVs) and, for admins, This server (Admin). Old links to
+  the Profile page still work.
+- On phones the last tab is called More and also lists the pages the tab bar has no room for.
+
 ## 0.9.1 - 2026-12-08
 
 ### Changed
