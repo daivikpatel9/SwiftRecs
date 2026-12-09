@@ -16,7 +16,7 @@
   --r-xs: 4px; --r-s: 8px; --r-m: 12px; --r-l: 16px; --r-xl: 24px; --r-pill: 999px; --r-icon: 27%;
   /* Pills keep their round ends; only the onset of the curve is eased (a mild superellipse; round = 1, squircle = 2).
      Every pill uses this one value. Cards, posters and panels use the full squircle. */
-  --pill-shape: superellipse(1.3);
+  --pill-shape: superellipse(1.18);
   --r: var(--r-m); --r-poster: var(--r-m); --r-card: var(--r-l); --gutter: clamp(16px, 3.5vw, 48px);
   /* One timing for small state changes (hover, press, on/off); --m-pop and --m-ease come from the motion preset in app.js. */
   --t: var(--m-pop, 170ms) var(--m-ease, cubic-bezier(.32,.72,0,1));

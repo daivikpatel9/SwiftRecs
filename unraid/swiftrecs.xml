@@ -20,7 +20,10 @@
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/person.jpg</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/title.jpg</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/your-stuff.jpg</Screenshot>
-  <Changes>### 0.9.0
+  <Changes>### 0.9.1
+- Pills are a little rounder
+
+### 0.9.0
 - Changing page is one movement: the top section goes up, rows lift then slide across with space between pages
 - Titles pour out of their poster and back into it
 - Softer squircle shapes on posters, cards, buttons and pills; the poster rating panel matches the rest

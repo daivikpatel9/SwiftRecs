@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.1 - 2026-12-08
+
+### Changed
+- Pills (the top bar mark, tab chips, buttons, badges) are a little rounder.
+
 ## 0.9.0 - 2026-12-08
 
 ### Changed
