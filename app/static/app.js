@@ -1582,7 +1582,7 @@ function heroBanner(items) {
     const at0 = at;
     stopVid(); at = (i + items.length) % items.length; const at1 = at;
     const it = items[at];
-    slides.forEach((s, n) => s.classList.toggle('on', n === at));
+    slides.forEach((s, n) => { s.classList.toggle('was', n !== at && s.classList.contains('on')); s.classList.toggle('on', n === at); });
     [...dots.children].forEach((d, n) => { d.classList.toggle('on', n === at); d.setAttribute('aria-current', n === at ? 'true' : 'false'); });
     const title = h('h1', {}, it.title);
     more(it).then((r) => { if (r.logo) { title.className = 'logoh'; put(title, h('img', { src: IMG + 'w500' + r.logo, alt: it.title })); } });
@@ -1858,8 +1858,13 @@ function rowArrows(head, strip) {
     settle = setTimeout(() => { if (!views.has(el)) { const k = inView(row, mouseX); if (!k.includes(el)) k[k.length - 1] = el; tidy(k); warm(el); } }, 60);
     timer = setTimeout(() => { timer = null; if (aim === el && !from) open(el, mx); }, peeks.has(el) ? 40 : 280);   // back onto one still shrinking: it turns round at once
   };
+  // Scrolling a row sideways (Shift and the wheel, a trackpad, the row's arrows) is never interrupted: while a row is
+  // moving, and for a moment after, no preview opens and an open one closes. The mouse has to move again to open one.
+  let quietUntil = 0;
+  const hush = () => { quietUntil = performance.now() + 450; clearTimeout(timer); clearTimeout(settle); timer = null; aim = null; lockX = null; if (from) close(); };
   const decide = () => {
     const real = aimReal; aimQueued = aimReal = false;
+    if (performance.now() < quietUntil) return;
     if (mx < 0 || document.querySelector('.strip.dragging')) return;
     if (from) {
       const s = peeks.get(from);
@@ -1887,7 +1892,8 @@ function rowArrows(head, strip) {
     document.addEventListener('mousemove', (e) => { if (e.buttons) return;
       if (mx >= 0 && e.clientX !== mx) heading = e.clientX < mx ? -1 : 1;
       mx = e.clientX; my = e.clientY; over = e.target; reaim(true); }, { passive: true });
-    window.addEventListener('scroll', () => { if (mx >= 0) reaim(false); }, { passive: true, capture: true });
+    window.addEventListener('scroll', (e) => { const t = e.target; if (t && t.classList && t.classList.contains('strip')) return hush(); if (mx >= 0) reaim(false); }, { passive: true, capture: true });
+    window.addEventListener('wheel', (e) => { if ((e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) && e.target.closest && e.target.closest('.strip')) hush(); }, { passive: true, capture: true });
     document.addEventListener('mouseout', (e) => { if (e.relatedTarget) return; mx = -1; over = null; close(); intend(null); });   // left the window
   }
   window.addEventListener('hashchange', () => {

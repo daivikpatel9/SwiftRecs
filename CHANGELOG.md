@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.3 - 2026-12-08
+
+### Fixed
+- **Scrolling a row sideways is no longer interrupted by previews.** While a row is moving (Shift and the wheel, a
+  trackpad, the row's arrows) no hover preview opens, and an open one closes. Move the mouse again to open one.
+- The slow zoom of the picture in the Home banner is steadier.
+
 ## 0.9.2 - 2026-12-08
 
 ### Changed

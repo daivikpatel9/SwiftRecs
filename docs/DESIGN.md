@@ -174,3 +174,5 @@ Smoothness is mostly decided before any animation plays.
   nothing the top bar already has. The page that holds the settings is called Settings, never Profile; it is the
   second menu for everything else, each thing listed once.
 - 2026-12-08: pressing the link of the page you are already on does nothing (no redraw).
+- 2026-12-08: hover previews never interrupt scrolling a row sideways; the mouse has to move again to open one.
+- 2026-12-08: the banner picture's slow zoom must not shake.

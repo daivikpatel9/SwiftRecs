@@ -20,7 +20,11 @@
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/person.jpg</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/title.jpg</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/your-stuff.jpg</Screenshot>
-  <Changes>### 0.9.2
+  <Changes>### 0.9.3
+- Hover previews no longer interrupt scrolling a row sideways
+- Steadier slow zoom on the Home banner picture
+
+### 0.9.2
 - The menu under your name is short: Settings, History, Remote, Sign out
 - Profile is now Settings, with each setting listed once in groups
 

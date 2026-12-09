@@ -143,7 +143,9 @@ main { padding-bottom: 72px; } .pad { padding: 0 var(--gutter); }
 /* hero */
 .hero { position: relative; min-height: min(78vh, 760px); display: flex; align-items: flex-end; background: var(--surface); margin-bottom: 8px; overflow: hidden; }
 .heroslides, .heroslides .slide { position: absolute; inset: 0; }
-.heroslides .slide { background: center 18% / cover no-repeat; opacity: 0; transform: scale(1.05); transition: opacity 0s linear .93s, transform 9s linear; }
+.heroslides .slide { background: center 18% / cover no-repeat; opacity: 0; transform: scale(1.05); backface-visibility: hidden; transition: opacity 0s linear .93s, transform 9s linear; }
+/* own layer for the picture showing and the one it replaced: the slow zoom is then drawn between pixels by the graphics card instead of being redrawn and snapped every frame, which shook */
+.heroslides .slide.on, .heroslides .slide.was { will-change: transform, opacity; }
 .heroslides .slide.on { opacity: 1; transform: none; z-index: 1; transition: opacity .93s cubic-bezier(.2,.7,.2,1), transform 9s linear; }
 .hero::before { content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none; background: linear-gradient(90deg, rgba(12,12,12,.9) 0%, rgba(12,12,12,.5) 36%, rgba(12,12,12,0) 68%), linear-gradient(0deg, var(--bg) 0%, rgba(15,15,15,.55) 22%, rgba(15,15,15,0) 52%); }
 .hero::after { content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none; background: radial-gradient(ellipse 40% 50% at 96% 0%, rgba(216,30,40,.14), transparent 70%); }
