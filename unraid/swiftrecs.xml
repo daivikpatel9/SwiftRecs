@@ -20,7 +20,14 @@
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/person.jpg</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/title.jpg</Screenshot>
   <Screenshot>https://raw.githubusercontent.com/daivikpatel9/SwiftRecs/main/docs/screenshots/your-stuff.jpg</Screenshot>
-  <Changes>### 0.8.0
+  <Changes>### 0.9.0
+- Changing page is one movement: the top section goes up, rows lift then slide across with space between pages
+- Titles pour out of their poster and back into it
+- Softer squircle shapes on posters, cards, buttons and pills; the poster rating panel matches the rest
+- Catalogs starts as a grid and keeps its list on the left once you pick one; Profile is decluttered
+- Pressing the page you are already on does nothing
+
+### 0.8.0
 - Pages slide from one to the next, the top bar mark slides with them, profile pages open over the page beneath
 - Hover previews grow in place and push their neighbours aside
 - Animations switch under Preferences (the device's reduce motion setting is no longer followed)

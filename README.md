@@ -764,6 +764,9 @@ SwiftRecs stands on other people's work:
   https://github.com/Joelis57/MyDubList/issues/new/choose
 - **[Kometa Anime-IDs](https://github.com/Kometa-Team/Anime-IDs)** (MIT Licence): the MyAnimeList-to-TVDB/IMDb id map
   used to match those lists.
+- **[GSAP](https://gsap.com)** by GreenSock (Jack Doyle), with its Flip plugin: the animation engine behind the
+  interface's movements. Included unmodified in `app/static/vendor/` under GreenSock's
+  [standard "no charge" licence](https://gsap.com/standard-license).
 - **Artwork**: the icon, wordmark, rating icons, universe pictures and tab icons were generated with ChatGPT image
   generation from the maintainer's own prompts. They are original drawings and are not any studio's or service's logos.
 - **[MDBList](https://mdblist.com/)** ratings API: optional Rotten Tomatoes critics and audience scores.

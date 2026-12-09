@@ -19,7 +19,37 @@ function h(tag, attrs = {}, ...kids) {
   return el;
 }
 // GET without a body, POST with one; `method` is only for the odd other verb (DELETE).
+// What the main pages are drawn from is kept for a few minutes and asked for ahead of time (warmMain, warmTitle), so a
+// page opens already filled and its movement carries the real page, not a placeholder. Anything that changes
+// something empties what is kept. An answer that arrives while a page is still moving in waits for it to land.
+const GETC = new Map(), KEEP_MS = 180000;
+const KEEP = /^\/api\/(recs$|new$|tracking$|watchlist$|continue$|onboarding\/titles$|title\/|catalogs($|\/)|universes$|releases\?|profile$|history$|rewatches$|person\/|franchise\/)/;
+const ASKS = new RegExp('^/api/(moodpick|filter|backup/preview)');
+const moveDone = () => { const w = (typeof TRAIL === 'undefined' ? 0 : TRAIL.until || 0) - performance.now(); return w > 0 ? new Promise((r) => setTimeout(r, w)) : null; };
 async function api(path, body, method) {
+  const get = body === undefined && !method, keep = get && KEEP.test(path);
+  if (keep) { const c = GETC.get(path); if (c && Date.now() - c.t < KEEP_MS) { const d = await c.p; if (!c.done) await moveDone(); return structuredClone(d); } }
+  const changes = (!get && !ASKS.test(path)) || path.includes('refresh=1');      // a question sent as a POST changes nothing
+  if (changes) GETC.clear();
+  const p = apiAsk(path, body, method);
+  if (keep) { const e = { t: Date.now(), p, done: false }; GETC.set(path, e); p.then(() => { e.done = true; }, () => { if (GETC.get(path) === e) GETC.delete(path); }); }
+  else if (changes) p.then(() => GETC.clear(), () => GETC.clear());
+  const data = await p;
+  if (get) await moveDone();
+  return keep ? structuredClone(data) : data;
+}
+const warm = (path) => { if (ME && !document.hidden) { const c = GETC.get(path); if (!c || Date.now() - c.t >= KEEP_MS) api(path).catch(() => {}); } };
+function warmMain() { ['/api/recs', '/api/continue', '/api/watchlist', '/api/new', '/api/tracking', '/api/catalogs', '/api/universes', '/api/profile', '/api/history', '/api/rewatches', '/api/onboarding/titles'].forEach((u, i) => afterMove(() => warm(u), i * 150)); }
+const warmTitle = (it) => { if (it && it.type && it.id) { warm(`/api/title/${it.type}/${it.id}`); warm(`/api/title/${it.type}/${it.id}/extra`); } };
+// A poster the pointer rests on, or a finger lands on, has its page fetched before it is pressed.
+(() => {
+  let t = null, last = null;
+  const cardOf = (e) => { const c = e.target.closest && e.target.closest('.card'); return c && c._it ? c : null; };
+  document.addEventListener('pointerover', (e) => { const c = cardOf(e); if (c === last) return; last = c; clearTimeout(t); if (c) t = setTimeout(() => warmTitle(c._it), 90); }, { passive: true });
+  document.addEventListener('pointerdown', (e) => { const c = cardOf(e); if (c) warmTitle(c._it); }, { passive: true, capture: true });
+  setInterval(() => { if (ME && HEAD) warmMain(); }, KEEP_MS);
+})();
+async function apiAsk(path, body, method) {
   const r = await fetch(path, body === undefined ? (method ? { method } : {}) : {
     method: method || 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   if (r.status === 401 && path !== '/api/login') { ME = null; viewLogin(); throw new Error('Signed out'); }
@@ -37,13 +67,24 @@ let HOME_REFRESH = false;   // the next time the picks are shown, ask the server
 let ROUTESEQ = 0;
 let onStale = null;    // the home page's "Rebuild list" button, while that page is showing
 function toast(msg, ms = 3200, action) {
-  $toast.replaceChildren(msg, ...(action ? [h('button', { onclick: () => { $toast.hidden = true; action[1](); } }, action[0])] : []));
-  const fresh = $toast.hidden; $toast.hidden = false;
-  if (fresh && !MOTION.calm) $toast.animate([{ translate: '0 16px', opacity: 0 }, { translate: '0 0', opacity: 1 }], { duration: 240, easing: MOTION.ease });   // slides up
-  clearTimeout(toast.t); toast.t = setTimeout(() => ($toast.hidden = true), ms);
+  const going = !!toastHide.a; if (going) { toastHide.a.cancel(); toastHide.a = null; }
+  $toast.replaceChildren(msg, ...(action ? [h('button', { onclick: () => { toastHide(); action[1](); } }, action[0])] : []));
+  const fresh = $toast.hidden || going; $toast.hidden = false;
+  if (fresh && !MOTION.calm) $toast.animate([{ translate: '0 40px', opacity: 0 }, { translate: '0 0', opacity: 1 }], { duration: 350, easing: EZ.spring });   // slides up
+  clearTimeout(toast.t); toast.t = setTimeout(toastHide, ms);
+}
+// ...and slides back down as it goes.
+function toastHide() {
+  if ($toast.hidden || toastHide.a) return;
+  if (MOTION.calm || document.hidden) { $toast.hidden = true; return; }
+  const a = toastHide.a = $toast.animate([{ translate: '0 0', opacity: 1 }, { translate: '0 40px', opacity: 0 }], { duration: 270, easing: EZ.in, fill: 'forwards' });
+  a.finished.then(() => { if (toastHide.a !== a) return; toastHide.a = null; $toast.hidden = true; a.cancel(); }, () => {});
 }
 // Like replaceChildren, but accepts nested lists and skips empty values (plain replaceChildren prints them as text).
-const put = (el, ...kids) => el.replaceChildren(...kids.flat(3).filter((k) => k != null && k !== false));
+// A part of a page being swapped goes through MOVE.put (the motion section): what leaves slides out piece by piece,
+// what stays does not move, and what is new comes in the same way.
+const MOVE = {};
+const put = (el, ...kids) => { const list = kids.flat(3).filter((k) => k != null && k !== false); if (MOVE.put) MOVE.put(el, list); else el.replaceChildren(...list); };
 const spinner = () => h('div', { class: 'spinner' });
 const empty = (title, text) => h('div', { class: 'empty' }, h('b', {}, title), text ? h('div', {}, text) : null);
 const logo = () => { const m = CFG.name.match(/^(.*?)([A-Z][a-z]+)$/) || [0, CFG.name, '']; const mark = h('img', { class: 'mark', src: '/static/mark.png', alt: '' });
@@ -81,7 +122,8 @@ const clickable = (el, label) => {
 // A row of mutually exclusive buttons (not links): [[key, label]], the chosen key, and what to do on a change.
 const segmented = (label, opts, chosen, onPick) => {
   const box = h('div', { class: 'segmented', role: 'group', 'aria-label': label });
-  put(box, opts.map(([k, text]) => { const b = h('button', { type: 'button', onclick: () => { [...box.children].forEach((c) => pressed(c, c === b)); onPick(k); } }, text);
+  put(box, opts.map(([k, text]) => { const b = h('button', { type: 'button', onclick: () => { const kids = [...box.children], was = kids.findIndex((c) => c.getAttribute('aria-pressed') === 'true');
+    MOVE.hint = { dir: kids.indexOf(b) >= was ? 1 : -1, t: performance.now() }; kids.forEach((c) => pressed(c, c === b)); onPick(k); } }, text);
     pressed(b, k === chosen); return b; }));
   return box;
 };
@@ -138,7 +180,7 @@ function glyph(kind, id, cls = '') {
   const img = h('img', { src: `/static/universes/${art}.png`, alt: '', draggable: 'false', loading: 'lazy' });
   const el = h('span', { class: 'glyph art ' + cls }, img);
   // If a picture is missing, show the old symbol instead of a broken image.
-  img.onerror = () => { el.classList.remove('art'); el.style.cssText = `background:${bg};color:${ink}`; el.replaceChildren(icon(d)); };
+  img.onerror = () => { el.classList.remove('art'); el.style.cssText = `background:${bg};color:${ink}`; put(el, icon(d)); };
   return el;
 }
 
@@ -231,18 +273,18 @@ function card(it, opts = {}) {
       e.stopPropagation(); const b = e.currentTarget; const now = !b.classList.contains('on');
       if (!now && opts.locked) return toast('This is on your Remux watchlist. Remove it there.');
       await rate(it, now ? 'want' : 'unwant'); b.classList.toggle('on', now);
-      const back = !now && opts.wanted ? putBack(el.parentNode, el.nextSibling) : null; if (back) el.remove();
+      const back = !now && opts.wanted ? putBack(el.parentNode, el.nextSibling) : null; if (back) dropTile(el);
       toast(now ? `"${it.title}" added to your watchlist` : `"${it.title}" removed from your watchlist`, 6000,
         ['Undo', async () => { await rate(it, now ? 'unwant' : 'want'); b.classList.toggle('on', !now); if (back) back(); }]); } }, icon('M6 3h12v18l-6-4-6 4z')),
     h('button', { title: 'I have already watched this', 'aria-label': 'Mark as watched', onclick: async (e) => {
       e.stopPropagation(); await rate(it, 'seen');
       if (opts.onSeen) { opts.onSeen(el);
         return toast(`"${it.title}" marked as watched`, 7000, ['Undo', async () => { await rate(it, 'unseen'); if (opts.onUnseen) opts.onUnseen(el); }]); }
-      const back = putBack(el.parentNode, el.nextSibling); el.remove();
+      const back = putBack(el.parentNode, el.nextSibling); dropTile(el);
       toast(`"${it.title}" marked as watched`, 7000, ['Undo', async () => { await rate(it, 'unseen'); back(); }]); } }, icon(IC.check)),
     h('button', { title: 'Not for me', 'aria-label': 'Not for me', onclick: async (e) => {
       e.stopPropagation(); await rate(it, 'no');
-      const back = putBack(el.parentNode, el.nextSibling); el.remove();
+      const back = putBack(el.parentNode, el.nextSibling); dropTile(el);
       toast(`Fewer like "${it.title}"`, 7000, ['Undo', async () => { await rate(it, 'clear'); back(); }]); } }, icon(IC.x)));
   el.append(clickable(h('div', { class: 'art', onclick: opts.onclick || (() => go(`#/title/${it.type}/${it.id}`)) },
       it.poster ? h('img', { src: IMG + 'w342' + it.poster, alt: '', loading: 'lazy' }) : h('div', { class: 'noart' }, it.title),
@@ -257,35 +299,91 @@ const RATED = { love: 'Loved', like: 'Liked', ok: 'Fine', no: 'No' };
 function rateCard(it, onChange, initial = null, note = null) {
   let state = null;
   const set = async (value, quiet) => {
-    votes.remove();
+    hideVotes();
     const was = state; state = value === 'clear' ? null : value;
     if (!quiet && was !== state) toast(state ? `"${it.title}": ${RATED[state]}` : `"${it.title}": rating removed`, 5000, ['Undo', () => set(was || 'clear', true)]);
     if (onChange) onChange(was, state);
-    el.className = 'card ' + (state ? 'rated-' + state : '');
+    el.className = 'card ' + (state ? 'rated-' + state : ''); markVotes();
     art.querySelector('.badge')?.remove();
     if (state) art.append(h('span', { class: 'badge b-' + state }, RATED[state]));
     await rate(it, value, 'onboard');
   };
-  const btn = (label, v) => h('button', { onclick: (e) => { e.stopPropagation(); set(v); } }, label);
+  const btn = (label, v) => h('button', { 'data-v': v, onclick: (e) => { e.stopPropagation(); set(v); } }, label);
   // Opening the title page from the setup wizard uses a new tab, so the wizard is not lost.
   const open = h('button', { class: 'ghost open', onclick: (e) => { e.stopPropagation();
     const hash = `#/title/${it.type}/${it.id}`;
     document.querySelector('header.top') ? go(hash) : window.open(location.pathname + hash, '_blank'); } }, 'Open page');
   const votes = h('div', { class: 'votes' }, btn('Loved it', 'love'), btn('Liked it', 'like'), btn('It was fine', 'ok'), btn('Not for me', 'no'), btn("Haven't seen", 'clear'), open);
+  // The current choice is marked in the panel.
+  const markVotes = () => votes.querySelectorAll('button[data-v]').forEach((b) => { const on = b.dataset.v === state; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+  // The panel comes up over the poster like a menu: its dark ground fades in and its choices rise 6 px into place, all
+  // together, once the poster's own marks (rating, badge) have faded out under it (style.css, .art:has(> .votes)).
+  // Going, it fades and the choices sink back; it is gone before the badge comes back. Animations off: a short fade.
+  let vOut = null;
+  const showVotes = () => {
+    if (vOut) { const o = +getComputedStyle(votes).opacity; vOut.cancel(); vOut = null; votes.style.pointerEvents = '';
+      if (!MOTION.calm) votes.animate([{ opacity: o }, { opacity: 1 }], { duration: 180, easing: EZ.out }); return; }
+    if (votes.parentNode === art) return;
+    markVotes(); art.append(votes);
+    if (document.hidden) return;
+    if (MOTION.calm) { votes.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, easing: 'linear' }); return; }
+    votes.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 270, easing: EZ.out });
+    [...votes.children].forEach((c) => c.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { delay: 60, duration: 270, easing: EZ.spring, fill: 'backwards' }));
+  };
+  const hideVotes = () => {
+    if (votes.parentNode !== art || vOut) return;
+    if (document.hidden) return votes.remove();
+    votes.style.pointerEvents = 'none';
+    const a = vOut = votes.animate([{ opacity: 1 }, { opacity: 0 }], { duration: MOTION.calm ? 120 : 190, easing: MOTION.calm ? 'linear' : EZ.in, fill: 'forwards' });
+    if (!MOTION.calm) [...votes.children].forEach((c) => c.animate([{ transform: 'none' }, { transform: 'translateY(6px)' }], { duration: 190, easing: EZ.in }));
+    a.finished.then(() => { if (vOut !== a) return; vOut = null; votes.remove(); votes.style.pointerEvents = ''; a.cancel(); }, () => {});
+  };
   // Here the poster is for rating, not for opening the title: tap on touch screens, hover with a mouse.
-  const el = card(it, { quick: false, note, label: `Rate ${it.title}`, onclick: () => { if (!art.querySelector('.votes')) art.append(votes); } });
+  const el = card(it, { quick: false, note, label: `Rate ${it.title}`, onclick: showVotes });
   const art = el.querySelector('.art');
   if (initial && RATED[initial]) { state = initial; el.className = 'card rated-' + initial; art.append(h('span', { class: 'badge b-' + initial }, RATED[initial])); }
   if (matchMedia('(hover: hover)').matches) {
-    art.addEventListener('mouseenter', () => art.append(votes));
-    art.addEventListener('mouseleave', () => votes.remove());
+    art.addEventListener('mouseenter', showVotes);
+    art.addEventListener('mouseleave', hideVotes);
   }
   return el;
 }
-const rowEl = (row, opts) => h('section', { class: 'row', 'data-row': row.id || '' },
-  h('div', { class: 'rowhead' }, h('h2', {}, row.title), row.subtitle ? h('span', {}, row.subtitle) : null),
-  h('div', { class: 'strip' }, row.items.map((it) => card(it, typeof opts === 'function' ? opts(it) : opts))));
-const gridEl = (items, opts) => h('div', { class: 'grid' }, items.map((it) => card(it, typeof opts === 'function' ? opts(it) : opts)));
+// Building hundreds of posters at once stops the page for half a second. A page therefore draws at once only the
+// first few rows (their first posters, as many as a wide window shows); the rest of each row, and the rows further
+// down, are built in small slices while nothing moves, a row as the window comes near it. Whatever is built while in
+// view comes in with the usual movement. `all`: build everything at once (for code that goes through the posters).
+const STRIP_FIRST = 10, GRID_FIRST = 24;
+const EAGER = { n: 0, on: false };
+const eagerRow = () => { if (!EAGER.on) { EAGER.on = true; EAGER.n = 0; setTimeout(() => { EAGER.on = false; }, 0); } return EAGER.n++ < 4; };
+const idle = (fn) => (window.requestIdleCallback ? requestIdleCallback(fn, { timeout: 400 }) : setTimeout(fn, 30));
+function buildLater(box, items, mk, each = 6) {
+  let i = 0, tries = 0;
+  const step = () => {
+    if (!box.isConnected) { if (i || ++tries > 60) return; return setTimeout(step, 100); }
+    if (TRAIL.pending || performance.now() < (TRAIL.until || 0)) return afterMove(step);
+    const t0 = performance.now(), part = [];
+    while (i < items.length && part.length < each && performance.now() - t0 < 8) part.push(mk(items[i++]));
+    box.append(...part); box.classList.remove('later');
+    if (i < items.length) idle(step);
+  };
+  idle(step);
+}
+const stripIO = 'IntersectionObserver' in window ? new IntersectionObserver((es) => es.forEach((e) => {
+  if (!e.isIntersecting) return; stripIO.unobserve(e.target); const j = e.target._later; e.target._later = null; if (j) buildLater(e.target, j.items, j.mk); }), { rootMargin: '700px 0px' }) : null;
+const rowEl = (row, opts, all = false) => {
+  const mk = (it) => card(it, typeof opts === 'function' ? opts(it) : opts), now = all || eagerRow() || !stripIO;
+  const first = all ? row.items : now ? row.items.slice(0, STRIP_FIRST) : [], rest = row.items.slice(first.length);
+  const strip = h('div', { class: first.length ? 'strip' : 'strip later' }, first.map(mk));
+  if (rest.length) { if (now) buildLater(strip, rest, mk); else { strip._later = { items: rest, mk }; stripIO.observe(strip); } }
+  return h('section', { class: 'row', 'data-row': row.id || '' },
+    h('div', { class: 'rowhead' }, h('h2', {}, row.title), row.subtitle ? h('span', {}, row.subtitle) : null), strip);
+};
+const gridEl = (items, opts, all = false) => {
+  const mk = (it) => card(it, typeof opts === 'function' ? opts(it) : opts), cut = all || items.length <= GRID_FIRST * 2 ? items.length : GRID_FIRST;
+  const grid = h('div', { class: 'grid' }, items.slice(0, cut).map(mk));
+  if (cut < items.length) buildLater(grid, items.slice(cut), mk);
+  return grid;
+};
 
 // ------------------------------------------------------------------ shell
 // Main destinations: across the top on wide screens, as a bottom tab bar on phones. [href, label, section, icon]
@@ -328,7 +426,14 @@ function buildHeader() {
   const nav = h('nav', { 'aria-label': 'Main' });
   const back = h('button', { class: 'back ghost iconbtn', 'aria-label': 'Back', title: 'Back', onclick: () => (history.length > 1 ? history.back() : go('#/home')) }, icon('M15 5l-7 7 7 7'));
   const menu = h('div', { class: 'menu', role: 'menu', hidden: true });
-  const setMenu = (open) => { const was = !menu.hidden; menu.hidden = !open; user.setAttribute('aria-expanded', String(open)); if (open) { if (!was) popIn(menu); menu.querySelector('a')?.focus(); } };
+  const setMenu = (open) => {
+    const going = !!menu._out, was = !menu.hidden && !going; user.setAttribute('aria-expanded', String(open));
+    if (open) { if (going) { menu._out.cancel(); menu._out = null; } menu.hidden = false; if (!was) popIn(menu); menu.querySelector('a')?.focus(); return; }
+    if (!was) return;
+    if (MOTION.calm || document.hidden) { menu.hidden = true; return; }
+    const a = menu._out = menu.animate([{ transform: 'none', opacity: 1 }, { transform: 'scale(.94)', opacity: 0 }], { duration: 190, easing: EZ.in, fill: 'forwards' });
+    a.finished.then(() => { if (menu._out !== a) return; menu._out = null; menu.hidden = true; a.cancel(); }, () => {});
+  };
   const user = h('button', { class: 'user', 'aria-haspopup': 'menu', 'aria-expanded': 'false', title: 'Your profile and settings', onclick: (e) => { e.stopPropagation(); setMenu(menu.hidden); } },
     h('span', { class: 'avatar sm' }, (ME?.name || '?')[0].toUpperCase()), h('span', { class: 'uname' }, ME?.name || ''), icon(IC.chevron));
   const usermenu = h('div', { class: 'usermenu' }, user, menu);
@@ -372,6 +477,8 @@ const MOTION = (() => {
   try { set = localStorage.getItem('swiftrecs_motion_preset') || 'a'; off = localStorage.getItem('swiftrecs_motion') === 'off'; } catch {}
   const m = { ...(MOTION_SETS[set] || MOTION_SETS.a) };
   if (!CSS.supports('transition-timing-function', 'linear(0, 1)')) m.ease = m.ease === SPRING ? 'cubic-bezier(.16,.84,.24,1)' : m.ease;
+  m.glide = CSS.supports('transition-timing-function', 'linear(0, 1)') ? SPRING : 'cubic-bezier(.16,.84,.24,1)';   // whole pages: a spring that settles without a bounce
+  m.long = Math.max(m.long, 520);
   m.calm = off;     // cross-fades only
   const root = document.documentElement;
   root.classList.toggle('motion-off', off);
@@ -381,21 +488,34 @@ const MOTION = (() => {
 const pxOf = (v) => (v < 1 ? v * innerWidth : v);
 // Where a page sits: its section in the main bar (and its place among Home's or Discover's own pages), whether it is
 // one of the profile menu's pages, and how deep it is.
-const LAYER_PAGES = ['profile', 'preferences', 'import', 'admin', 'history', 'tvs', 'remote'];
+// Every page is one of three kinds, and that decides how it comes and goes (one place to change):
+//  bar:     the pages linked in the top bar. Between them the pages glide side by side, like the iPhone's home screens.
+//  overlay: account and utility pages (from the profile menu or a button). They come up over the page you were on,
+//           which steps back and dims; closing or Back sends them away again. Between two of them: a quick dissolve.
+//  deep:    content (a title, a person, a universe, a catalog, a party). A poster grows into its page; otherwise
+//           the pages glide side by side.
+const PAGE_KINDS = {
+  overlay: ['profile', 'preferences', 'import', 'admin', 'history', 'tvs', 'remote', 'search', 'taste/history', 'taste/rate'],
+  deep: ['title', 'person', 'franchise', 'group/*', 'catalogs/*/*'],
+};
+const LAYER_PAGES = PAGE_KINDS.overlay;
 function placeOf(hash) {
   const [, page = 'home', a, b] = (hash || '#/home').split('/');
   const nav = NAV.findIndex(([href]) => href === '#/' + page);
   const sub = page === 'home' ? Math.max(0, TABS.findIndex(([k]) => k === (a || 'foryou'))) : page === 'discover' ? (a === 'filter' ? 1 : 0) : 0;
-  const deep = ['title', 'person', 'franchise', 'search'].includes(page) || (page === 'group' && a) || (page === 'catalogs' && b) || (page === 'taste' && a);
-  const layer = LAYER_PAGES.includes(page) ? LAYER_PAGES.indexOf(page) : -1;
-  return { page, nav, sub, deep: !!deep, layer, top: nav >= 0 && !deep };
+  const is = (list) => list.some((p) => { const [x, y, z] = p.split('/'); return x === page && (!y || (y === '*' ? !!a : y === a)) && (!z || !!b); });
+  const deep = is(PAGE_KINDS.deep);
+  const layer = is(PAGE_KINDS.overlay) ? 1 : -1;
+  return { page, nav, sub, deep, layer, top: nav >= 0 && !deep && layer < 0 };
 }
 // The movement from one page to another, going forward.
 function moveKind(from, to) {
   const a = placeOf(from), b = placeOf(to);
-  if (a.layer >= 0 && b.layer >= 0) return { kind: 'slide', dir: b.layer >= a.layer ? 1 : -1 };
-  if (b.layer >= 0) return { kind: 'layer', dir: 1 };
-  if (a.layer >= 0) return { kind: 'layer', dir: -1 };
+  if (a.layer >= 0 && b.layer >= 0) return { kind: 'swap', dir: 1 };
+  if (b.layer >= 0) return { kind: 'sheet', dir: 1 };
+  if (a.layer >= 0) return { kind: 'sheet', dir: -1 };
+  if (a.page === 'catalogs' && b.page === 'catalogs' && a.deep !== b.deep) return { kind: 'catalog', dir: b.deep ? 1 : -1 };   // the grid of catalogs and one catalog
+  if (a.page === b.page && a.deep === b.deep && a.layer < 0 && a.top && b.top) return { kind: 'tab', dir: b.sub >= a.sub ? 1 : -1 };   // a tab or filter of the same page: only what differs changes, in place
   if (a.top && b.top) return { kind: 'slide', dir: (b.nav * 10 + b.sub) >= (a.nav * 10 + a.sub) ? 1 : -1 };
   if (b.deep && !a.deep) return { kind: 'push', dir: 1 };
   if (a.deep && !b.deep) return { kind: 'push', dir: -1 };
@@ -403,7 +523,7 @@ function moveKind(from, to) {
 }
 // Back or forward through the browser's history plays the movement backwards. A small list of the pages seen in this
 // visit tells which it is.
-const TRAIL = { list: [], at: -1, last: null, ghost: null, anims: [], expand: null };
+const TRAIL = { list: [], at: -1, last: null, ghost: null, anims: [], held: [], undo: [], expand: null, until: 0, pending: false };
 function trailStep(hash) {
   const t = TRAIL;
   if (t.list[t.at] === hash) return 0;
@@ -413,20 +533,343 @@ function trailStep(hash) {
 }
 // Ends any movement still running, at once, so a quick second click never queues behind the first.
 function motionStop() {
-  TRAIL.anims.forEach((a) => { try { a.cancel(); } catch {} }); TRAIL.anims = [];
+  TRAIL.anims.forEach((a) => { try { a.cancel(); } catch {} }); TRAIL.anims = []; TRAIL.held = []; TRAIL.until = 0; TRAIL.pending = false;
+  TRAIL.undo.splice(0).forEach((f) => { try { f(); } catch {} });
   if (TRAIL.ghost) { TRAIL.ghost.remove(); TRAIL.ghost = null; }
 }
-const mAnim = (el, frames, opts) => { const a = el.animate(frames, { fill: 'backwards', ...opts }); TRAIL.anims.push(a); a.finished.catch(() => {}); return a; };
+// A movement is made while its page is still being laid out and painted, which can take a few frames. It is held on
+// its first picture until that is done and then let go, so it plays whole and does not skip its beginning.
+const mAnim = (el, frames, opts) => { const a = el.animate(frames, { fill: 'both', ...opts }); a.pause(); TRAIL.anims.push(a); TRAIL.held.push(a); a.finished.catch(() => {}); return a; };
+function mGo(dur) {
+  const list = TRAIL.held; TRAIL.held = [];
+  let gone = false;
+  const go = () => { if (gone) return; gone = true; TRAIL.pending = false; TRAIL.until = performance.now() + dur + 30; list.forEach((a) => { try { if (a.playState === 'paused') a.play(); } catch {} }); };
+  TRAIL.until = performance.now() + dur + 200;
+  requestAnimationFrame(() => requestAnimationFrame(go)); setTimeout(go, 160);
+}
 // The old page, out of the page and fixed where it was, so it can move away while the new one is already in place.
 // Players inside it are taken out first (moving them would restart them), and ids, so nothing finds it by mistake.
+const SY = {};
 function ghostOf(old) {
   const r = old.getBoundingClientRect();
   old.querySelectorAll('iframe, video').forEach((n) => n.remove());
   old.querySelectorAll('[id]').forEach((n) => n.removeAttribute('id'));
   Object.assign(old.style, { position: 'absolute', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', margin: '0', boxSizing: 'border-box' });
   const g = h('div', { class: 'pageghost', 'aria-hidden': 'true' }); g.inert = true;
+  // The old page keeps the depth its big picture had where it was left; the new page starts from its own scroll.
+  g.style.setProperty('--sy', document.documentElement.style.getPropertyValue('--sy') || '0');
   g.append(old); document.body.append(g);
   return g;
+}
+// Where each page was when it was left (how far down, and how far along each row), so Back puts it back exactly.
+const PLACES = new Map();
+try { history.scrollRestoration = 'manual'; } catch {}      // the browser's own guess moves the page before it has changed
+const RECT_CLIP = CSS.supports('clip-path', 'rect(0px 10px 10px 0px round 4px)');
+function placeNow(hash) {
+  const st = PLACES.get(hash), main = $app.querySelector(':scope > main');
+  if (!st || !main) return true;
+  if (st.y > 0 && document.documentElement.scrollHeight < st.y + innerHeight - 2) return false;      // the page is not all there yet
+  st.rows.forEach(([id, x]) => { const b = main.querySelector(`section.row[data-row="${CSS.escape(id)}"] .strip`); if (b) b.scrollLeft = x; });
+  window.scrollTo({ top: st.y, behavior: 'instant' });
+  return true;
+}
+function placeBack(hash, tries = 0) {
+  if (TRAIL.last !== hash || (tries && scrollY > 4)) return;      // another page, or the person has scrolled already
+  if (placeNow(hash) || tries > 80) return;
+  requestAnimationFrame(() => placeBack(hash, tries + 1));
+}
+// ---- The movements, as approved by the owner in docs/motion-mockups.html. Every time here is the mockup's time a
+// third longer (its SLOW), rounded to 10 ms. Springs are the mockup's own formula (critically damped, no bounce)
+// sampled into linear() easings; "back" is the same spring mirrored in time, for movements that are another played
+// backwards. The background, the top bar and anything both pages share never move.
+const springLin = (zeta) => { const pts = [], w = zeta < 1 ? 11 : 9.2; for (let i = 0; i <= 50; i++) { const t = i / 50; let v;
+  if (zeta >= 1) v = 1 - (1 + w * t) * Math.exp(-w * t); else { const wd = w * Math.sqrt(1 - zeta * zeta); v = 1 - Math.exp(-zeta * w * t) * (Math.cos(wd * t) + (zeta * w / wd) * Math.sin(wd * t)); }
+  pts.push((i === 50 ? 1 : v).toFixed(4)); } return `linear(${pts.join(',')})`; };
+const mirrorLin = (lin) => 'linear(' + lin.slice(7, -1).split(',').reverse().map((v) => (1 - v).toFixed(4)).join(',') + ')';
+const springAt = (t) => (t >= 1 ? 1 : t <= 0 ? 0 : 1 - (1 + 9.2 * t) * Math.exp(-9.2 * t));
+const EZ = (() => { const ok = CSS.supports('transition-timing-function', 'linear(0, 1)'), s = springLin(1);
+  const e = { spring: ok ? s : 'cubic-bezier(.16,.84,.24,1)', back: ok ? mirrorLin(s) : 'cubic-bezier(.76,.16,.84,0)', bounce: ok ? springLin(0.78) : 'cubic-bezier(.34,1.3,.64,1)',
+    out: 'cubic-bezier(.2,.7,.2,1)', in: 'cubic-bezier(.5,0,.9,.4)', linear: 'linear' };
+  const root = document.documentElement.style; root.setProperty('--ez-spring', e.spring); root.setProperty('--ez-bounce', e.bounce); root.setProperty('--ez-out', e.out); root.setProperty('--ez-in', e.in);
+  return e; })();
+const PAGE_MS = 640;          // a change of page: the rows, the top sections and the top bar's mark
+const TOP_OUT = 190;          // the old top section has faded by then...
+const TOP_IN = 250, TOP_IN_MS = 280;      // ...and the new one fades in after it
+const OPEN_MS = 530;          // a poster opening its title page, and Back closing it
+const GAP = 1 / 6;            // the empty space between two pages side by side, as a share of the window's width
+const TILE = '.card, a.person, .universe, .linkcard, .thumb';
+const IN_VIEW = (b) => b.width > 0 && b.height > 0 && b.bottom > 0 && b.top < innerHeight && b.right > 0 && b.left < innerWidth;
+function piecesIn(list, keep = IN_VIEW) {
+  const tiles = [], blocks = [];
+  const walk = (els) => { for (const c of els) {
+    if (c.nodeType !== 1 || c.hidden || c.matches('.mghost, script, style')) continue;
+    if (c.matches(TILE)) { const b = c.getBoundingClientRect(); if (keep(b)) tiles.push({ el: c, b }); }
+    else if (c.matches('main') || (!c.matches('.hero, .titletop, .side') && c.querySelector(TILE))) walk(c.children);
+    else { const b = c.getBoundingClientRect(); if (keep(b)) blocks.push({ el: c, b }); } } };
+  walk(list);
+  return { tiles, blocks };
+}
+const piecesOf = (root) => piecesIn(root.children);
+const sigOf = (el) => (el._it ? `i${el._it.type}:${el._it.id}` : `${el.tagName}.${el.className}|${(el.textContent || '').trim().slice(0, 160)}`);
+const tiny = (b) => b.width < 160 && b.height < 60;
+// Content arriving late: everything new fades in with a 10 px rise, all together (never row after row); what it
+// replaces (a spinner) fades out where it is.
+function wave(P, dir, arrive, o = {}) {
+  const list = [...P.tiles, ...P.blocks].filter((p) => !o.skip || !o.skip(p));
+  const d = arrive ? o.delay || 0 : 0, dur = arrive ? 400 : 160, anims = [];
+  list.forEach((p) => anims.push(p.el.animate(arrive ? [{ opacity: 0, transform: 'translateY(10px)' }, { opacity: 1, transform: 'none' }] : [{ opacity: 1 }, { opacity: 0 }],
+    { duration: dur, delay: d, easing: arrive ? EZ.out : 'linear', fill: arrive ? 'backwards' : 'forwards' })));
+  return { anims, end: list.length ? d + dur : 0 };
+}
+// While anything moves, html.moving holds the style sheet's own transitions, so nothing else changes under it.
+function busyFor(ms) {
+  const until = performance.now() + ms; if (until <= (MOVE.until || 0)) return;
+  MOVE.until = until; document.documentElement.classList.add('moving');
+  clearTimeout(MOVE.bt); MOVE.bt = setTimeout(() => document.documentElement.classList.remove('moving'), ms + 20);
+}
+// Work that can wait (a trailer starting, caches warming, posters off screen being built) waits until nothing moves.
+function afterMove(fn, ms = 0) {
+  setTimeout(function t() { const w = (TRAIL.until || 0) - performance.now(); if (TRAIL.pending || w > 0) return setTimeout(t, Math.max(40, w + 20)); fn(); }, ms);
+}
+// The pictures in view on a page about to move in, decoded first (a short while at most) so none is decoded mid-way.
+const decodeIn = (root, cap) => {
+  const H = innerHeight, imgs = [...root.querySelectorAll('img')].filter((i) => { const b = i.getBoundingClientRect(); return b.width && b.bottom > 0 && b.top < H; }).slice(0, 30);
+  return imgs.length ? Promise.race([Promise.all(imgs.map((i) => (i.decode ? i.decode().catch(() => {}) : null))), new Promise((r) => setTimeout(r, cap))]) : Promise.resolve();
+};
+// Rows of posters while a page moves: each keeps its own place along the row, and none is cut at the window's sides.
+// A poster that sat partly outside the window travels whole; posters wholly outside it are not shown, so at any spot
+// there is a whole poster or empty space. `saved`: where the strips were scrolled to before the page was taken out
+// (moving it out of the page loses that). Reads only; .apply() writes and returns how to put everything back.
+function rowsPlan(root, saved) {
+  const W = innerWidth, H = innerHeight, list = [];
+  root.querySelectorAll('section.row').forEach((row) => { const b = row.getBoundingClientRect(); if (b.bottom < -H || b.top > 2 * H) return;
+    const st = row.querySelector(':scope > .strip'); if (!st) return list.push({ row });
+    const now = st.scrollLeft, sl = saved && saved.has(st) ? saved.get(st) : now, shift = now - sl;
+    const hide = [...st.children].filter((c) => { const r = c.getBoundingClientRect(); return r.width > 0 && (r.right + shift <= 0 || r.left + shift >= W); });
+    list.push({ row, st, sl, first: st.firstElementChild, hide }); });
+  return { apply: () => { list.forEach((x) => { x.row.style.contentVisibility = 'visible'; if (!x.st) return;
+      x.st.style.overflow = 'visible'; if (x.first && x.sl) x.first.style.marginLeft = -x.sl + 'px'; x.hide.forEach((c) => { c.style.visibility = 'hidden'; }); });
+    return () => list.forEach((x) => { x.row.style.removeProperty('content-visibility'); if (!x.st) return;
+      x.st.style.removeProperty('overflow'); if (x.first) x.first.style.removeProperty('margin-left'); x.hide.forEach((c) => c.style.removeProperty('visibility')); x.st.scrollLeft = x.sl; }); } };
+}
+// The rows near the window are drawn in full for the movement (rows further down are otherwise skipped).
+const rowsNear = (root) => root.querySelectorAll('section.row').forEach((r) => { r.style.contentVisibility = 'visible'; });
+// The top section of a page: everything above its first row of posters (the banner, or the heading with its filters),
+// and the line where the rows begin. A page without posters has its heading, and what sits with it, as its top.
+function topOf(root, P) {
+  const H = innerHeight;
+  let line = Infinity;
+  P.tiles.forEach((p) => { if (p.b.bottom <= 0 || p.b.top >= H) return; const s = p.el.closest('section.row'); line = Math.min(line, s ? s.getBoundingClientRect().top : p.b.top); });
+  // No poster in view (a banner as tall as the window, a block of filters): the rows still begin where the first row
+  // of the page is, even below the window, and everything in view above it is the top section.
+  if (line === Infinity) { const f = [...root.querySelectorAll('section.row, .grid, .strip')].find((e) => e.getBoundingClientRect().height > 0);
+    if (f) line = (f.closest('section.row') || f).getBoundingClientRect().top; }
+  if (line === Infinity) { const s = P.blocks.find((p) => p.el.matches('.spinner, .empty')); if (s && P.blocks.indexOf(s) > 0) line = s.b.top; }
+  if (line !== Infinity) {
+    const els = P.blocks.filter((p) => (p.el.matches('.hero, .titletop') || (p.b.bottom <= line + 4 && !p.el.closest('section.row'))) && getComputedStyle(p.el).display !== 'inline');
+    return { line, els, bottom: Math.max(line, ...els.map((p) => p.b.bottom)) };
+  }
+  const h1 = root.querySelector('h1'); if (!h1) return { line: null, els: [], bottom: 0 };
+  const els = []; let n = h1;
+  for (let x = h1.parentElement.firstElementChild; x && x !== h1; x = x.nextElementSibling) els.push(x);
+  els.push(h1);
+  const rowish = 'section.row, .grid, .strip, .spinner, .empty';
+  for (let x = h1.nextElementSibling; x && !x.matches(rowish) && !x.querySelector(rowish + ', ' + TILE); x = x.nextElementSibling) { els.push(x); n = x; }
+  const list = els.filter((e) => !e.hidden).map((el) => ({ el, b: el.getBoundingClientRect() })).filter((p) => p.b.height > 0);
+  const bottom = Math.max(0, ...list.map((p) => p.b.bottom));
+  return { line: n.nextElementSibling ? n.nextElementSibling.getBoundingClientRect().top : bottom, els: list, bottom };
+}
+// A change between two pages of the top bar (and the tabs of one page, `tab`). The rows slide sideways together, the
+// old ones out and the new ones in behind them with a gap of empty space, at the same speed, while their top line
+// glides from where the old page's rows began to where the new page's begin. The top sections move up and down: the
+// old one is pushed up and out, fading, and is gone before the new one comes down from above and fades in (between
+// two tabs of one page they fade where they are instead). What both pages have at the same place stays still.
+function pageSlide(main, out, dir, done, tab, saved) {
+  const W = innerWidth, H = innerHeight, X = Math.round(W * (1 + GAP)) * dir;
+  rowsNear(main);
+  // Everything is read first, then written: the movement itself reads nothing.
+  const near = (b) => b.width > 0 && b.height > 0 && b.bottom > -2 * H && b.top < H && b.right > 0 && b.left < W;
+  const A = piecesIn(out.children, near), B = piecesIn(main.children, near);
+  const ta = topOf(out, A), tb = topOf(main, B);
+  const dy = ta.line != null && tb.line != null && ta.line >= 0 && tb.line >= 0 && ta.line !== Infinity && tb.line !== Infinity ? Math.round(ta.line - tb.line) : 0;
+  const key = (p) => `${sigOf(p.el)}@${Math.round(p.b.left)},${Math.round(p.b.top)},${Math.round(p.b.width)}`;
+  const olds = new Map(ta.els.map((p) => [key(p), p]));
+  const held = tb.els.filter((p) => olds.has(key(p)) && !p.el.matches('.hero, .titletop'));
+  const heldOld = new Set(held.map((p) => olds.get(key(p)).el));
+  const ra = rowsPlan(out, saved), rb = rowsPlan(main);
+  const UA = tab ? 0 : Math.round(Math.min(ta.bottom, H) + 30), UB = tab ? 0 : Math.round(Math.min(tb.bottom, H) + 30);
+  // writes
+  ra.apply(); const undo = rb.apply(); TRAIL.undo.push(undo);
+  const made = [], add = (el, kf, o) => { const a = mAnim(el, kf, { duration: PAGE_MS, easing: EZ.spring, ...o }); made.push(a); return a; };
+  // The rows never travel on a slant (the mockup's path()): the move to the new page's row line leads and is done in the
+  // first half, the slide across starts a moment after it and runs to the end. Old and new rows are always level with
+  // each other: the new ones come in exactly where the old ones are. Sampled into keyframes played linearly, so the two
+  // axes keep their own timing on one compositor animation. `top`: how far up a top section is pushed, on the page's
+  // spring over the whole move.
+  const S = 30, path = (f) => Array.from({ length: S + 1 }, (_, k) => { const t = k / S, px = springAt((t - 0.14) / 0.86), py = springAt(t / 0.5), [x, y] = f(px, py, springAt(t));
+    return { transform: `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)` }; });
+  const lin = { easing: 'linear' };
+  const rowsOut = add(out, path((px, py) => [-X * px, -dy * py]), lin);
+  const rowsIn = add(main, path((px, py) => [X * (1 - px), dy * (1 - py)]), lin);
+  // A top section rides on its page but makes up for the page's own movement, so it moves only up or down (or not at all).
+  ta.els.forEach((p) => { if (heldOld.has(p.el)) { p.el.style.visibility = 'hidden'; return; }
+    add(p.el, path((px, py, s) => [X * px, dy * py - UA * s]), lin);
+    add(p.el, [{ opacity: 1 }, { opacity: 0 }], { duration: TOP_OUT, easing: 'linear' }); });
+  tb.els.forEach((p) => { if (held.includes(p)) return add(p.el, path((px, py) => [-X * (1 - px), -dy * (1 - py)]), lin);
+    add(p.el, path((px, py, s) => [-X * (1 - px), -dy * (1 - py) - UB * (1 - s)]), lin);
+    add(p.el, [{ opacity: 0 }, { opacity: 1 }], { delay: TOP_IN, duration: TOP_IN_MS, easing: 'linear' }); });
+  // The hand-over is one step in one frame: every movement ends on the resting page, so letting go changes nothing.
+  let left = 2; const fin = () => { if (--left) return; undo(); made.forEach((a) => { try { a.cancel(); } catch {} }); done(); };
+  rowsOut.finished.then(fin, fin); rowsIn.finished.then(fin, fin);
+  busyFor(PAGE_MS + 60); mGo(PAGE_MS);
+}
+// Pages over the page you were on (Profile, Preferences, History, Search...): the page underneath steps back to 97
+// percent and fades out first, then the overlay rises into place and fades in; Back sends it down and brings the page
+// underneath forward again as it was. From one overlay page to another: the old fades out, then the new fades in.
+function overlayMove(main, out, kind, dir, done) {
+  const W = innerWidth, H = innerHeight, rise = W <= 760 ? 64 : 22, low = `translateY(${rise}px) scale(.97)`;
+  const mb = main.getBoundingClientRect(), ob = out.getBoundingClientRect();
+  main.style.transformOrigin = `50% ${Math.round(H / 2 - mb.top)}px`; out.style.transformOrigin = `50% ${Math.round(H / 2 - ob.top)}px`;
+  let a, b, end;
+  if (kind === 'swap') {
+    b = mAnim(out, [{ opacity: 1 }, { opacity: 0 }], { duration: 200, easing: 'linear' });
+    a = mAnim(main, [{ opacity: 0 }, { opacity: 1 }], { delay: 200, duration: 350, easing: EZ.out }); end = 550;
+  } else if (dir > 0) {
+    b = mAnim(out, [{ transform: 'none', opacity: 1 }, { transform: 'scale(.97)', opacity: 0 }], { duration: 270, easing: EZ.out });
+    a = mAnim(main, [{ transform: low, opacity: 0 }, { transform: 'none', opacity: 1 }], { delay: 270, duration: 430, easing: EZ.spring }); end = 700;
+  } else {
+    b = mAnim(out, [{ transform: 'none', opacity: 1 }, { transform: low, opacity: 0 }], { duration: 210, easing: EZ.in });
+    a = mAnim(main, [{ transform: 'scale(.97)', opacity: 0 }, { transform: 'none', opacity: 1 }], { delay: 210, duration: 370, easing: EZ.out }); end = 580;
+  }
+  const fin = () => { main.style.removeProperty('transform-origin'); try { a.cancel(); } catch {} done(); };
+  a.finished.then(fin, fin);
+  busyFor(end + 60); mGo(end);
+}
+// Catalogs: from the grid of catalogs to one of them, the grid slides out to the left and fades; once it is gone the
+// list at the side comes in from the left and the catalog's posters from the right. Back plays it backwards.
+function catalogMove(main, out, dir, done) {
+  const W = innerWidth, side = main.querySelector('.catalogs > aside.side'), right = main.querySelector('.catalogs > .catmain');
+  const sideO = out.querySelector('.catalogs > aside.side'), rightO = out.querySelector('.catalogs > .catmain');
+  const T = 930, tracks = [];
+  const mirror = (t) => ({ ...t, start: T - (t.start + t.dur), ease: t.ease === EZ.spring ? EZ.back : t.ease === EZ.in ? 'cubic-bezier(.1,.6,.5,1)' : t.ease, kf: t.kf.slice().reverse() });
+  if (dir > 0) {
+    tracks.push({ el: out, kf: [{ transform: 'none', opacity: 1 }, { transform: 'translateX(-240px)', opacity: 0 }], start: 0, dur: 290, ease: EZ.in });
+    if (side) tracks.push({ el: side, kf: [{ transform: 'translateX(-220px)', opacity: 0 }, { transform: 'none', opacity: 1 }], start: 290, dur: 450, ease: EZ.spring });
+    tracks.push({ el: right || main, kf: [{ transform: `translateX(${W}px)` }, { transform: 'none' }], start: 290, dur: 640, ease: EZ.spring });
+  } else {
+    [{ el: main, kf: [{ transform: 'none', opacity: 1 }, { transform: 'translateX(-240px)', opacity: 0 }], start: 0, dur: 290, ease: EZ.in },
+      ...(sideO ? [{ el: sideO, kf: [{ transform: 'translateX(-220px)', opacity: 0 }, { transform: 'none', opacity: 1 }], start: 290, dur: 450, ease: EZ.spring }] : []),
+      { el: rightO || out, kf: [{ transform: `translateX(${W}px)` }, { transform: 'none' }], start: 290, dur: 640, ease: EZ.spring }].forEach((t) => tracks.push(mirror(t)));
+  }
+  const made = tracks.map((t) => mAnim(t.el, t.kf, { delay: t.start, duration: t.dur, easing: t.ease }));
+  let left = made.length; const fin = () => { if (--left) return; made.forEach((a) => { try { a.cancel(); } catch {} }); done(); };
+  made.forEach((a) => a.finished.then(fin, fin));
+  busyFor(T + 60); mGo(T);
+}
+// Opening a title from its poster, and Back: the flat Mac genie. The whole title page pours out of the poster (or back
+// into it): the end of the page nearest the poster stays pinched to it while the far edge leads (or lags), the sides
+// bend in S-curves between them, and the corners are very round while it is small. The page's content grows (or
+// shrinks) inside that shape, its title and buttons fade in (or out) while it is small, and the page behind steps back
+// to 94 percent and dims to 35 percent; it is covered, not mixed. The poster itself is hidden while the page is away
+// from it. The movement is written once, as the closing; the opening is exactly that played backwards.
+// The outline, closing: sample k = 0 is the window, K the poster, as polygons in the page's own coordinates (mx, my:
+// where the page's box starts). The spring is drawn into the samples, which are therefore played linearly.
+function genieClip(P, W, H, mx, my, lift = 0) {
+  const K = 36, LAG = 0.34, PINCH = 0.58, out = [], fit = [], cl = (x) => Math.max(0, Math.min(1, x)), ss = (x) => x * x * (3 - 2 * x);
+  // Exactly the mockup's genie(): every point of the outline is held back by how far it is from the middle of the shape
+  // (`far`), with a slight lean toward the top, so the left, right and bottom sides are drawn in across their middles
+  // (thinner in the middle, fatter toward the corners). The top edge has no dip: its whole width travels (up and down)
+  // with its corners, so it stays level and rounded and the shape never reads as an X. Opening is this mirrored in time.
+  // The corners are squircles (superellipse), never circular arcs.
+  const at = (u, v, t) => { const far = ((2 * u - 1) ** 2 + (2 * v - 1) ** 2) / 2, lean = 0.15 * (1 - ss(v)),
+      prog = (f) => springAt(cl((t - (PINCH * (2 * f - 1) + lean) * LAG) / (1 - LAG)));
+    const ex = prog(far), ey = prog(v < 0.5 ? far + (1 - (2 * u - 1) ** 2) / 2 * (1 - 2 * v) : far);
+    const x = u * W + (P.left + u * P.width - u * W) * ex, y = v * H + (P.top + v * P.height - v * H) * ey;
+    if (x < box[0]) box[0] = x; if (x > box[2]) box[2] = x; if (y < box[1]) box[1] = y; if (y > box[3]) box[3] = y;
+    return `${(x - mx).toFixed(1)}px ${(y - my).toFixed(1)}px`; };
+  let box;
+  const q = (c) => Math.sign(c) * Math.abs(c) ** 0.5;
+  for (let k = 0; k <= K; k++) { const t = k / K, r = springAt(cl(t * 1.6)), rx = 0.46 * r, ry = 0.31 * r, pts = [], N = 10, A = 10; box = [1e9, 1e9, -1e9, -1e9];
+    const arc = (cx, cy, a0) => { for (let i = 0; i <= A; i++) { const a = a0 + (i / A) * Math.PI / 2; pts.push(at(cx + q(Math.cos(a)) * rx, cy + q(Math.sin(a)) * ry, t)); } };
+    const line = (x0, y0, x1, y1) => { for (let i = 1; i < N; i++) pts.push(at(x0 + (x1 - x0) * i / N, y0 + (y1 - y0) * i / N, t)); };
+    arc(rx, ry, Math.PI); line(rx, 0, 1 - rx, 0); arc(1 - rx, ry, -Math.PI / 2); line(1, ry, 1, 1 - ry); arc(1 - rx, 1 - ry, 0); line(1 - rx, 1, rx, 1); arc(rx, 1 - ry, Math.PI / 2); line(0, 1 - ry, 0, ry);
+    out.push({ clipPath: `polygon(${pts.join(',')})` });
+    // The page's content always covers the shape: it is sized to the outline's own bounds at every moment, so no bare
+    // ground shows inside the shape and no straight edge of a picture is ever seen in it.
+    const bw = box[2] - box[0], bh = box[3] - box[1], sc = k === 0 ? 1 : Math.min(1, Math.max(bw / W, bh / H) * 1.02);
+    // `lift`: the dark band above the page's picture is slid out of the shape as it shrinks, so the shape is topped by the picture
+    const tx = box[0] + bw / 2 - W * sc / 2, ty = box[1] - (H * sc - bh) * 0.25 - lift * sc * ss(cl(t * 2.5));
+    fit.push({ transform: k === 0 ? 'translate(0px, 0px) scale(1)' : `translate(${tx.toFixed(1)}px, ${ty.toFixed(1)}px) scale(${sc.toFixed(4)})` });
+    if (k === K) out.end = { sc, tx, ty }; }
+  out.fit = fit;
+  return out;
+}
+// `page`: the title page (the new page opening, the old one closing). `behind`: the page it lies over. `P`: the
+// poster's rectangle on screen; `art`: the poster.
+function genieMove(page, behind, ghost, P, opening, done, art) {
+  const W = innerWidth, H = innerHeight, T = OPEN_MS, s = 0.48;
+  // reads
+  const pb = page.getBoundingClientRect(), bb = behind.getBoundingClientRect(), bs = getComputedStyle(document.body);
+  // Opening a title whose details are still on their way: the shape is never an empty dark patch. It is filled with
+  // the poster's own picture, soft and dimmed, which gives way to the page's real picture once that is in.
+  let fill = null;
+  const pic = opening && art && !page.querySelector('.titletop') ? art.querySelector('img') : null, src = pic && pic.complete && pic.naturalWidth ? (pic.currentSrc || pic.src) : '';
+  if (src) {
+    const e = genieClip(P, W, H, pb.left, pb.top, Math.max(0, pb.top)).end, m = 'linear-gradient(transparent,#000 14%,#000 52%,transparent)';
+    fill = h('div', { class: 'geniefill', 'aria-hidden': 'true', style: `position:absolute;left:${-pb.left}px;top:0;width:${W}px;height:${H}px;z-index:-1;pointer-events:none` },
+      h('div', { style: `position:absolute;inset:0;overflow:hidden;-webkit-mask-image:${m};mask-image:${m}` },
+        h('div', { style: `width:${Math.ceil(W / 8)}px;height:${Math.ceil(H / 8)}px;transform-origin:0 0;transform:scale(8);background:url("${src}") center 22% / cover;filter:blur(5px) brightness(.42) saturate(1.05)` })),
+      // the poster itself, sharp, exactly over the poster while the shape is still small; it fades as the shape grows
+      h('img', { class: 'geniesharp', src, alt: '', style: `position:absolute;left:${((P.left - e.tx) / e.sc).toFixed(1)}px;top:${((P.top - e.ty) / e.sc - pb.top).toFixed(1)}px;width:${(P.width / e.sc).toFixed(1)}px;height:${(P.height / e.sc).toFixed(1)}px;object-fit:cover;opacity:0` }));
+    page.style.isolation = 'isolate'; page.prepend(fill);
+  }
+  const kids = [...page.children], kb = kids.map((k) => k.getBoundingClientRect());
+  const top = page.querySelector(':scope > .titletop');
+  const text = [...kids.filter((k) => k !== top && k !== fill), ...(top ? [...top.children].filter((c) => !c.matches('.titlehero, .heroglow')) : [])];
+  const A = { x: Math.round(P.left + P.width / 2 - W * s / 2), y: Math.round(P.top) };
+  const hero = page.querySelector(':scope > .titletop .titlehero'), clip = genieClip(P, W, H, pb.left, pb.top, Math.max(0, hero ? hero.getBoundingClientRect().top : pb.top));
+  // the closing, written once
+  const close = [
+    { els: [page], kf: clip, start: 0, dur: T, ease: 'linear' },
+    { els: kids, kf: clip.fit, start: 0, dur: T, ease: 'linear', grow: true },
+    { els: text, kf: [{ opacity: 1 }, { opacity: 0 }], start: 200, dur: 170, ease: 'linear' },
+    { els: [behind], kf: [{ transform: 'scale(.94)' }, { transform: 'none' }], start: 0, dur: T, ease: 'spring' },
+    // the page behind is fully covered while the title page fills the window, so it is dark then and no strip of it is left over
+    { els: [behind], kf: [{ opacity: 0 }, { opacity: 0.35, offset: 0.14 }, { opacity: 0.8, offset: 0.4 }, { opacity: 1, offset: 0.7 }, { opacity: 1 }], start: 0, dur: T, ease: 'linear' },
+    { els: fill ? [fill.lastChild] : [], kf: [{ opacity: 0 }, { opacity: 0, offset: 0.5 }, { opacity: 1, offset: 0.85 }, { opacity: 1 }], start: 0, dur: T, ease: 'linear' },
+    { els: art ? [art] : [], kf: [{ opacity: 0 }, { opacity: 0, offset: 0.66 }, { opacity: 1, offset: 0.86 }, { opacity: 1 }], start: 0, dur: T, ease: 'linear' },
+    { els: [page], kf: [{ opacity: 1 }, { opacity: 1, offset: 0.8 }, { opacity: 0 }], start: 0, dur: T, ease: 'linear' }];
+  // the opening is the closing backwards: every piece, every moment, mirrored in time
+  const tracks = !opening ? close : close.map((t) => ({ ...t, start: T - (t.start + t.dur), ease: t.ease === 'spring' ? 'back' : t.ease,
+    kf: t.kf.slice().reverse().map((k) => (k.offset === undefined ? k : { ...k, offset: +(1 - k.offset).toFixed(4) })) }));
+  // writes
+  const keep = ['background-color', 'background-image', 'background-repeat', 'background-size', 'background-position', 'min-height', 'position', 'z-index'];
+  Object.assign(page.style, { backgroundColor: bs.backgroundColor, backgroundImage: bs.backgroundImage, backgroundRepeat: bs.backgroundRepeat, backgroundSize: bs.backgroundSize, backgroundPosition: bs.backgroundPosition, minHeight: '100vh' });
+  // Each piece of the page turns about the window's corner, so together they move as one picture.
+  kids.forEach((k, i) => { k.style.transformOrigin = `${-kb[i].left}px ${-kb[i].top}px`; });
+  behind.style.transformOrigin = `${Math.round(W / 2 - bb.left)}px ${Math.round(H / 2 - bb.top)}px`;
+  if (opening) { ghost.style.zIndex = '0'; page.style.position = 'relative'; page.style.zIndex = '1'; }
+  else { ghost.style.zIndex = '2'; behind.style.position = 'relative'; behind.style.zIndex = '1'; }
+  const made = [], grows = [];
+  tracks.forEach((t) => t.els.forEach((el) => { const a = mAnim(el, t.kf, { delay: t.start, duration: t.dur, easing: EZ[t.ease] || t.ease }); made.push(a); if (t.grow) grows.push(a); }));
+  // Content that arrives while the page opens (its details were not loaded yet) grows with the rest.
+  const grow = tracks.find((t) => t.grow);
+  const mo = new MutationObserver((recs) => recs.forEach((r) => r.addedNodes.forEach((n) => { if (n.nodeType !== 1 || n.parentNode !== page || !grows[0]) return;
+    const b = n.getBoundingClientRect(); n.style.transformOrigin = `${-b.left}px ${-b.top}px`;
+    const a = n.animate(grow.kf, { delay: grow.start, duration: grow.dur, easing: EZ[grow.ease] || grow.ease, fill: 'both' }); a.currentTime = grows[0].currentTime; made.push(a); TRAIL.anims.push(a); })));
+  if (opening) mo.observe(page, { childList: true });
+  const undo = () => { mo.disconnect(); keep.forEach((k) => page.style.removeProperty(k)); [...page.children].forEach((k) => k.style.removeProperty('transform-origin'));
+    ['transform-origin', 'position', 'z-index'].forEach((k) => behind.style.removeProperty(k)); };
+  TRAIL.undo.push(undo);
+  const unfill = () => { if (!fill) return; const f = fill; fill = null;
+    const go = () => { const a = f.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 300, easing: 'linear', fill: 'forwards' }); const end = () => { f.remove(); page.style.removeProperty('isolation'); }; a.finished.then(end, end); };
+    if (!f.isConnected) return page.style.removeProperty('isolation');
+    if (page.querySelector('.titletop')) return go();
+    const w = new MutationObserver(() => { if (!f.isConnected || page.querySelector('.titletop')) { w.disconnect(); f.isConnected ? go() : page.style.removeProperty('isolation'); } });
+    w.observe(page, { childList: true, subtree: true }); setTimeout(() => { w.disconnect(); if (f.isConnected) go(); }, 6000); };
+  let left = made.length; const fin = () => { if (--left > 0) return; undo(); made.forEach((a) => { try { a.cancel(); } catch {} }); unfill(); done(); };
+  made.forEach((a) => a.finished.then(fin, fin));
+  busyFor(T + 60); mGo(T);
 }
 // Called by shell() with the old page (still in place) and the new one (not yet in place); returns a function to run
 // once the new page is in.
@@ -437,117 +880,209 @@ function pageMove(old, cur) {
   const step = trailStep(cur);
   if (prev === cur || step === 0) return null;      // the same page drawn again: no movement, and one running goes on
   motionStop();
+  const strips = old ? [...old.querySelectorAll('.strip')] : [], saved = new Map();
+  strips.forEach((b) => { if (b.scrollLeft > 0) saved.set(b, b.scrollLeft); });
+  if (old && prev) PLACES.set(prev, { y: scrollY, rows: [...saved].filter(([b]) => b.closest('section.row[data-row]')).map(([b, x]) => [b.closest('section.row').dataset.row, x]) });
+  if (step < 0) setTimeout(() => placeBack(cur), 0);       // Back returns to where the page was left
   if (!old || !prev || CINE.exit || document.hidden) return null;
   let { kind, dir } = step < 0 ? moveKind(cur, prev) : moveKind(prev, cur);
   if (step < 0) dir = -dir;
   const ex = TRAIL.expand; TRAIL.expand = null;
   const expand = step > 0 && ex && Date.now() - ex.at < 900 && cur === ex.hash ? ex : null;
   const ghost = ghostOf(old), M = MOTION;
+  const opened = TRAIL.opened;
+  const closing = step < 0 && opened && prev === opened.hash && cur === opened.from ? opened : null;
+  TRAIL.pending = true;
   return (main) => {
     TRAIL.ghost = ghost;
-    const out = ghost.firstChild, ease = M.ease; let dur = M.dur;
-    // A page lying over another needs a ground of its own, or the one beneath shows through it.
-    const sheet = (el) => { el.style.background = getComputedStyle(document.body).backgroundColor; el.style.minHeight = '100vh'; };
-    const done = () => { if (TRAIL.ghost === ghost) { ghost.remove(); TRAIL.ghost = null; } };
-    if (M.calm) {                 // less motion: a short cross-fade, nothing moves
-      mAnim(main, [{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: 'ease-out' });
-      mAnim(out, [{ opacity: 1 }, { opacity: 0 }], { duration: 120, easing: 'ease-out', fill: 'forwards' }).finished.then(done, done);
+    if (M.calm) return play(main);
+    // The new page waits, unseen, while it draws what it already had ready (and, going back, is put in its old place
+    // again) and the pictures in view are decoded, a short while at most; the old page shows meanwhile. The movement
+    // then never stops for either.
+    main.style.opacity = '0';
+    let ran = false; const run = () => { if (ran) return; ran = true; main.style.removeProperty('opacity');
+      if (TRAIL.ghost !== ghost) return; if (step < 0) placeNow(cur); play(main); };
+    requestAnimationFrame(() => decodeIn(main, 90).then(() => requestAnimationFrame(run))); setTimeout(run, 240);
+  };
+  function play(main) {
+    const out = ghost.firstChild;
+    if (SY.paint) SY.paint();        // the new page's big picture sits where its own scroll puts it, from the first frame
+    const done = () => { TRAIL.pending = false; TRAIL.undo = []; if (TRAIL.ghost === ghost) { ghost.remove(); TRAIL.ghost = null; } };
+    if (M.calm) {                 // animations off: a short cross-fade, nothing moves
+      const a = mAnim(main, [{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: 'ease-out' });
+      mAnim(out, [{ opacity: 1 }, { opacity: 0 }], { duration: 160, easing: 'ease-out', fill: 'forwards' }).finished.then(() => { done(); a.cancel(); }, done);
+      mGo(160);
       return;
     }
-    if (expand) { expandPoster(expand, main); kind = 'expand'; }
-    let inF, outF, outDur = M.outDur;
-    if (kind === 'expand') {                        // the poster is the movement; the page under it only rises a touch
-      inF = [{ transform: 'translateY(12px)', opacity: 0 }, { opacity: 1, offset: 0.5 }, { transform: 'none', opacity: 1 }];
-      outF = [{ transform: 'none', opacity: 1 }, { transform: `scale(${M.sink})`, opacity: 0 }];
-    } else if (kind === 'layer' && dir > 0) {            // a page laid over this one: it rises, the page beneath settles back
-      const up = Math.round(innerHeight * 0.3);
-      sheet(main);
-      inF = [{ transform: `translateY(${up}px)`, opacity: 0 }, { opacity: 1, offset: 0.3 }, { transform: 'none', opacity: 1 }];
-      outF = [{ transform: 'none', opacity: 1 }, { transform: `scale(${M.sink})`, opacity: 0.45 }];
-      dur = outDur = M.long;
-    } else if (kind === 'layer') {                  // the layer goes back down, the page beneath comes forward again
-      const down = Math.round(innerHeight * 0.3);
-      sheet(out);
-      inF = [{ transform: `scale(${M.sink})`, opacity: 0.45 }, { transform: 'none', opacity: 1 }];
-      outF = [{ transform: 'none', opacity: 1 }, { opacity: 1, offset: 0.55 }, { transform: `translateY(${down}px)`, opacity: 0 }];
-      dur = outDur = M.long;
-    } else if (M.depth) {                           // set C: forward and back in depth
-      const s = dir > 0 ? M.depth : 2 - M.depth;
-      inF = [{ transform: `translateX(${dir * pxOf(kind === 'push' ? M.push : M.slide)}px) scale(${s})`, opacity: 0 }, { opacity: 1, offset: 0.4 }, { transform: 'none', opacity: 1 }];
-      outF = [{ transform: 'none', opacity: 1 }, { transform: `scale(${2 - s})`, opacity: 0 }];
-    } else {                                        // sideways: the new page from its side, the old one a little the other way
-      // Both pages travel the whole width together, like one strip pulled across: nothing fades, nothing goes dark.
-      const d = innerWidth;
-      inF = [{ transform: `translateX(${dir * d}px)` }, { transform: 'none' }];
-      outF = [{ transform: 'none' }, { transform: `translateX(${-dir * d}px)` }];
-      dur = outDur = M.long;
+    const H = innerHeight, W = innerWidth;
+    if (expand) {                 // a poster opening its title page
+      TRAIL.opened = { hash: cur, from: prev, it: expand.it };
+      return genieMove(main, ghost, ghost, expand.rect, true, done, expand.art && expand.art.isConnected ? expand.art : null);
     }
-    const over = kind === 'layer' && dir > 0;       // a layer is drawn over the page it covers, not under it
-    if (over) { ghost.style.zIndex = '0'; main.style.position = 'relative'; main.style.zIndex = '1'; }
-    const root = document.documentElement; root.style.overflowX = 'clip';      // a page on its way in is wider than the window
-    const settle = () => { root.style.removeProperty('overflow-x'); main.style.removeProperty('background'); main.style.removeProperty('min-height');
-      if (over) { main.style.removeProperty('position'); main.style.removeProperty('z-index'); } };
-    mAnim(main, inF, { duration: dur, easing: ease }).finished.then(settle, settle);
-    mAnim(out, outF, { duration: outDur, easing: ease, fill: 'forwards' }).finished.then(done, done);
-  };
+    if (closing) {                // Back into the poster it came from, found again where the page was left
+      const it = closing.it, c = [...main.querySelectorAll('.card')].find((n) => n._it && n._it.type === it.type && String(n._it.id) === String(it.id) && n.querySelector('.art'));
+      const art = c && c.querySelector('.art'), b = art && art.getBoundingClientRect();
+      if (b && b.width && b.bottom > 60 && b.top < H && b.right > 0 && b.left < W) return genieMove(out, main, ghost, b, false, done, art);
+    }
+    if (kind === 'sheet' || kind === 'swap') return overlayMove(main, out, kind, dir, done);
+    if (kind === 'catalog') return catalogMove(main, out, dir, done);
+    pageSlide(main, out, dir, done, kind === 'tab', saved);      // pages of the top bar (and deeper pages without a poster)
+  }
 }
-// A poster pressed to open its title: remembered for a moment, so the title page can grow out of it.
+// A poster pressed to open its title: remembered for a moment, so the title page can open out of it.
 document.addEventListener('click', (e) => {
   const art = e.target.closest && e.target.closest('.card .art'); const el = art && art.parentNode;
   if (!el || !el._it || el.dataset.plain || e.target.closest('button')) return;
-  const it = el._it, r = art.getBoundingClientRect(), img = art.querySelector(':scope > img');
-  const open = el.classList.contains('wide') && it.backdrop;     // an open preview already shows the wide picture
-  TRAIL.expand = { at: Date.now(), hash: `#/title/${it.type}/${it.id}`, rect: r, poster: open ? IMG + 'w780' + it.backdrop : img ? img.currentSrc || img.src : '', wide: it.backdrop ? IMG + 'w1280' + it.backdrop : '',
-    radius: getComputedStyle(art).borderTopLeftRadius };
+  const it = el._it;
+  TRAIL.expand = { at: Date.now(), it, hash: `#/title/${it.type}/${it.id}`, rect: art.getBoundingClientRect(), art };
 }, true);
-// The poster grows from where it was to where the picture at the top of the title page will be, turning into that
-// picture on the way (on a phone the page shows the poster itself there). It moves at once, towards the place the
-// picture usually takes; when the page has drawn its picture, it finishes on the real place and melts into it.
-function expandPoster(ex, main) {
-  const r = ex.rect, phone = innerWidth <= 760, M = MOTION;
-  const guess = { left: 0, top: 0, width: innerWidth, height: phone ? Math.min(innerWidth * 1.5, innerHeight * 0.72) : Math.min(innerHeight, innerWidth * 0.5625) };
-  const big = !phone && ex.wide ? h('i', { style: `background-image:url(${ex.wide})` }) : null;
-  const box = h('div', { class: 'expandclone', 'aria-hidden': 'true' }, h('i', { style: ex.poster ? `background-image:url(${ex.poster})` : '' }), big);
-  document.body.append(box);
-  const at = (b, rad) => ({ left: b.left + 'px', top: b.top + 'px', width: b.width + 'px', height: b.height + 'px', borderRadius: rad });
-  const first = box.animate([at(r, ex.radius), at(guess, '0px')], { duration: M.expand, easing: M.ease, fill: 'forwards' });
-  if (big) big.animate([{ opacity: 0 }, { opacity: 1 }], { duration: M.expand * 0.6, delay: M.expand * 0.15, easing: 'ease-out', fill: 'both' });
-  let gone = false;
-  const melt = () => { if (gone) return; gone = true; obs.disconnect(); clearTimeout(late);
-    box.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 180, easing: 'ease-out', fill: 'forwards' }).finished.then(() => box.remove(), () => box.remove()); };
-  const land = () => {
-    const hero = main.querySelector('.titlehero'); if (!hero || gone) return;
-    obs.disconnect();
-    const hb = hero.getBoundingClientRect(), mt = getComputedStyle(main).transform, dy = mt && mt !== 'none' ? new DOMMatrix(mt).m42 : 0;
-    const b = { left: hb.left, top: hb.top - dy, width: hb.width, height: hb.height }, now = getComputedStyle(box);   // where it is once the page has settled
-    const from = { left: now.left, top: now.top, width: now.width, height: now.height, borderRadius: now.borderRadius };
-    first.cancel();
-    box.animate([from, at(b, '0px')], { duration: 160, easing: M.ease, fill: 'forwards' }).finished.then(melt, melt);
-  };
-  const obs = new MutationObserver(land); obs.observe(main, { childList: true, subtree: true });
-  first.finished.then(() => { if (main.querySelector('.titlehero')) land(); }, () => {});
-  const late = setTimeout(melt, 1600);                          // the page never drew its picture (an error, a slow server)
-  if (!main.isConnected) melt();
-  TRAIL.anims.push({ cancel: melt });
-}
 // Things that open on a page (a menu, a dialog, a section folding open) grow out of where they are anchored.
-function popIn(el, origin = 'top right') {
+function popIn(el, origin = 'top right', from = 'scale(.9)', ms = 270) {
   if (!el || MOTION.calm) return;
   el.style.transformOrigin = origin;
-  el.animate([{ transform: 'scale(.96) translateY(-4px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: MOTION.pop, easing: MOTION.ease });
+  el.animate([{ transform: from, opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: ms, easing: EZ.spring });
 }
+// What lies below something that opens or closes on a page, in view: moved by transforms from where it was.
+function below(el) {
+  const out = [], H = innerHeight; let n = el;
+  while (n && n !== document.body && out.length < 40) {
+    for (let x = n.nextElementSibling; x && out.length < 40; x = x.nextElementSibling) { const b = x.getBoundingClientRect(); if (b.top > H + 40) break; if (b.height && b.bottom > -40) out.push(x); }
+    if (n.matches('main')) break; n = n.parentElement;
+  }
+  return out;
+}
+const shiftIn = (els, dy) => els.forEach((x) => { const a = x.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: 380, easing: MOTION.glide }); a.finished.then(() => a.cancel(), () => {}); });
+// A section folding open fades in where it is while what is below glides down to make room...
 function unfold(el) {
-  if (!el || el.hidden || MOTION.calm) return;
+  if (!el || el.hidden || MOTION.calm || document.hidden) return;
   const hgt = el.getBoundingClientRect().height; if (!hgt) return;
-  const was = el.style.overflow; el.style.overflow = 'hidden';
-  const back = () => { el.style.overflow = was; };
-  el.animate([{ height: '0px', opacity: 0 }, { height: hgt + 'px', opacity: 1 }], { duration: Math.min(320, 160 + hgt / 4), easing: MOTION.ease }).finished.then(back, back);
+  const a = el.animate([{ opacity: 0, transform: 'translateY(-8px)' }, { opacity: 1, transform: 'none' }], { duration: MOTION.pop + 140, easing: MOTION.ease }); a.finished.then(() => a.cancel(), () => {});
+  shiftIn(below(el), -hgt); busyFor(420);
 }
-// Inside a page: one panel giving way to another (tabs), moving in from the side its tab is on.
-function panelIn(el, dir) {
-  if (!el || MOTION.calm || document.hidden) return;
-  el.animate([{ transform: `translateX(${dir * 24}px)`, opacity: 0 }, { opacity: 1, offset: 0.35 }, { transform: 'none', opacity: 1 }], { duration: MOTION.dur, easing: MOTION.ease });
+// ...and folding shut fades where it was while what is below glides up into its place.
+function foldAway(el) {
+  if (!el || el.hidden) return;
+  if (MOTION.calm || document.hidden) { el.hidden = true; return; }
+  const hgt = el.getBoundingClientRect().height, copy = ghostCopy(el);
+  el.hidden = true;
+  if (copy) { const a = copy.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-8px)' }], { duration: MOTION.pop + 40, easing: 'ease-in', fill: 'forwards' }); a.finished.then(() => copy.remove(), () => copy.remove()); }
+  if (hgt) shiftIn(below(el), hgt); busyFor(420);
 }
+const foldTo = (el, open) => { if (open) { el.hidden = false; unfold(el); } else foldAway(el); };
+// A picture of something about to go, left where it was to fade or slide away while the page carries on without it.
+function ghostCopy(el) {
+  const b = el.getBoundingClientRect(), p = el.parentNode;
+  if (!p || p.nodeType !== 1 || !IN_VIEW(b)) return null;
+  const wrap = p.cloneNode(false); wrap.removeAttribute('id'); wrap.classList.add('mghost'); wrap.inert = true; wrap.setAttribute('aria-hidden', 'true');
+  Object.assign(wrap.style, { position: 'absolute', left: b.left + scrollX + 'px', top: b.top + scrollY + 'px', width: b.width + 'px', height: b.height + 'px', margin: '0', padding: '0',
+    display: 'block', pointerEvents: 'none', zIndex: '3', background: 'none', boxShadow: 'none', overflow: 'visible', backdropFilter: 'none', minHeight: '0', maxHeight: 'none', maskImage: 'none', webkitMaskImage: 'none' });
+  const c = el.cloneNode(true); c.hidden = false; c.removeAttribute('id'); Object.assign(c.style, { width: '100%', margin: '0', transform: 'none' });
+  c.querySelectorAll('iframe, video, [id]').forEach((n) => (n.matches('iframe, video') ? n.remove() : n.removeAttribute('id')));
+  wrap.append(c); document.body.append(wrap);
+  return wrap;
+}
+// Something small going away (a pop-up, an overlay on a poster) fades first. Put back while fading, it stays.
+const EXITING = new WeakMap();
+function fadeRemove(el, ms = MOTION.pop) {
+  if (!el || !el.isConnected) return; if (MOTION.calm || document.hidden) return el.remove();
+  if (EXITING.has(el)) return;
+  const a = el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: ms, easing: 'ease-out', fill: 'forwards' });
+  EXITING.set(el, [a]); el.style.pointerEvents = 'none';
+  a.finished.then(() => { if (EXITING.get(el)?.[0] !== a) return; EXITING.delete(el); el.remove(); el.style.pointerEvents = ''; a.cancel(); }, () => {});
+}
+// A poster (or a row of a list) taken away: it fades and shrinks where it was, and the ones after it close the gap.
+function dropTile(el) {
+  const parent = el.parentNode; if (!parent) return;
+  if (MOTION.calm || document.hidden || !el.isConnected) return el.remove();
+  const was = new Map();
+  [...parent.children].forEach((c) => { if (c === el) return; const b = c.getBoundingClientRect(); if (b.bottom > -200 && b.top < innerHeight + 200) was.set(c, b); });
+  const copy = ghostCopy(el);
+  el.remove();
+  if (copy) { const a = copy.firstChild.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(.9)' }], { duration: 220, easing: 'ease-in', fill: 'forwards' }); a.finished.then(() => copy.remove(), () => copy.remove()); }
+  was.forEach((b, c) => { const n = c.getBoundingClientRect(), dx = b.left - n.left, dy = b.top - n.top; if (Math.abs(dx) + Math.abs(dy) < 1) return;
+    const a = c.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], { duration: 440, delay: 60, easing: MOTION.glide, fill: 'backwards' }); a.finished.then(() => a.cancel(), () => {}); });
+  busyFor(520);
+}
+// ---- element by element inside a page
+// Content that arrives after its page, rows inserted later, a part of the page that is redrawn: whatever is new comes
+// in with the same wave as a change of page, whatever is the same stays where it is, and what leaves slides out.
+const STILL = new WeakSet();
+const hintDir = () => (MOVE.hint && performance.now() - MOVE.hint.t < 600 ? MOVE.hint.dir : 1);
+const mainNow = () => $app.querySelector(':scope > main');
+const quietNow = () => MOTION.calm || document.hidden || TRAIL.pending;
+function arrive(nodes, dir = 1) {
+  if (quietNow()) return;
+  const P = piecesIn(nodes), fresh = (p) => { if (STILL.has(p.el)) { STILL.delete(p.el); return false; } return true; };
+  P.tiles = P.tiles.filter(fresh); P.blocks = P.blocks.filter(fresh);
+  if (!P.tiles.length && !P.blocks.length) return;
+  const { anims, end } = wave(P, dir, true, { delay: MOVE.leaving > performance.now() ? MOVE.leaving - performance.now() : 0 });
+  anims.forEach((a) => a.finished.then(() => a.cancel(), () => {}));
+  busyFor(end + 40);
+}
+// What is leaving, moved into a copy of its box where it was, slides out the way the page goes.
+function waveOut(wrap, dir = 1) {
+  const P = piecesIn(wrap.children); P.tiles = P.tiles.filter((p) => !p.el._hid); P.blocks = P.blocks.filter((p) => !p.el._hid);
+  const { anims, end } = wave(P, dir, false), t = Math.max(end, 160);
+  // What comes in waits for this to have gone, so the two never share a spot; a spinner (in the middle of the space)
+  // has only to have begun going.
+  const spin = [...P.tiles, ...P.blocks].every((p) => p.el.matches('.spinner'));
+  MOVE.leaving = performance.now() + (spin ? 80 : t);
+  const f = wrap.animate([{ opacity: 1 }, { opacity: 1, offset: 1 - 120 / t }, { opacity: 0 }], { duration: t, fill: 'forwards' });   // anything left of the box dissolves at the end
+  anims.forEach((a) => EXITING.set(a.effect.target, [a]));
+  busyFor(t + 40);
+  setTimeout(() => { anims.forEach((a) => { try { a.cancel(); } catch {} }); f.cancel(); wrap.remove(); }, t + 10);
+}
+const PUT_SKIP = 'header, .tabbar, button, a, label, select, .chip, .rate, .menu, .hero, .heroin, .wideview, .card, .npbar, .cinebar, .fitpop, h1, h2, h3, .facts, .pic, .times, .seek, .mghost, #modal, #toast';
+MOVE.put = (el, list) => {
+  const m = mainNow();
+  if (quietNow() || !el.firstElementChild || !m || !(m === el || m.contains(el)) || el.closest(PUT_SKIP)) return el.replaceChildren(...list);
+  const r = el.getBoundingClientRect();
+  if (!IN_VIEW(r) || r.height < 24) return el.replaceChildren(...list);
+  const old = [...el.children].filter((c) => !list.includes(c)), all = (P) => [...P.tiles, ...P.blocks];
+  const before = all(piecesIn(old, () => true)), was = new Set(before.map((p) => sigOf(p.el)));
+  el.replaceChildren(...list);
+  const now = new Set(), kids = list.filter((n) => n && n.nodeType === 1);
+  kids.forEach((n) => { if (was.has(sigOf(n))) STILL.add(n); });
+  all(piecesIn(kids, () => true)).forEach((p) => { const k = sigOf(p.el); now.add(k); if (was.has(k)) STILL.add(p.el); });
+  const leave = before.filter((p) => IN_VIEW(p.b) && !now.has(sigOf(p.el)));
+  if (!leave.length) return;
+  const g = el.cloneNode(false); g.removeAttribute('id'); g.classList.add('mghost'); g.inert = true; g.setAttribute('aria-hidden', 'true');
+  Object.assign(g.style, { position: 'absolute', left: r.left + scrollX + 'px', top: r.top + scrollY + 'px', width: r.width + 'px', height: r.height + 'px', margin: '0',
+    pointerEvents: 'none', zIndex: '3', background: 'none', boxShadow: 'none', overflow: 'visible', backdropFilter: 'none' });
+  old.forEach((n) => n.querySelectorAll && n.querySelectorAll('iframe, video').forEach((v) => v.remove()));
+  g.append(...old); document.body.append(g);
+  before.forEach((p) => { if (!leave.includes(p)) { p.el.style.visibility = 'hidden'; p.el._hid = true; } });
+  waveOut(g, hintDir());
+};
+// Everything that appears anywhere, at any time, comes in with a movement: pieces of the page with the wave, small
+// things (a badge, a button, a line of text) with a short fade and rise. Things that open with a movement of their
+// own (a menu, a dialog, the toast, the now-playing bar, a trailer) and the copies used for movements are left alone.
+const NO_ENTRY = 'header.top, .tabbar, #toast, #modal, .pageghost, .mghost, .openclone, .expandclone, .cinestage, .cinebar, .cineback, .wideview, .bgwrap, .heroglow, #vidhold, .menu, .fitpop, .npbar, .heroslides, .heroin, .navpill, .sidepill, svg';
+const SMALL_IN = `${TILE}, button, a, .actions, .chips, .facts, .rate, .rowhead, label, .seek, .seat, .listrow`;
+new MutationObserver((recs) => {
+  const add = new Set();
+  for (const r of recs) {
+    if (r.type === 'attributes') { if (r.target.nodeType === 1 && !r.target.hidden && r.oldValue !== null) add.add(r.target); continue; }
+    for (const n of r.addedNodes) if (n.nodeType === 1) add.add(n);
+  }
+  if (!add.size) return;
+  add.forEach((n) => { const x = EXITING.get(n); if (x) { EXITING.delete(n); x.forEach((a) => { try { a.cancel(); } catch {} }); n.style.pointerEvents = ''; }
+    if (n._hid) { n._hid = false; n.style.visibility = ''; } });
+  if (quietNow()) { add.forEach((n) => STILL.delete(n)); return; }
+  const top = [...add].filter((n) => {
+    if (STILL.has(n)) { STILL.delete(n); return false; }
+    if (!n.isConnected || n.matches('video, iframe, canvas, script, style, .mghost, .spin-sm')) return false;
+    for (let p = n.parentNode; p; p = p.parentNode) if (add.has(p)) return false;
+    return !n.closest(NO_ENTRY) && !n.getAnimations().length; });
+  if (!top.length) return;
+  const m = mainNow(), big = [], small = [];
+  top.forEach((n) => ((m && m.contains(n) && !(n.parentElement && n.parentElement.closest(SMALL_IN))) ? big : small).push(n));
+  if (big.length) arrive(big, hintDir());
+  small.forEach((n) => { if (!IN_VIEW(n.getBoundingClientRect())) return;
+    const a = n.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: MOTION.pop + 80, easing: MOTION.ease }); a.finished.then(() => a.cancel(), () => {}); });
+}).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'], attributeOldValue: true });
+// Inside a page: one panel giving way to another (tabs). The old one slides out, the new one in from the side its tab is on.
+function panelIn(el, dir, from = null) { if (from) waveOut(from, dir); arrive([el], dir); }
 // The mark under the current page's link in the top bar is one piece that slides from link to link, so the bar shows
 // the same movement as the page below it.
 const navPillBox = (a) => (a && a.offsetWidth ? { x: a.offsetLeft, y: a.offsetTop, w: a.offsetWidth, h: a.offsetHeight } : null);
@@ -562,7 +1097,8 @@ function navPillTo(from) {
   navPillSet(pill, to);
   if (MOTION.calm || document.hidden) return;
   const f = (b) => ({ transform: `translate(${b.x}px, ${b.y}px)`, width: b.w + 'px', height: b.h + 'px' });
-  if (from) pill.animate([f(from), f(to)], { duration: MOTION.long, easing: MOTION.ease });
+  // Held with the page's own movement (shell starts it with the page), so the two run on one clock.
+  if (from) { const a = HEAD.pillAnim = pill.animate([f(from), f(to)], { duration: PAGE_MS, easing: EZ.spring }); a.pause(); }
   else pill.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: 'ease-out' });
 }
 addEventListener('resize', () => { if (HEAD && HEAD.pill && !HEAD.pill.hidden) { const b = navPillBox(navPillOn()); if (b) navPillSet(HEAD.pill, b); } });
@@ -594,11 +1130,16 @@ function shell(...content) {
     HEAD.head.classList.toggle('searching', !!q);
   }
   const main = h('main', {}, content);
-  const inApp = HEAD.head.parentNode === $app;
-  const moved = pageMove(inApp ? $app.querySelector(':scope > main') : null, cur);   // takes the old page out as a ghost
+  const inApp = HEAD.head.parentNode === $app, oldMain = inApp ? $app.querySelector(':scope > main') : null;
+  const moved = pageMove(oldMain, cur);   // takes the old page out as a ghost
+  const pa = HEAD.pillAnim; HEAD.pillAnim = null;
+  if (pa) { if (moved) { TRAIL.anims.push(pa); TRAIL.held.push(pa); } else pa.play(); }
+  // The same page drawn again in place (search as you type, a list after a change): what is the same does not move.
+  const same = !moved && oldMain && oldMain.isConnected && !MOTION.calm ? new Set([...piecesIn(oldMain.children, () => true).tiles, ...piecesIn(oldMain.children, () => true).blocks].map((p) => sigOf(p.el))) : null;
   if (inApp) { while (HEAD.head.nextSibling) HEAD.head.nextSibling.remove(); $app.append(main, HEAD.tabbar); }
   else $app.replaceChildren(HEAD.head, main, HEAD.tabbar);
   window.scrollTo(0, 0);
+  if (same) { const P = piecesIn(main.children, () => true); [...P.tiles, ...P.blocks].forEach((p) => { if (same.has(sigOf(p.el))) STILL.add(p.el); }); }
   if (moved) moved(main);
   else if (!inApp && !MOTION.calm) main.animate([{ transform: 'translateY(14px)', opacity: 0 }, { opacity: 1, offset: 0.4 }, { transform: 'none', opacity: 1 }], { duration: MOTION.dur, easing: MOTION.ease });   // into the app
   npPaint();   // the now-playing bar shows on every page except the remote
@@ -802,12 +1343,12 @@ async function viewHome(tab = 'foryou', refresh = false) {
       if (!body.isConnected) return;   // another page (or a newer copy of this one) took over while it loaded
       STALE = false;   // the server rebuilds by itself when taste changed, so a list just fetched is current
       onStale = () => { if (rebuild.isConnected) rebuild.hidden = false; };
-      if (!rows.length) return body.replaceChildren(empty('No picks yet', 'Open My taste and rate a few titles.'));
+      if (!rows.length) return put(body, empty('No picks yet', 'Open My taste and rate a few titles.'));
       // The banner: the best few film and series picks, taking turns.
       const tops = ['top-movies', 'top-tv'].map((id) => ((rows.find((r) => r.id === id) || {}).items || []).filter((i) => i.backdrop).slice(0, 4));
       let heroes = tops[0].flatMap((m, i) => [m, tops[1][i]]).concat(tops[1].slice(tops[0].length)).filter(Boolean);
       if (!heroes.length) heroes = [rows[0].items.find((i) => i.backdrop) || rows[0].items[0]];
-      body.replaceChildren(heroBanner(heroes),
+      put(body, heroBanner(heroes),
         ...rows.map((r) => rowEl(r, r.id === 'rewatch' ? (it) => ({ quick: false, note: it.why })
           : (it) => (it.stretch ? { badge: 'Stretch pick', note: 'Outside your usual, feels like your favourites' } : {}))));
       // Continue watching always comes first, read live from Remux.
@@ -830,7 +1371,7 @@ async function viewHome(tab = 'foryou', refresh = false) {
       }).catch(() => {});
     } else if (tab === 'new') {
       const { rows } = await api('/api/new');
-      body.replaceChildren(...(rows.length ? rows.map((r) => rowEl(r, (it) => (r.id === 'coming' ? { note: day(it.date), quick: false } : {})))
+      put(body, ...(rows.length ? rows.map((r) => rowEl(r, (it) => (r.id === 'coming' ? { note: day(it.date), quick: false } : {})))
         : [empty('Nothing new found', 'Check your languages in My taste.')]));
     } else if (tab === 'following') {
       const t = await api('/api/tracking');
@@ -843,7 +1384,7 @@ async function viewHome(tab = 'foryou', refresh = false) {
         'Once you have watched or rated a few movies and series, this page fills with new episodes, the latest movies from franchises you follow, and older favourites worth revisiting.'));
     } else if (tab === 'trailers') {
       const { items } = await api('/api/trailers');
-      body.replaceChildren(items.length ? h('div', { class: 'trailers pad' }, items.map((it) => h('article', { class: 'trailer' },
+      put(body, items.length ? h('div', { class: 'trailers pad' }, items.map((it) => h('article', { class: 'trailer' },
         clickable(h('div', { class: 'thumb', style: `background-image:url(${it.backdrop ? IMG + 'w780' + it.backdrop : 'https://i.ytimg.com/vi/' + it.youtube + '/hqdefault.jpg'})`,
           onclick: () => playTrailer(it.youtube, it.title) }, h('span', { class: 'playbtn' }, icon(IC.play))), `Play the trailer for ${it.title}`),
         h('a', { class: 'name', href: `#/title/${it.type}/${it.id}` }, it.title),
@@ -852,7 +1393,7 @@ async function viewHome(tab = 'foryou', refresh = false) {
     } else if (tab === 'stats') {
       await renderStats(body);
     }
-  } catch (ex) { body.replaceChildren(empty('Could not load this', ex.message)); }
+  } catch (ex) { put(body, empty('Could not load this', ex.message)); }
 }
 // ------------------------------------------------------------------ stats
 async function renderStats(body) {
@@ -940,7 +1481,7 @@ async function renderStats(body) {
       s.undated ? h('p', { class: 'hint pad0' }, `${plural(s.undated, 'viewing')} without a date ${s.undated === 1 ? 'is' : 'are'} not shown in the charts.`) : '');
   };
   const seg = segmented('Time range', RANGES, range, (k) => { range = k; paint(); });
-  body.replaceChildren(h('div', { class: 'pad statspage' }, h('div', { class: 'statshead' }, h('h1', {}, 'Your stats'), seg), out));
+  put(body, h('div', { class: 'pad statspage' }, h('div', { class: 'statshead' }, h('h1', {}, 'Your stats'), seg), out));
   paint();
 }
 
@@ -948,15 +1489,27 @@ async function renderStats(body) {
 let MODAL_CLOSE = null;
 function openModal(node, onClose) {
   if (MODAL_CLOSE) closeModal();
+  const going = !!closeModal.tok; if (going) { closeModal.tok = null; $modal.getAnimations({ subtree: true }).forEach((a) => a.cancel()); $modal.style.pointerEvents = ''; }
   const prev = document.activeElement;
-  const fresh = $modal.hidden;
+  const fresh = $modal.hidden || going;
   put($modal, node); $modal.hidden = false;
-  if (fresh && !MOTION.calm) { popIn(node, 'center'); $modal.animate([{ opacity: 0 }, { opacity: 1 }], { duration: MOTION.pop, easing: 'ease-out' }); }   // the dialog grows in over a dimming page
+  if (fresh && !MOTION.calm) { popIn(node, 'center', 'scale(.96)', 350); $modal.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 320, easing: EZ.out }); }   // the dialog grows in over a dimming page
   MODAL_CLOSE = () => { if (onClose) onClose(); if (prev && prev.isConnected && prev.focus) prev.focus(); };
 }
+// A dialog closing shrinks a little and fades while the page behind it brightens again, then it is gone.
 function closeModal() {
-  $modal.hidden = true; $modal.replaceChildren();
-  const cb = MODAL_CLOSE; MODAL_CLOSE = null; if (cb) cb();
+  if (closeModal.tok) return;
+  const cb = MODAL_CLOSE; MODAL_CLOSE = null;
+  const node = $modal.firstElementChild;
+  if (!MOTION.calm && !document.hidden && node && !$modal.hidden) {
+    const tok = closeModal.tok = {};
+    $modal.style.pointerEvents = 'none';
+    node.animate([{ transform: 'none', opacity: 1 }, { transform: 'scale(.96)', opacity: 0 }], { duration: 240, easing: EZ.in, fill: 'forwards' });
+    $modal.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 240, easing: 'linear', fill: 'forwards' }).finished.then(() => {
+      if (closeModal.tok !== tok) return; closeModal.tok = null;
+      $modal.hidden = true; $modal.replaceChildren(); $modal.getAnimations({ subtree: true }).forEach((a) => a.cancel()); $modal.style.pointerEvents = ''; }, () => {});
+  } else { $modal.hidden = true; $modal.replaceChildren(); }
+  if (cb) cb();
 }
 // The glow under a big picture: the lower part of whatever is showing there (the trailer, or the still picture),
 // drawn very small and blurred very wide, laid over the picture's lower edge and on down the page. The picture's own
@@ -994,7 +1547,7 @@ function heroGlow() {
   };
   const tick = () => {
     if (c.isConnected) seen = true; else if (seen) return clearInterval(timer); else return;
-    if (document.hidden) return;
+    if (document.hidden || TRAIL.pending || performance.now() < (TRAIL.until || 0)) return;   // nothing is read while the page moves
     const box = c.parentNode, s = box.querySelector('video.bgvid');
     if (s !== last) { last = s; bar = cap = 0.16; n = 0; }
     if (s && s.videoWidth && s.readyState >= 2 && (bar >= 0.16 || n++ % 8 === 0)) bar = Math.min(bar, band(s));
@@ -1003,7 +1556,7 @@ function heroGlow() {
     const cut = (shown - r.height) / 2, found = s && bar < 0.16 && cap < 0.16 && s.classList.contains('on');   // the still keeps its full height until the trailer shows
     const rise = found ? Math.max(0, Math.round(cap * shown - cut)) : 0;
     const lift = found ? Math.max(0, Math.round(bar * shown - cut)) + rise : 0;
-    box.style.setProperty('--lift', lift + 'px'); box.style.setProperty('--rise', rise + 'px');
+    if (lift !== c._lift || rise !== c._rise) { c._lift = lift; c._rise = rise; box.style.setProperty('--lift', lift + 'px'); box.style.setProperty('--rise', rise + 'px'); }
   };
   const timer = setInterval(tick, 110);
   return c;
@@ -1024,7 +1577,8 @@ function heroBanner(items) {
   const startVid = () => { clearTimeout(wait); const it = items[at];
     wait = setTimeout(() => more(it).then((r) => { if (held && items[at] === it && !vid) vid = bgTrailer(wrap, r.youtube); }), 1200); };
   const show = (i) => {
-    stopVid(); at = (i + items.length) % items.length;
+    const at0 = at;
+    stopVid(); at = (i + items.length) % items.length; const at1 = at;
     const it = items[at];
     slides.forEach((s, n) => s.classList.toggle('on', n === at));
     [...dots.children].forEach((d, n) => { d.classList.toggle('on', n === at); d.setAttribute('aria-current', n === at ? 'true' : 'false'); });
@@ -1037,20 +1591,22 @@ function heroBanner(items) {
       const on = !bSeen.classList.contains('on'); await rate(it, on ? 'seen' : 'unseen'); bSeen.classList.toggle('on', on);
       toast(on ? `"${it.title}" marked as watched` : `"${it.title}" marked as not watched`); } }, icon(IC.check));
     const text = it.overview || '';
-    inner.classList.remove('in');
-    put(inner, h('span', { class: 'kicker' }, it.type === 'tv' ? 'Top series pick for you' : 'Top film pick for you'), title,
+    const turn = at0 >= 0 && !MOTION.calm && !document.hidden && el.isConnected;
+    const fill = () => { inner.getAnimations().forEach((a) => a.cancel()); inner.replaceChildren(...[h('span', { class: 'kicker' }, it.type === 'tv' ? 'Top series pick for you' : 'Top film pick for you'), title,
       h('div', { class: 'facts' }, [it.type === 'tv' ? 'Series' : 'Movie', it.year].filter(Boolean).map((f) => h('span', {}, String(f))), rateEl(it, 'inline')),
       text ? fold(h('p', {}, text)) : null,
       h('div', { class: 'actions' }, h('button', { class: 'primary', onclick: () => go(`#/title/${it.type}/${it.id}`) }, 'View details'), bWant, bSeen),
-      it.why ? h('span', { class: 'why' }, it.why) : null);
-    void inner.offsetWidth; inner.classList.add('in');
+      it.why ? h('span', { class: 'why' }, it.why) : null].filter(Boolean));
+      if (turn) inner.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { delay: 50, duration: 430, easing: EZ.out, fill: 'backwards' }); };
+    if (turn) { const a = inner.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 240, easing: 'linear', fill: 'forwards' }); a.finished.then(() => { if (at === at1) fill(); }, () => {}); }
+    else fill();
     const next = items[(at + 1) % items.length];
     if (next.backdrop) new Image().src = IMG + 'w1280' + next.backdrop;
     if (held) startVid();
   };
   const still = MOTION.calm;
   const run = () => { clearInterval(timer); if (items.length < 2 || still) return;
-    timer = setInterval(() => { if (!el.isConnected) return clearInterval(timer); if (!held && !document.hidden) show(at + 1); }, 8000); };
+    timer = setInterval(() => { if (!el.isConnected) return clearInterval(timer); if (!held && !document.hidden && !TRAIL.pending && performance.now() > (TRAIL.until || 0)) show(at + 1); }, 8000); };
   put(dots, items.map((it, n) => h('button', { 'aria-label': `Show ${it.title}`, onclick: () => { show(n); run(); } })));
   // The trailer plays only while the page is scrolled to the very top, and stops as soon as it is scrolled down.
   // While it plays the banner stays on that pick. "View details" is still the way to the full player.
@@ -1058,11 +1614,12 @@ function heroBanner(items) {
   let placed = false;   // the banner is made before it is put on the page: only once it has been there can it be gone
   const onScroll = () => {
     if (el.isConnected) placed = true; else if (placed) return removeEventListener('scroll', onScroll); else return;
+    if (TRAIL.pending || performance.now() < (TRAIL.until || 0) || el.closest('.pageghost')) return;     // nothing is read while a page moves
     const top = atTop(); if (top === held) return; held = top; if (top) startVid(); else stopVid(); };
   addEventListener('scroll', onScroll, { passive: true });
   show(0); run();
   // Once the page has been drawn (and any page movement is over), take the first reading.
-  setTimeout(() => { if (!el.isConnected) return; placed = true; held = atTop(); if (held) startVid(); }, 600);
+  afterMove(() => { if (!el.isConnected) return; placed = true; held = atTop(); if (held) startVid(); }, 600);
   return el;
 }
 // Rows of posters: two arrows in the row's heading scroll it a screenful. They are added to every row by themselves.
@@ -1070,17 +1627,19 @@ function rowArrows(head, strip) {
   const step = (d) => () => strip.scrollBy({ left: d * Math.max(240, strip.clientWidth * 0.85), behavior: 'smooth' });
   const back = h('button', { class: 'ghost', 'aria-label': 'Scroll back', onclick: step(-1) }, icon(IC.left));
   const on = h('button', { class: 'ghost', 'aria-label': 'Scroll on', onclick: step(1) }, icon(IC.right));
-  const nav = h('div', { class: 'rownav' }, back, on);
+  const nav = h('div', { class: 'rownav', hidden: true }, back, on);
   const upd = () => { const max = strip.scrollWidth - strip.clientWidth; nav.hidden = max < 8; back.disabled = strip.scrollLeft < 4; on.disabled = strip.scrollLeft > max - 4; };
-  strip.addEventListener('scroll', upd, { passive: true });
-  new ResizeObserver(upd).observe(strip); new MutationObserver(upd).observe(strip, { childList: true });
-  head.append(nav); upd();
+  let q = false; const later = () => { if (!q) { q = true; requestAnimationFrame(() => { q = false; if (!TRAIL.pending) upd(); }); } };
+  strip.addEventListener('scroll', later, { passive: true });
+  // First read by the ResizeObserver, after the browser has laid the row out anyway: setting up reads nothing.
+  new ResizeObserver(upd).observe(strip); new MutationObserver(later).observe(strip, { childList: true });
+  head.append(nav);
 }
 (() => {
   let queued = false;
   const wire = () => { queued = false; document.querySelectorAll('.rowhead:not(.wired)').forEach((hd) => { hd.classList.add('wired');
     const s = hd.nextElementSibling; if (s && s.classList.contains('strip')) rowArrows(hd, s); }); };
-  new MutationObserver(() => { if (!queued) { queued = true; requestAnimationFrame(wire); } }).observe(document.body, { childList: true, subtree: true });
+  new MutationObserver(() => { if (!queued) { queued = true; afterMove(() => requestAnimationFrame(wire)); } }).observe(document.body, { childList: true, subtree: true });
 })();
 // Bars of pills that can hold more than fits on a phone (Home's pages, the tabs inside a page): a finger swipes them
 // sideways (style.css, .hs), the edge where more is hidden fades out, and the chosen one is brought into view when the
@@ -1128,8 +1687,15 @@ function rowArrows(head, strip) {
   // Closing, or opening again half way, only changes where the number is heading, so nothing restarts or jumps; two
   // posters can move at once (one closing while the next opens) and their pushes add up. Run regardless of the
   // device's wish for less motion, as the trailers are (bgAllowed).
-  const PEEK_TAU = 62;            // ms; about 250 ms to settle, easing out
-  const peeks = new Map();        // poster -> { el, art, strip, p, target, raf, last, w0, a, b }
+  // The timing is the mockup's: opening, the frame widens on a spring (430 ms) and the wide picture fades in over the
+  // poster from 80 ms on (240 ms); closing, the wide picture fades out first (150 ms) and the frame narrows from 50 ms
+  // on (350 ms), so the poster is back before it narrows and nothing flashes. `p`: how wide (0 the poster, 1 the frame),
+  // `q`: how much of the wide picture shows. A change of mind half way starts from wherever both are.
+  const peeks = new Map();        // poster -> { el, art, strip, p, q, target, raf, plan, w0, a, b }
+  const plan = (s, open) => { const t = performance.now();
+    s.plan = open ? { p0: s.p, p1: 1, pt: t, pd: 430, q0: s.q, q1: 1, qt: t + 80, qd: 240 * (1 - s.q) }
+      : { p0: s.p, p1: 0, pt: t + 50, pd: 350, q0: s.q, q1: 0, qt: t, qd: 150 * s.q }; };
+  const lerp = (a, b, x) => a + (b - a) * Math.max(0, Math.min(1, x));
   // Where a poster sits in its row without any push: its slot, which is what the mouse is measured against.
   const rest = (c) => { const r = c.getBoundingClientRect(), t = c._tx || 0; return { left: r.left - t, right: r.right - t, top: r.top, bottom: r.bottom }; };
   const pushRow = (strip) => {
@@ -1142,26 +1708,36 @@ function rowArrows(head, strip) {
       c._tx = t; c.style.transform = Math.abs(t) < 0.01 ? '' : `translateX(${t.toFixed(2)}px)`;
     });
   };
+  // The frame is laid out once at its full size and shown through a window that opens (clip-path on this one small
+  // frame): nothing inside it is laid out again, the trailer is never resized, the picture is never scaled again.
+  // The badges and buttons ride on the window's edges (--cl, --cr).
+  // The window is a squircle of the poster's own corner size (superellipse, as corner-shape: squircle draws it), so the
+  // corners keep their shape while it opens and the hand-over to the frame's own corners at the end changes nothing.
+  const SQ = window.CSS && CSS.supports && CSS.supports('corner-shape', 'squircle');
+  const qq = (c) => Math.sign(c) * Math.abs(c) ** 0.5, CS = [...Array(9)].map((_, i) => [qq(Math.cos(i / 8 * Math.PI / 2)), qq(Math.sin(i / 8 * Math.PI / 2))]);
+  const sqClip = (x0, y0, x1, y1, r) => { r = Math.min(r, (x1 - x0) / 2, (y1 - y0) / 2); const pts = [];
+    const corner = (cx, cy, sx, sy, rev) => { const l = rev ? CS.slice().reverse() : CS; l.forEach(([a, b]) => pts.push(`${(cx + sx * a * r).toFixed(1)}px ${(cy + sy * b * r).toFixed(1)}px`)); };
+    corner(x1 - r, y0 + r, 1, -1, true); corner(x1 - r, y1 - r, 1, 1, false); corner(x0 + r, y1 - r, -1, 1, true); corner(x0 + r, y0 + r, -1, -1, false);
+    return `polygon(${pts.join(',')})`; };
   const peekPaint = (s) => {
-    const p = s.p, st = s.art.style;
-    st.width = (s.w0 + (s.a + s.b) * p).toFixed(2) + 'px';
-    st.transform = `translateX(${(-s.a * p).toFixed(2)}px)`;
-    st.setProperty('--pk', p.toFixed(4)); st.setProperty('--px', (s.a * p).toFixed(2) + 'px');
+    const p = s.p, st = s.art.style, l = s.a * (1 - p), r = s.b * (1 - p);
+    st.clipPath = p >= 1 ? '' : SQ ? sqClip(l, 0, s.W - r, s.H, s.rad) : `inset(0px ${r.toFixed(2)}px 0px ${l.toFixed(2)}px round ${s.rad}px)`;
+    st.setProperty('--pk', p.toFixed(4)); st.setProperty('--pq', s.q.toFixed(4)); st.setProperty('--cl', l.toFixed(2) + 'px'); st.setProperty('--cr', r.toFixed(2) + 'px');
     pushRow(s.strip);
   };
   const peekDone = (el, s) => {
     cancelAnimationFrame(s.raf); peeks.delete(el); el.classList.remove('peek', 'wide');
-    ['width', 'transform', '--pk', '--px', '--w0', '--w1'].forEach((k) => s.art.style.removeProperty(k));
+    ['width', 'transform', 'clip-path', '--pk', '--pq', '--px', '--w0', '--w1', '--cl', '--cr'].forEach((k) => s.art.style.removeProperty(k));
     pushRow(s.strip);
     if (!el.isConnected) drop(el);
   };
-  const peekStep = (el, s) => (t) => {
+  const peekStep = (el, s) => () => {
     s.raf = null;
-    const dt = Math.min(64, Math.max(1, t - s.last)); s.last = t;
-    const d = s.target - s.p;
-    s.p = Math.abs(d) < 0.002 ? s.target : s.p + d * (1 - Math.exp(-dt / PEEK_TAU));
+    const t = performance.now(), m = s.plan;
+    s.p = t >= m.pt + m.pd ? m.p1 : lerp(m.p0, m.p1, springAt((t - m.pt) / m.pd));
+    s.q = t >= m.qt + m.qd ? m.q1 : lerp(m.q0, m.q1, (t - m.qt) / m.qd);
     peekPaint(s);
-    if (s.p !== s.target) s.raf = requestAnimationFrame(peekStep(el, s));
+    if (s.p !== s.target || s.q !== s.target) s.raf = requestAnimationFrame(peekStep(el, s));
     else if (!s.p) peekDone(el, s);
   };
   // `x`: where the mouse is. The frame is placed so that, once it has grown, the mouse is still on it.
@@ -1178,15 +1754,18 @@ function rowArrows(head, strip) {
       a = Math.max(0, Math.min(ext, a));
       if (r.left - a < lo) a = Math.max(0, r.left - lo);
       if (r.right + (ext - a) > hi) a = Math.min(ext, ext - Math.max(0, hi - r.right));
-      s = { el, art, strip, p: 0, target: 1, raf: null, last: 0, w0, a, b: ext - a };
+      s = { el, art, strip, p: 0, q: 0, target: 1, raf: null, plan: null, w0, a, b: ext - a, rad: parseFloat(getComputedStyle(art).borderTopLeftRadius) || 0, W: w0 + ext, H: art.offsetHeight };
       peeks.set(el, s);
-      art.style.setProperty('--w0', w0 + 'px'); art.style.setProperty('--w1', (w0 + ext) + 'px');
+      const st = art.style;
+      st.setProperty('--w0', w0 + 'px'); st.setProperty('--w1', (w0 + ext) + 'px'); st.setProperty('--px', a.toFixed(2) + 'px');
+      st.width = (w0 + ext) + 'px'; st.transform = `translateX(${(-a).toFixed(2)}px)`;
       peekPaint(s); el.classList.add('peek');
     }
-    s.target = open ? 1 : 0;
+    const was = s.target; s.target = open ? 1 : 0;
     el.classList.toggle('wide', !!open);
-    if (document.hidden) { s.p = s.target; peekPaint(s); if (!s.p) peekDone(el, s); return; }
-    if (!s.raf) { s.last = performance.now(); s.raf = requestAnimationFrame(peekStep(el, s)); }
+    if (document.hidden || MOTION.calm) { s.p = s.q = s.target; peekPaint(s); if (!s.p) peekDone(el, s); return; }
+    if (!s.plan || was !== s.target) plan(s, !!open);
+    if (!s.raf) s.raf = requestAnimationFrame(peekStep(el, s));
   };
   // Where an open frame will be once everything has settled (its slot, grown by a and b).
   const finalBox = (s) => { const r = rest(s.el); return { left: r.left - s.a, right: r.right + s.b, top: r.top, bottom: r.bottom }; };
@@ -1581,6 +2160,7 @@ function playTrailer(key, title, onClose) {
   const root = document.documentElement;
   let queued = false, acc = 0, calm = null, ty = null;
   const paint = () => { queued = false; root.style.setProperty('--sy', String(Math.max(0, Math.min(Math.round(scrollY), 1200)))); };
+  SY.paint = paint;
   addEventListener('scroll', () => { if (!queued) { queued = true; requestAnimationFrame(paint); } }, { passive: true });
   const ready = () => { const v = CINE.vid, f = v && v.f; return !CINE.exit && $modal.hidden && f && f.isConnected && f.closest('.titlehero') && v.live() ? v : null; };
   const go = (v) => { cineEnter(v.f.closest('.titlehero'), v, { title: ((h1) => (h1 && (h1.textContent || (h1.querySelector('img') || {}).alt)) || '')(document.querySelector('.titlebody h1')), loud: true, quiet: true, held: true }); };
@@ -1650,7 +2230,7 @@ async function viewSearch(q) {
   const main = shell(spinner());
   const { items } = await api('/api/search?q=' + encodeURIComponent(q));
   if (seq !== SEARCHSEQ) return;   // a newer search has started; drop this late answer
-  main.replaceChildren(h('div', { class: 'pad' }, h('h1', { class: 'pagetitle' }, `Results for "${q}"`),
+  put(main, h('div', { class: 'pad' }, h('h1', { class: 'pagetitle' }, `Results for "${q}"`),
     items.length ? byType(items) : empty('Nothing found', 'Try another spelling.')));
 }
 
@@ -1659,7 +2239,7 @@ async function viewTitle(type, id) {
   const main = shell(spinner());
   let t, x;
   try { [t, x] = await Promise.all([api(`/api/title/${type}/${id}`), api(`/api/title/${type}/${id}/extra`)]); }
-  catch (ex) { return main.replaceChildren(empty('Title not found', ex.message)); }
+  catch (ex) { return put(main, empty('Title not found', ex.message)); }
   const it = { type: t.type, id: t.id, title: t.title };
   const facts = [t.year, t.type === 'tv' ? (t.seasons ? `${t.seasons} season${t.seasons > 1 ? 's' : ''}` : 'Series') : (t.runtime ? `${Math.floor(t.runtime / 60)}h ${t.runtime % 60}m` : 'Movie'),
     langName(t.lang), x.audio_note || null, x.status && t.type === 'tv' ? x.status : null, x.networks?.join(', ')].filter(Boolean);
@@ -1784,7 +2364,7 @@ async function viewTitle(type, id) {
     const groups = {};
     whole.forEach((pl) => { const k = monthYear(pl.ts); groups[k] = (groups[k] || 0) + 1; });
     const epLine = eps.length ? h('p', { class: 'hint' }, `${eps.length} episode play${eps.length === 1 ? '' : 's'} logged from Remux.`) : null;
-    watchBox.replaceChildren(...[
+    put(watchBox, ...[
       h('div', { class: 'counter' }, h('span', { class: 'q' }, t.type === 'tv' ? 'How many times have you watched it all the way through?' : 'How many times have you watched this?'),
         h('div', { class: 'stepper' }, minus, num, plus, unit, saved)),
       when,
@@ -1814,7 +2394,7 @@ async function viewTitle(type, id) {
     const episode = h('select', {});
     const fill = () => { const s = x.season_list.find((v) => String(v.n) === season.value) || x.season_list[0];
       if (String(s.n) !== season.value) season.value = s.n;
-      episode.replaceChildren(...Array.from({ length: s.episodes }, (_, i) => h('option', { value: i + 1 }, `Episode ${i + 1}`))); };
+      put(episode, ...Array.from({ length: s.episodes }, (_, i) => h('option', { value: i + 1 }, `Episode ${i + 1}`))); };
     const paintUp = (next) => { status.textContent = cur ? `You are up to S${cur.season} E${cur.episode}` + (next ? `. Play starts at S${next.season} E${next.episode}.` : next === null ? '. That is the last episode.' : '')
       : 'Not set'; clear.hidden = !cur;
       if (bPart) { bPart.textContent = cur ? `Up to S${cur.season} E${cur.episode}` : 'Partly watched'; bPart.className = cur ? 'on' : ''; } };
@@ -1927,7 +2507,7 @@ async function openInMoonfin(t, btn) {
   btn.disabled = false; btn.textContent = 'Open in Moonfin';
 }
 async function showDevices(t, panel) {
-  panel.replaceChildren(spinner());
+  put(panel, spinner());
   // Connected TVs come first: they can be woken and started from here even when nothing is open on them.
   let tvs = null;
   try { tvs = (await api('/api/tv')).tvs; } catch { /* the open devices below still work */ }
@@ -1940,16 +2520,16 @@ async function showDevices(t, panel) {
   const panelBody = h('div', {});
   put(panel, tvBlock, panelBody);
   panel = panelBody;
-  panel.replaceChildren(spinner());
+  put(panel, spinner());
   try {
     // A connected TV's app is also an open device in Remux: it is already listed above, so not again here.
     const shown = new Set(on.flatMap((tv) => [...(tv.own || []), ...(tv.others || []).map((o) => o.session)]));
     const devices = (await api('/api/devices')).devices.filter((d) => !shown.has(d.id));
-    if (!devices.length && on.length) return panel.replaceChildren();
-    if (!devices.length) return panel.replaceChildren(h('p', { class: 'hint' },
+    if (!devices.length && on.length) return put(panel, );
+    if (!devices.length) return put(panel, h('p', { class: 'hint' },
       'No controllable devices found. Open your player app (Moonfin or the web player) on the device, sign in, then try again.'),
       h('button', { onclick: () => showDevices(t, panel.parentNode) }, 'Refresh devices'));
-    panel.replaceChildren(h('div', { class: 'devices' }, devices.map((d) => {
+    put(panel, h('div', { class: 'devices' }, devices.map((d) => {
       const send = (b, state, fromStart) => async () => {
         b.disabled = true; state.textContent = 'Starting…';
         try {
@@ -1968,7 +2548,7 @@ async function showDevices(t, panel) {
       b0.onclick = send(b0, state0, true);
       return [b, b0];
     })));
-  } catch (ex) { panel.replaceChildren(h('p', { class: 'hint' }, ex.message)); }
+  } catch (ex) { put(panel, h('p', { class: 'hint' }, ex.message)); }
 }
 
 // ------------------------------------------------------------------ discover
@@ -2047,7 +2627,7 @@ const seenOpts = (it) => (it.seen ? { note: withSeen(it, null) } : {});
 async function viewDiscover(mode = 'mood') {
   const results = h('div', {});
   const tabs = pageTabs('#/discover/', [['mood', 'By mood'], ['filter', 'By filters']], mode);
-  const show = (items, note) => results.replaceChildren(note || '', items.length ? gridEl(items, seenOpts)
+  const show = (items, note) => put(results, note || '', items.length ? gridEl(items, seenOpts)
     : empty('Nothing matched', 'Try loosening it a little.'));
   let form, rewatch = myRewatch();
   if (mode === 'mood') {
@@ -2067,12 +2647,12 @@ async function viewDiscover(mode = 'mood') {
         langs: Object.keys(pick.langs).filter((l) => pick.langs[l]) };
       for (const [, key, opts] of GROUPS) Object.assign(f, opts[pick[key]][1]);
       if (pick.type) Object.assign(f, GROUPS[0][2][pick.type][1]);   // an explicit movie/series choice wins over a length default
-      results.replaceChildren(spinner());
+      put(results, spinner());
       try {
         const r = await api('/api/moodpick', f);
         if (mine !== seq) return;
         show(r.items, moodNote(r, moods.names()));
-      } catch (ex) { if (mine === seq) results.replaceChildren(empty('Could not load picks', ex.message)); }
+      } catch (ex) { if (mine === seq) put(results, empty('Could not load picks', ex.message)); }
     }, 250); };
     const single = (key, opts) => h('div', { class: 'chips small' }, opts.map(([label], i) => {
       const b = h('button', { type: 'button', class: 'chip', onclick: () => {
@@ -2101,8 +2681,8 @@ async function viewDiscover(mode = 'mood') {
       e.preventDefault(); ran = true;
       const body = { ...f, genres: Object.keys(f.genres).filter((g) => f.genres[g]), langs: Object.keys(f.langs).filter((l) => f.langs[l]) };
       if (body.match === 'all' && body.genres.length > 3) return toast('Almost nothing is more than 3 genres at once. Choose up to 3, or match "any of these".', 6000);
-      results.replaceChildren(spinner());
-      try { show((await api('/api/filter', body)).items); } catch (ex) { results.replaceChildren(empty('Could not filter', ex.message)); }
+      put(results, spinner());
+      try { show((await api('/api/filter', body)).items); } catch (ex) { put(results, empty('Could not filter', ex.message)); }
     } },
       h('div', { class: 'fieldrow' }, field('Type', sel('type', [['', 'All types'], ['movie', 'Movies'], ['tv', 'Series']])),
         field('Sort by', sel('sort', [['for_you', 'Best for me'], ['popular', 'Most popular'], ['rating', 'Highest rated'], ['newest', 'Newest']])),
@@ -2223,49 +2803,39 @@ async function viewReleases(win) {
 }
 
 // ------------------------------------------------------------------ catalogs
-async function viewCatalogs(kind, id, skip = []) {
-  const main = shell(spinner());
+// Catalogs. With nothing chosen: every library, universe and list as tiles filling the page, in the order the list at
+// the side uses. With one chosen: that list at the side and the catalog beside it. Going from one catalog to another
+// keeps the side list exactly where it is (its scroll too); only the mark of the chosen one moves and the right side
+// changes, piece by piece.
+async function viewCatalogs(kind, id) {
+  const cur = location.hash, prev = TRAIL.last;
+  const side0 = kind && $app.querySelector(':scope > main .catalogs > aside.side');
+  const inPlace = !!side0 && !!prev && prev !== cur && /^#\/catalogs\/[^/]+\/./.test(prev);
+  let main, gone = null;
+  if (inPlace) { trailStep(cur); TRAIL.last = cur; main = $app.querySelector(':scope > main');
+    // The side list stays still and only its mark glides to the new choice; the old catalog's posters fade out where
+    // they are, and the new ones fade in with a small rise once they have gone.
+    const kindId = cur.split('/').slice(2, 4);
+    api(`/api/catalogs/${kindId[0]}/${kindId[1]}?page=0`).catch(() => {});      // asked for while the old fades
+    const right0 = main.querySelector('.catmain'), was = side0.querySelector('a.on'), now = side0.querySelector(`a[href="${CSS.escape(cur)}"]`);
+    if (!MOTION.calm && !document.hidden) {
+      if (was && now && was !== now) {
+        const pill = h('i', { class: 'sidepill', 'aria-hidden': 'true' }), y0 = was.offsetTop, y1 = now.offsetTop;
+        Object.assign(pill.style, { left: now.offsetLeft + 'px', top: y1 + 'px', width: now.offsetWidth + 'px', height: now.offsetHeight + 'px' });
+        side0.classList.add('gliding'); side0.prepend(pill);
+        pill.animate([{ transform: `translateY(${y0 - y1}px)` }, { transform: 'none' }], { duration: 400, easing: EZ.spring }).finished.then(() => { pill.remove(); side0.classList.remove('gliding'); }, () => {});
+      }
+      if (right0) gone = right0.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 190, easing: 'linear', fill: 'forwards' });
+    }
+  }
+  else main = shell(spinner());
   let c;
   let uni = { items: [] };
-  try { [c, uni] = await Promise.all([api('/api/catalogs'), api('/api/universes')]); } catch (ex) { return main.replaceChildren(empty('Could not load catalogs', ex.message)); }
-  // Open on the first library that has something to show; an empty one only when there is nothing else.
-  // (`skip` holds libraries already found empty when the server does not flag them.)
-  const auto = !kind;
-  const firstLib = c.remux.find((v) => !v.empty && !skip.includes(v.id));
-  if (!kind && firstLib) { kind = 'remux'; id = firstLib.id; }
-  if (!kind && c.lists.length) { kind = 'list'; id = String(c.lists[0].id); }
-  if (!kind && c.remux.length) { kind = 'remux'; id = c.remux[0].id; }
-  const grid = h('div', { class: 'grid' });
-  const more = h('button', { hidden: true }, 'Load more');
-  const head = h('h2', { class: 'section' });
-  const cur = kind === 'remux' ? c.remux.find((v) => v.id === id) : c.lists.find((l) => String(l.id) === id);
-  let page = 0;
-  const load = async () => {
-    more.disabled = true;
-    try {
-      const r = await api(`/api/catalogs/${kind}/${id}?page=${page}`);
-      // Opened without a choice and this library turned out empty: move on to the next one.
-      if (auto && kind === 'remux' && !page && !r.items.length && c.remux.some((v) => !v.empty && ![...skip, id].includes(v.id))) {
-        if (location.hash.startsWith('#/catalogs') && grid.isConnected) viewCatalogs(undefined, undefined, [...skip, id]);
-        return;
-      }
-      grid.querySelector('.spinner')?.remove();
-      grid.append(...r.items.map((it) => card(it)));
-      head.textContent = r.items.length || page ? `${cur.name} (${r.total})` : cur.name;
-      if (!r.items.length && !page) grid.append(kind === 'remux'
-        ? empty('Nothing in this library can be shown here', 'SwiftRecs lists only the movies and series in a library that it can match to TMDB, and nothing in this one could be matched.')
-        : empty('Nothing in this list can be shown here', 'The list has no movies or series that could be matched to TMDB.'));
-      more.hidden = !r.more; more.disabled = false; page++;
-    } catch (ex) { grid.replaceChildren(empty('Could not load this catalog', ex.message)); }
-  };
-  more.onclick = load;
-  const link = (k, v, label, cls = '') => { const on = k === kind && String(v) === String(id);
-    return h('a', { href: `#/catalogs/${k}/${v}`, class: (on ? 'on ' : '') + cls, 'aria-current': on ? 'page' : null }, label); };
-  // Phones show the universes as one scrolling row, with a button to see them all at once.
-  const uniList = h('div', { class: 'unilist' }, uni.items.map((u) => h('a', { class: 'unilink', href: `#/franchise/universe/${u.id}` }, glyph('universe', u.id, 'tiny'), u.name)));
-  const uniAll = uni.items.length > 4 ? h('button', { type: 'button', class: 'ghost showall', 'aria-expanded': 'false', onclick: () => {
-    const open = uniList.classList.toggle('open'); uniAll.setAttribute('aria-expanded', String(open)); uniAll.textContent = open ? 'Show fewer' : `Show all ${uni.items.length}`; } },
-  `Show all ${uni.items.length}`) : null;
+  try { [c, uni] = await Promise.all([api('/api/catalogs'), api('/api/universes')]); } catch (ex) { return put(main, empty('Could not load catalogs', ex.message)); }
+  if (location.hash !== cur) return;          // another catalog was chosen meanwhile
+  const removeBtn = (l) => h('button', { class: 'ghost', title: 'Remove list', onclick: async (e) => { e.preventDefault(); e.stopPropagation();
+    if (!await confirmBox(`Remove "${l.name}"?`, 'The list is removed from your catalogs. You can add it again with its address.', 'Remove list')) return;
+    await api('/api/catalogs/lists/remove', { id: l.id }); location.hash = '#/catalogs'; route(true); } }, icon(IC.x));
   const url = h('input', { type: 'text', placeholder: 'https://mdblist.com/lists/user/list-name' });
   const add = h('form', { class: 'addlist', onsubmit: async (e) => {
     e.preventDefault();
@@ -2276,30 +2846,88 @@ async function viewCatalogs(kind, id, skip = []) {
     catch (ex) { toast(ex.message, 5000); }
     finally { send.disabled = false; }
   } }, url, h('button', { type: 'submit' }, 'Add list'));
-  main.replaceChildren(h('div', { class: 'catalogs pad' },
-    h('aside', { class: 'side' }, h('h3', {}, 'Remux libraries'),
-      c.remux.length ? c.remux.map((v) => link('remux', v.id, v.name, v.empty ? 'emptylib' : '')) : h('p', { class: 'hint' }, 'No libraries visible to your account.'),
-      h('div', { class: 'sidehead' }, h('h3', {}, 'Universes'), uniAll), uniList,
-      h('h3', {}, 'My lists'), c.lists.map((l) => h('div', { class: 'listlink' }, link('list', l.id, l.name),
-        h('button', { class: 'ghost', title: 'Remove list', onclick: async () => { if (!await confirmBox(`Remove "${l.name}"?`, 'The list is removed from your catalogs. You can add it again with its address.', 'Remove list')) return;
-          await api('/api/catalogs/lists/remove', { id: l.id }); location.hash = '#/catalogs'; route(true); } }, icon(IC.x)))),
-      h('p', { class: 'hint' }, 'Add any public MDBList list. Only you see your lists.'), add),
-    h('div', { class: 'catmain' }, cur ? [head, grid, h('div', { class: 'centerline' }, more)] : empty('Pick a catalog', 'Choose a library on the left or add a list.'))));
-  if (cur) { grid.append(spinner()); load(); }
+  const showAll = (list, n) => { if (uni.items.length <= n) return null;
+    const b = h('button', { type: 'button', class: 'ghost showall', 'aria-expanded': 'false', onclick: () => {
+      const open = list.classList.toggle('open'); b.setAttribute('aria-expanded', String(open)); b.textContent = open ? 'Show fewer' : `Show all ${uni.items.length}`; } }, `Show all ${uni.items.length}`);
+    return b; };
+  if (!kind) {                                   // the overview: tiles
+    const tile = (href, label, cls = '', lead = null) => h('a', { class: 'linkcard ' + cls, href }, h('span', { class: 'tilename' }, lead, h('b', {}, label)), icon('M9 5l7 7-7 7'));
+    const uniGrid = h('div', { class: 'catgrid unigrid' }, uni.items.map((u) => tile(`#/franchise/universe/${u.id}`, u.name, '', glyph('universe', u.id, 'tiny'))));
+    put(main, h('div', { class: 'catover pad' },
+      h('h2', { class: 'section' }, 'Remux libraries'),
+      c.remux.length ? h('div', { class: 'catgrid' }, c.remux.map((v) => tile(`#/catalogs/remux/${v.id}`, v.name, v.empty ? 'emptylib' : ''))) : h('p', { class: 'hint' }, 'No libraries visible to your account.'),
+      h('div', { class: 'sidehead' }, h('h2', { class: 'section' }, 'Universes'), showAll(uniGrid, 8)), uniGrid,
+      h('h2', { class: 'section' }, 'My lists'),
+      c.lists.length ? h('div', { class: 'catgrid' }, c.lists.map((l) => h('div', { class: 'linkcard listtile' }, h('a', { href: `#/catalogs/list/${l.id}` }, h('b', {}, l.name)), removeBtn(l)))) : null,
+      h('p', { class: 'hint' }, 'Add any public MDBList list. Only you see your lists.'), add));
+    return;
+  }
+  const grid = h('div', { class: 'grid' });
+  const more = h('button', { hidden: true }, 'Load more');
+  const it0 = kind === 'remux' ? c.remux.find((v) => v.id === id) : c.lists.find((l) => String(l.id) === id);
+  const head = h('h2', { class: 'section' }, it0 ? it0.name : '');      // named at once, so it comes in with the rest
+  let page = 0;
+  const load = async () => {
+    more.disabled = true;
+    try {
+      const r = await api(`/api/catalogs/${kind}/${id}?page=${page}`);
+      if (!grid.isConnected && page) return;
+      grid.querySelector('.spinner')?.remove();
+      grid.append(...r.items.map((it) => card(it)));
+      head.textContent = r.items.length || page ? `${it0.name} (${r.total})` : it0.name;
+      if (!r.items.length && !page) grid.append(kind === 'remux'
+        ? empty('Nothing in this library can be shown here', 'SwiftRecs lists only the movies and series in a library that it can match to TMDB, and nothing in this one could be matched.')
+        : empty('Nothing in this list can be shown here', 'The list has no movies or series that could be matched to TMDB.'));
+      more.hidden = !r.more; more.disabled = false; page++;
+    } catch (ex) { put(grid, empty('Could not load this catalog', ex.message)); }
+  };
+  more.onclick = load;
+  const right = it0 ? [head, grid, h('div', { class: 'centerline' }, more)] : [empty('Pick a catalog', 'Choose a library on the left or add a list.')];
+  if (inPlace) {
+    // The side list stays; the mark moves to the new choice.
+    side0.querySelectorAll('a[href^="#/catalogs/"]').forEach((a) => { const on = a.getAttribute('href') === `#/catalogs/${kind}/${id}`;
+      a.classList.toggle('on', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+    const box = main.querySelector('.catmain');
+    if (gone) await Promise.race([gone.finished.catch(() => {}), new Promise((r) => setTimeout(r, 400))]);
+    if (location.hash !== cur) return;
+    if (!gone) { put(box, ...right); }
+    else {
+      // Shown once the first posters are in (or after a moment, if they are slow), all together.
+      box.style.opacity = '0'; box.replaceChildren(...right); gone.cancel();
+      const q = TRAIL.pending; TRAIL.pending = true;          // the posters coming in are part of this movement, not late content
+      if (it0) { grid.append(spinner()); await Promise.race([load(), new Promise((r) => setTimeout(r, 700))]); }
+      TRAIL.pending = q; box.style.removeProperty('opacity');
+      box.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 400, easing: EZ.out });
+      return;
+    }
+  } else {
+    const link = (k, v, label, cls = '') => { const on = k === kind && String(v) === String(id);
+      return h('a', { href: `#/catalogs/${k}/${v}`, class: (on ? 'on ' : '') + cls, 'aria-current': on ? 'page' : null }, label); };
+    // Phones show the universes as one scrolling row, with a button to see them all at once.
+    const uniList = h('div', { class: 'unilist' }, uni.items.map((u) => h('a', { class: 'unilink', href: `#/franchise/universe/${u.id}` }, glyph('universe', u.id, 'tiny'), u.name)));
+    put(main, h('div', { class: 'catalogs pad' },
+      h('aside', { class: 'side', 'data-from': 'left' }, h('h3', {}, 'Remux libraries'),
+        c.remux.length ? c.remux.map((v) => link('remux', v.id, v.name, v.empty ? 'emptylib' : '')) : h('p', { class: 'hint' }, 'No libraries visible to your account.'),
+        h('div', { class: 'sidehead' }, h('h3', {}, 'Universes'), uni.items.length > 4 ? showAll(uniList, 4) : null), uniList,
+        h('h3', {}, 'My lists'), c.lists.map((l) => h('div', { class: 'listlink' }, link('list', l.id, l.name), removeBtn(l))),
+        h('p', { class: 'hint' }, 'Add any public MDBList list. Only you see your lists.'), add),
+      h('div', { class: 'catmain' }, right)));
+  }
+  if (it0) { grid.append(spinner()); load(); }
 }
 
 // ------------------------------------------------------------------ person (actor / director)
 async function viewPerson(id) {
   const main = shell(spinner());
   let p;
-  try { p = await api('/api/person/' + id); } catch (ex) { return main.replaceChildren(empty('Person not found', ex.message)); }
+  try { p = await api('/api/person/' + id); } catch (ex) { return put(main, empty('Person not found', ex.message)); }
   const state = { sort: 'newest', type: '' };
   const grid = h('div', {});
   const SORTS = { newest: (a, b) => (b.date || '0').localeCompare(a.date || '0'), oldest: (a, b) => (a.date || '9').localeCompare(b.date || '9'),
     popular: (a, b) => b.votes - a.votes, rating: (a, b) => (b.votes >= 50 ? b.vote : 0) - (a.votes >= 50 ? a.vote : 0), foryou: (a, b) => b.score - a.score };
   const paint = () => {
     const list = p.items.filter((i) => !state.type || i.type === state.type).sort(SORTS[state.sort]);
-    grid.replaceChildren(list.length ? gridEl(list, (it) => ({ note: [it.year || 'Date TBA', it.role].filter(Boolean).join(' · '),
+    put(grid, list.length ? gridEl(list, (it) => ({ note: [it.year || 'Date TBA', it.role].filter(Boolean).join(' · '),
       ...(it.seen ? { badge: 'Watched', badgeCls: 'b-seen', quick: false } : {}) })) : empty('Nothing to show'));
   };
   const sort = h('select', { 'aria-label': 'Sort', onchange: () => { state.sort = sort.value; paint(); } },
@@ -2308,7 +2936,7 @@ async function viewPerson(id) {
   const bio = fold(h('p', { class: 'overview bio' }, p.bio || 'No biography available.'), 3);
   const facts = [p.known_for, p.born ? `Born ${day(p.born)}` : null, p.died ? `Died ${day(p.died)}` : null, p.place].filter(Boolean);
   paint();
-  main.replaceChildren(h('div', { class: 'pad personpage' },
+  put(main, h('div', { class: 'pad personpage' },
     h('div', { class: 'personhead' }, p.photo ? h('img', { src: IMG + 'h632' + p.photo, alt: '' }) : h('div', { class: 'nophoto' }, p.name[0]),
       h('div', { class: 'info' }, h('h1', {}, p.name), h('div', { class: 'facts' }, facts.map((f) => h('span', {}, f))), bio,
         null)),
@@ -2319,7 +2947,7 @@ async function viewPerson(id) {
 async function viewFranchise(kind, id, view = 'release', tv = null) {
   const main = shell(spinner());
   let f;
-  try { f = await api(`/api/franchise/${kind}/${id}?tv=${tv == null ? -1 : tv ? 1 : 0}`); tv = f.tv; } catch (ex) { return main.replaceChildren(empty('Franchise not found', ex.message)); }
+  try { f = await api(`/api/franchise/${kind}/${id}?tv=${tv == null ? -1 : tv ? 1 : 0}`); tv = f.tv; } catch (ex) { return put(main, empty('Franchise not found', ex.message)); }
   const groups = view === 'series' && f.series.length ? f.series : f.release;
   let seen = f.seen;
   const count = h('b', {}), fill = h('i', {});
@@ -2336,7 +2964,7 @@ async function viewFranchise(kind, id, view = 'release', tv = null) {
     return el;
   };
   const tvBox = h('input', { type: 'checkbox', checked: tv, onchange: () => viewFranchise(kind, id, view, tvBox.checked) });
-  main.replaceChildren(h('div', { class: 'pad' },
+  put(main, h('div', { class: 'pad' },
     h('div', { class: 'franchisehead' }, glyph(f.kind, f.id, 'big'), h('h1', {}, f.name)),
     h('div', { class: 'progressline' }, count, h('span', { class: 'track' }, fill),
       h('span', { class: 'dim' }, f.upcoming ? `${f.upcoming} more on the way` : '')),
@@ -2364,7 +2992,7 @@ async function viewHistory() {
     put(chips, chip('', `All (${titles.length})`), data.counts.filter((c) => c.source !== 'rewatch').map((c) => chip(c.source, `${c.label} (${c.n})`)),
       chip('#rewatched', `Rewatched (${re.items.length})`));
     if (filter === '#rewatched') {
-      list.replaceChildren(...(re.items.length ? re.items.map((i) => h('a', { class: 'listrow', href: `#/title/${i.type}/${i.id}` },
+      put(list, ...(re.items.length ? re.items.map((i) => h('a', { class: 'listrow', href: `#/title/${i.type}/${i.id}` },
         i.poster ? h('img', { src: IMG + 'w92' + i.poster, alt: '', loading: 'lazy' }) : h('span', { class: 'noimg' }),
         h('span', { class: 'grow' }, h('b', {}, i.title), h('small', {}, i.note || [...new Set(i.dates.map(monthYear))].join('  ·  '))),
         h('span', { class: 'tag' }, i.count ? `Watched ${i.count} times` : 'Series'), h('time', {}, monthYear(i.last))))
@@ -2372,15 +3000,15 @@ async function viewHistory() {
       return;
     }
     const rows = titles.filter((i) => !filter || i.entries.some((e) => e.source === filter));
-    list.replaceChildren(...rows.map((i) => h('a', { class: 'listrow', href: `#/title/${i.type}/${i.id}` },
+    put(list, ...rows.map((i) => h('a', { class: 'listrow', href: `#/title/${i.type}/${i.id}` },
       i.poster ? h('img', { src: IMG + 'w92' + i.poster, alt: '', loading: 'lazy' }) : h('span', { class: 'noimg' }),
       h('span', { class: 'grow' }, h('b', {}, i.title), h('small', {}, [i.year, i.type === 'tv' ? 'Series' : 'Movie', langName(i.lang)].filter(Boolean).join(' · '))),
       h('span', { class: 'tags' }, i.entries.filter((e) => !filter || e.source === filter || i.entries.length <= 3).slice(0, 3).map((e) =>
         h('span', { class: 'tag ' + (e.weight < 0 ? 'neg' : '') }, e.label + (e.detail ? ` · ${e.detail}` : '')))), h('time', {}, day(i.ts)))));
-    if (!rows.length) list.replaceChildren(empty('Nothing here yet'));
+    if (!rows.length) put(list, empty('Nothing here yet'));
   };
   paint();
-  main.replaceChildren(h('div', { class: 'pad' }, h('h1', { class: 'pagetitle' }, 'History'),
+  put(main, h('div', { class: 'pad' }, h('h1', { class: 'pagetitle' }, 'History'),
     h('p', { class: 'dim' }, `Everything SwiftRecs knows about what you have watched and rated. ` +
       (data.synced_at ? `Last read from Remux on ${dayTime(data.synced_at)}.` : 'Not read from Remux yet.') +
       (data.unmatched ? ` ${data.unmatched} entries could not be matched to a title.` : '')), chips, list));
@@ -2397,7 +3025,7 @@ async function viewTaste() {
   const genres = p.profile.genres || [];
   const liked = genres.filter((g) => g.score > 0).slice(0, 12), skipped = genres.filter((g) => g.score < 0);
   const loved = p.titles.filter((t) => t.weight >= 0.8), likedOnes = p.titles.filter((t) => t.weight >= 0.5 && t.weight < 0.8 && ['onboard', 'thumb'].includes(t.source)), no = p.titles.filter((t) => t.weight < 0);
-  main.replaceChildren(h('div', { class: 'pad' },
+  put(main, h('div', { class: 'pad' },
     h('h1', { class: 'pagetitle' }, `${ME.name}'s taste`),
     h('p', { class: 'dim' }, `${p.profile.liked || 0} liked and ${p.profile.disliked || 0} disliked titles shape your picks.` +
       (ME.dub?.langs?.length ? ` You also watch titles dubbed into ${ME.dub.langs.map(langName).join(' and ')}.` : '')),
@@ -2419,7 +3047,7 @@ async function viewWatchlist() {
   const main = shell(spinner());
   const { items } = await api('/api/watchlist');
   const count = h('p', { class: 'dim' }, items.length ? `${items.length} title${items.length === 1 ? '' : 's'} saved for later. Titles you added here leave the list when you mark them watched or not for you; titles from your Remux watchlist stay until you remove them in Remux.` : '');
-  main.replaceChildren(h('div', { class: 'pad' }, h('h1', { class: 'pagetitle' }, 'Watchlist'), count,
+  put(main, h('div', { class: 'pad' }, h('h1', { class: 'pagetitle' }, 'Watchlist'), count,
     items.length ? byType(items, (it) => ({ wanted: true, locked: it.from === 'Remux', note: [it.year, it.from === 'Remux' ? 'from Remux' : `added ${monthYear(it.added)}`, it.state].filter(Boolean).join(' · ') }))
       : empty('Your watchlist is empty', 'Use the bookmark on any poster, or "Add to watchlist" on a title page.')));
 }
@@ -2450,8 +3078,8 @@ function askInline(box, text, okLabel, run) {
   const before = [...box.childNodes];
   const ok = h('button', { type: 'button', class: 'primary', onclick: async () => {
     ok.disabled = true; try { await run(); } catch (ex) { toast(ex.message, 5000); ok.disabled = false; } } }, okLabel);
-  const cancel = h('button', { type: 'button', class: 'ghost', onclick: () => { box.replaceChildren(...before); box.querySelector('button')?.focus(); } }, 'Cancel');
-  box.replaceChildren(h('div', { class: 'askline', role: 'group' }, h('span', {}, text), ok, cancel));
+  const cancel = h('button', { type: 'button', class: 'ghost', onclick: () => { put(box, ...before); box.querySelector('button')?.focus(); } }, 'Cancel');
+  put(box, h('div', { class: 'askline', role: 'group' }, h('span', {}, text), ok, cancel));
   cancel.focus();
 }
 // How well a title suits each person watching: one small initial per person, tinted by how much they would like it.
@@ -2459,7 +3087,7 @@ function askInline(box, text, okLabel, run) {
 const FIT_WORD = { love: 'Loves it', like: 'Likes it', ok: 'Fine with it', no: 'Not for them' };
 const fitLevel = (f) => (FIT_WORD[f.level] ? f.level : 'ok');
 let FITPOP = null;
-const closeFitPop = () => { const p = FITPOP; if (!p) return null; FITPOP = null; p.pop.remove(); p.btn.setAttribute('aria-expanded', 'false'); return p.btn; };
+const closeFitPop = () => { const p = FITPOP; if (!p) return null; FITPOP = null; fadeRemove(p.pop); p.btn.setAttribute('aria-expanded', 'false'); return p.btn; };
 function fitPop(btn, it, fits, acts) {
   if (closeFitPop() === btn) return;
   const reasons = Array.isArray(it.reasons) ? it.reasons.filter(Boolean).slice(0, 3) : [];
@@ -2477,7 +3105,7 @@ function fitPop(btn, it, fits, acts) {
   let top = r.bottom + 6;
   if (top + pop.offsetHeight > innerHeight - 8) top = Math.max(8, r.top - pop.offsetHeight - 6);
   pop.style.left = Math.max(8, Math.min(r.left, innerWidth - pop.offsetWidth - 8)) + 'px'; pop.style.top = top + 'px';
-  btn.setAttribute('aria-expanded', 'true'); FITPOP = { pop, btn };
+  btn.setAttribute('aria-expanded', 'true'); FITPOP = { pop, btn }; popIn(pop, top < r.top ? 'bottom left' : 'top left');
   pop.focus({ preventScroll: true });
 }
 document.addEventListener('click', (e) => { if (FITPOP && !FITPOP.pop.contains(e.target) && !FITPOP.btn.contains(e.target)) closeFitPop(); });
@@ -2624,7 +3252,7 @@ async function viewGroup(id) {
   const title = h('h1', { class: 'pagetitle' }, party.name);
   const manage = h('div', { class: 'partymanage', id: 'party-manage', hidden: true });
   const manageBtn = h('button', { type: 'button', class: 'ghost disclose', 'aria-expanded': 'false', 'aria-controls': 'party-manage', onclick: () => {
-    manage.hidden = !manage.hidden; manageBtn.setAttribute('aria-expanded', String(!manage.hidden)); if (!manage.hidden) { paintManage(); unfold(manage); } } }, 'Manage', icon(IC.chevron));
+    const open = manage.hidden; manageBtn.setAttribute('aria-expanded', String(open)); if (open) { manage.hidden = false; paintManage(); unfold(manage); } else foldAway(manage); } }, 'Manage', icon(IC.chevron));
 
   // The lobby: one place per seat. A person's seat says whether they are watching tonight; an empty one is for inviting someone.
   const seats = h('div', { class: 'seats', role: 'list', 'aria-label': 'Seats' });
@@ -2748,7 +3376,7 @@ async function viewGroup(id) {
   const moodLive = !!(party.mood && typeof party.mood === 'object');
   const moodBox = h('div', { class: 'partymood', id: 'party-moods', hidden: true });
   const moodBtn = h('button', { type: 'button', class: 'ghost disclose', 'aria-expanded': 'false', 'aria-controls': 'party-moods', onclick: () => {
-    moodBox.hidden = !moodBox.hidden; moodBtn.setAttribute('aria-expanded', String(!moodBox.hidden)); unfold(moodBox); } });
+    moodBtn.setAttribute('aria-expanded', String(moodBox.hidden)); foldTo(moodBox, moodBox.hidden); } });
   const meOf = () => party.members.find((m) => m.me) || {};
   const moodMode = () => (party.mood && party.mood.mode === 'each' ? 'each' : 'host');
   const moodsOf = (mid) => { const e = ((party.mood && party.mood.moods) || []).find((x) => x && x.id === mid); return e && Array.isArray(e.moods) ? e.moods : []; };
@@ -2865,7 +3493,7 @@ async function viewGroup(id) {
   // On Your say: the same picker, so a guest can set their mood without opening Picks; in host mode only the line about the host.
   const sayMoodBox = moodLive ? h('div', { class: 'partymood', id: 'party-saymood', hidden: true }) : null;
   const sayMoodBtn = moodLive ? h('button', { type: 'button', class: 'ghost disclose', 'aria-expanded': 'false', 'aria-controls': 'party-saymood', onclick: () => {
-    sayMoodBox.hidden = !sayMoodBox.hidden; sayMoodBtn.setAttribute('aria-expanded', String(!sayMoodBox.hidden)); unfold(sayMoodBox); } }) : null;
+    sayMoodBtn.setAttribute('aria-expanded', String(sayMoodBox.hidden)); foldTo(sayMoodBox, sayMoodBox.hidden); } }) : null;
   const sayMoodRO = moodLive ? h('div', {}) : null;
   const sayMood = moodLive ? h('div', { class: 'partymoods partysaymood' }, sayMoodRO, sayMoodBtn, sayMoodBox) : null;
   if (moodLive) panels.push({ where: 'say', box: sayMoodBox, picker: null });
@@ -2885,7 +3513,7 @@ async function viewGroup(id) {
     const opener = closeFitPop();
     if (v !== 'pass') { opener?.focus({ preventScroll: true }); return toast(`You'd watch "${it.title}". This party's picks will take it into account.`, 5000); }
     const parent = c.parentNode, before = c.nextElementSibling, next = before || c.previousElementSibling;
-    c.remove();   // gone from this party's picks; the rest close up around it
+    dropTile(c);   // gone from this party's picks; the rest close up around it
     (next && (next.querySelector('.fits') || next.querySelector('.art')))?.focus({ preventScroll: true });
     loadVetoes();
     toast(`"${it.title}" removed from this party's picks`, 7000, ['Undo', async () => {
@@ -2897,7 +3525,7 @@ async function viewGroup(id) {
   // Removed from this party: every title someone said "Not for this party" to, and by whom. Only the person who removed one can put it back.
   const vetoBox = h('div', { class: 'partyvetoes', id: 'party-vetoes', hidden: true });
   const vetoBtn = h('button', { type: 'button', class: 'ghost disclose', 'aria-expanded': 'false', 'aria-controls': 'party-vetoes', onclick: () => {
-    vetoBox.hidden = !vetoBox.hidden; vetoBtn.setAttribute('aria-expanded', String(!vetoBox.hidden)); unfold(vetoBox); } }, 'Removed from this party', icon(IC.chevron));
+    vetoBtn.setAttribute('aria-expanded', String(vetoBox.hidden)); foldTo(vetoBox, vetoBox.hidden); } }, 'Removed from this party', icon(IC.chevron));
   let tseq = 0;
   const loadVetoes = async () => {
     const mine = ++tseq;
@@ -2988,7 +3616,7 @@ async function viewGroup(id) {
     const used = (Array.isArray(r.moods_used) ? r.moods_used : []).filter((u) => u && Array.isArray(u.moods) && u.moods.length);
     let grid = null;
     if (items.length) {
-      grid = withFits(gridEl(items, (it) => ({ ...groupOpts(it), note: withSeen(it, it.mood_line || it.works_line || it.tag || null) })), st.present, pickActs);
+      grid = withFits(gridEl(items, (it) => ({ ...groupOpts(it), note: withSeen(it, it.mood_line || it.works_line || it.tag || null) }), true), st.present, pickActs);
       grid.querySelectorAll('.card').forEach((c) => { const it = c._it;
         if (it.mood_line && it.works_line) c.querySelector('.sub')?.after(h('div', { class: 'sub partyworksub' }, it.works_line)); });
     }
@@ -3031,7 +3659,7 @@ async function viewGroup(id) {
         const r = await api(path + '/moodpick', { moods: moods.keys(), sort: 'for_you', langs: [], present, rewatch: st.rewatch, ...typeQ });
         if (mine !== seq || !body.isConnected) return;
         if (r.members) paintThin(r.members);
-        return show(h('div', { class: 'pad' }, moodNote(r, moods.names()), r.items.length ? withFits(gridEl(r.items, groupOpts), st.present, pickActs)
+        return show(h('div', { class: 'pad' }, moodNote(r, moods.names()), r.items.length ? withFits(gridEl(r.items, groupOpts, true), st.present, pickActs)
           : empty('Nothing matched', 'Try removing a mood, or allow rewatches.')));
       }
       const r = await api(`${path}/recs?` + new URLSearchParams({ present: present.join(','), type: st.type, rewatch: st.rewatch }));
@@ -3039,7 +3667,7 @@ async function viewGroup(id) {
       paintThin(r.members);
       const rows = (r.rows || []).filter((row) => row && Array.isArray(row.items) && row.items.length);
       show(r.hero ? heroEl(r.hero) : null,
-        rows.map((row) => withFits(rowEl({ ...row, subtitle: row.why || row.subtitle }, groupOpts), st.present, pickActs)),
+        rows.map((row) => withFits(rowEl({ ...row, subtitle: row.why || row.subtitle }, groupOpts, true), st.present, pickActs)),
         rows.length || r.hero ? null : h('div', { class: 'pad' }, empty('Nothing to suggest yet', 'Try allowing rewatches, or a different mix of people.')));
     } catch (ex) {
       if (mine !== seq || !body.isConnected) return;
@@ -3053,7 +3681,7 @@ async function viewGroup(id) {
   const votesBox = h('div', { class: 'partyvotes', id: 'party-votes', hidden: true });
   let voteCount = (party.members.find((m) => m.me) || {}).votes;
   const votesBtn = h('button', { type: 'button', class: 'ghost disclose', 'aria-expanded': 'false', 'aria-controls': 'party-votes', onclick: () => {
-    votesBox.hidden = !votesBox.hidden; votesBtn.setAttribute('aria-expanded', String(!votesBox.hidden)); if (!votesBox.hidden) { loadVotes(); unfold(votesBox); } } });
+    const open = votesBox.hidden; votesBtn.setAttribute('aria-expanded', String(open)); if (open) { votesBox.hidden = false; loadVotes(); unfold(votesBox); } else foldAway(votesBox); } });
   const paintCount = () => put(votesBtn, typeof voteCount === 'number' ? `Your votes (${voteCount})` : 'Your votes', icon(IC.chevron));
   const setCount = (n) => {
     if (typeof n !== 'number' || n < 0) return;
@@ -3084,7 +3712,7 @@ async function viewGroup(id) {
   const paintBallot = (items, focus) => {
     if (!items.length) return put(ballot, party.members.length < 2 ? empty('Nothing to vote on yet', 'Titles appear here once someone else joins the party.')
       : empty('You are all caught up', 'There is nothing new from the others right now. Check back after they have rated a few more.'));
-    const grid = withFits(gridEl(items, (it) => ({ ...groupOpts(it), quick: false })), st.present);
+    const grid = withFits(gridEl(items, (it) => ({ ...groupOpts(it), quick: false }), true), st.present);
     grid.classList.add('ballot');
     grid.querySelectorAll('.card').forEach((c) => c.append(ballotActs(c)));
     put(ballot, grid);
@@ -3099,7 +3727,7 @@ async function viewGroup(id) {
       said(r, 1);
       const hadFocus = c.contains(document.activeElement);
       const parent = c.parentNode, before = c.nextElementSibling, next = before || c.previousElementSibling;
-      c.remove();   // the rest close up around it; nothing above moves
+      dropTile(c);   // the rest close up around it; nothing above moves
       if (next) { if (hadFocus) next.querySelector('.ballotacts button')?.focus({ preventScroll: true }); } else loadBallot(hadFocus);
       if (!votesBox.hidden) loadVotes();
       if (v === 'pass') loadVetoes();
@@ -3137,7 +3765,7 @@ async function viewGroup(id) {
       cur = v;
       if (v === null) {
         const next = row.nextElementSibling || row.previousElementSibling;
-        row.remove();
+        dropTile(row);
         if (next) next.querySelector('.rowactions button')?.focus({ preventScroll: true });
         else { put(votesBox, h('p', { class: 'hint' }, 'You have not voted on anything yet.')); votesBtn.focus(); }
         sayStale = true;   // the title can come back to vote on
@@ -3178,9 +3806,10 @@ async function viewGroup(id) {
   const showTab = (key, focus) => {
     const was = TABS.findIndex(([k]) => k === st.tab), now = TABS.findIndex(([k]) => k === key);
     st.tab = key;
+    const leaving = was >= 0 && was !== now ? ghostCopy(TABS[was][2]) : null;   // a picture of the old panel, to slide away
     TABS.forEach(([k, , panel], i) => { const t = tabs.children[i], on = k === key;
       t.classList.toggle('on', on); t.setAttribute('aria-selected', String(on)); t.tabIndex = on ? 0 : -1; panel.hidden = !on; });
-    if (was >= 0 && was !== now) panelIn(TABS[now][2], now > was ? 1 : -1);   // in from the side its tab is on
+    if (was >= 0 && was !== now) panelIn(TABS[now][2], now > was ? 1 : -1, leaving);   // in from the side its tab is on
     if (focus) tabs.children[TABS.findIndex(([k]) => k === key)].focus();
     if (key === 'picks' && picksStale) load();
     if (key === 'say' && sayStale) loadBallot();
@@ -3388,7 +4017,7 @@ async function viewImport(onboarding = false, preloaded = null) {
     `${g.label} (${g.items.length})`, g.items.length ? h('small', {}, `${g.rated} rated`) : null); pressed(b, g.id === tab); return b; }));
   const paintGrid = () => {
     const g = d.groups.find((x) => x.id === tab);
-    grid.replaceChildren(g.items.length ? h('div', { class: 'grid' }, g.items.map((it) => rateCard(it, (was, now) => {
+    put(grid, g.items.length ? h('div', { class: 'grid' }, g.items.map((it) => rateCard(it, (was, now) => {
       it.mine = now; if (!was && now) g.rated++; if (was && !now) g.rated--; paintTabs(); }, it.mine, [WHERE[g.id], it.detail].filter(Boolean).join(' · '))))
       : empty(`Nothing imported as ${g.label.toLowerCase()}`, g.id === 'favorites' && !d.prefs.fav_import ? 'Importing favourites is switched off above.' : 'Titles appear here after the next history read.'));
   };
@@ -3402,11 +4031,11 @@ async function viewImport(onboarding = false, preloaded = null) {
   const nfArea = h('div', {});
   const nfFile = h('input', { type: 'file', accept: '.csv,text/csv', class: 'filepick' });
   const nfPreview = async (text, profile = '') => {
-    nfArea.replaceChildren(spinner(), h('p', { class: 'hint', style: 'text-align:center' }, 'Reading the file and matching titles. A long history can take a minute.'));
+    put(nfArea, spinner(), h('p', { class: 'hint', style: 'text-align:center' }, 'Reading the file and matching titles. A long history can take a minute.'));
     let r;
     try { r = await api('/api/import/netflix/preview', { csv: text, profile }); }
-    catch (ex) { return nfArea.replaceChildren(h('p', { class: 'err' }, ex.message)); }
-    if (r.profiles) return nfArea.replaceChildren(h('p', { class: 'dim' }, 'This file covers several Netflix profiles. Which one is yours?'),
+    catch (ex) { return put(nfArea, h('p', { class: 'err' }, ex.message)); }
+    if (r.profiles) return put(nfArea, h('p', { class: 'dim' }, 'This file covers several Netflix profiles. Which one is yours?'),
       h('div', { class: 'chips small' }, r.profiles.map((p) => h('button', { type: 'button', class: 'chip', 'aria-pressed': 'false', onclick: () => nfPreview(text, p) }, p))));
     const rowFor = (it, checked) => { const box = h('input', { type: 'checkbox', checked });
       return Object.assign(h('label', { class: 'listrow pick' }, box, it.poster ? h('img', { src: IMG + 'w92' + it.poster, alt: '', loading: 'lazy' }) : h('span', { class: 'noimg' }),
@@ -3422,7 +4051,7 @@ async function viewImport(onboarding = false, preloaded = null) {
     go.onclick = async () => {
       go.disabled = true; go.textContent = 'Importing…';
       try { const res = await api('/api/import/netflix/save', { items: all.filter((x) => x.box.checked).map(({ it }) => ({ type: it.type, id: it.id, n: it.n, last: it.last, dates: it.dates })) });
-        toast(`Imported ${res.saved} titles from Netflix. Your picks will rebuild.`, 6000); nfFile.value = ''; nfArea.replaceChildren();
+        toast(`Imported ${res.saved} titles from Netflix. Your picks will rebuild.`, 6000); nfFile.value = ''; put(nfArea, );
         d = await api('/api/import'); tab = 'netflix'; draw(); }
       catch (ex) { toast(ex.message, 6000); paintGo(); } };
     const span = r.first && r.latest ? ` between ${monthYear(r.first)} and ${monthYear(r.latest)}` : '';
@@ -3440,7 +4069,7 @@ async function viewImport(onboarding = false, preloaded = null) {
   const bkBox = backupCard(async () => { d = await api('/api/import'); draw(); });
   const draw = () => {
     paintTabs(); paintGrid();
-    main.replaceChildren(h('div', { class: onboarding ? '' : 'pad' },
+    put(main, h('div', { class: onboarding ? '' : 'pad' },
       onboarding ? [h('h1', {}, 'Here is what we found on your server'), wizardSteps(3)] : h('h1', { class: 'pagetitle' }, 'Imported from your server'),
       h('p', { class: 'dim' }, 'These were read from your account. Tap a poster to say how you felt, or leave them as they are. Your own rating always wins over what was imported.'),
       h('section', { class: 'statcard narrow' }, h('header', {}, h('h3', {}, 'Favourites')),
@@ -3492,7 +4121,7 @@ async function viewPreferences() {
     } catch (ex) { toast(ex.message, 5000); dirty(); }
   };
   const section = cardBox;
-  main.replaceChildren(h('div', { class: 'pad prefpage' },
+  put(main, h('div', { class: 'pad prefpage' },
     h('h1', { class: 'pagetitle' }, 'Preferences'),
     ...languageCards(langs, dub, dirty),
     section('Moods and genres', 'What you are usually in the mood for. Pick as many as you like.',
@@ -3598,21 +4227,21 @@ function catalogCard() {
 
 // ------------------------------------------------------------------ profile
 async function viewProfile() {
-  const link = (href, title, text) => h('a', { class: 'linkcard', href }, h('span', {}, h('b', {}, title), h('small', {}, text)), icon('M9 5l7 7-7 7'));
+  // Nothing here repeats the top bar or Home's own tabs. Where the top bar is replaced by the phone's tab bar (which has
+  // no room for My taste, Watchlist and Group watch), those three show here instead (.barless, style.css).
+  const link = (href, title, text, cls = '') => h('a', { class: 'linkcard ' + cls, href }, h('span', {}, h('b', {}, title), h('small', {}, text)), icon('M9 5l7 7-7 7'));
   shell(h('div', { class: 'pad profilepage' },
     h('div', { class: 'profilehead' }, h('span', { class: 'avatar big' }, (ME.name || '?')[0].toUpperCase()),
       h('div', {}, h('h1', {}, ME.name), h('span', { class: 'role' + (ME.is_admin ? ' admin' : '') }, ME.is_admin ? 'Admin' : 'Viewer'),
         h('p', { class: 'dim' }, 'Signed in with your Remux account.'))),
     h('div', { class: 'linkgrid' },
-      link('#/taste', 'My taste', 'What your picks are built from, and the titles you have rated'),
       link('#/preferences', 'Preferences', 'Languages, dubbed content and the moods you chose at the start'),
       link('#/taste/history', 'Rate from my history', 'Tell SwiftRecs how you felt about what you have watched'),
-      link('#/watchlist', 'Watchlist', 'Titles you have saved for later'),
-      link('#/group', 'Group watch', 'Pick something everyone watching with you will enjoy'),
       link('#/import', 'Imported from your server', 'Favourites, watched titles and watchlist read from your account'),
       link('#/history', 'History', 'Everything you have watched and rated'),
-      link('#/home/stats', 'Stats', 'Hours, streaks and what you watch most'),
-      link('#/home/following', 'Your stuff', 'New episodes and the franchises you follow'),
+      link('#/taste', 'My taste', 'What your picks are built from, and the titles you have rated', 'barless'),
+      link('#/watchlist', 'Watchlist', 'Titles you have saved for later', 'barless'),
+      link('#/group', 'Group watch', 'Pick something everyone watching with you will enjoy', 'barless'),
       link('#/tvs', 'TVs', 'Connect a TV so SwiftRecs can switch it on and play on it'),
       link('#/remote', 'Remote', 'Pause, skip and change the volume of what is playing'),
       ME.is_admin ? link('#/admin', 'Admin', 'People, the Remux connection and maintenance') : null),
@@ -3638,7 +4267,7 @@ async function viewRateHistory() {
   paint();
   const cards = (list) => h('div', { class: 'grid' }, list.map((it) => rateCard(it, (was, now) => { if (!was && now) left--; if (was && !now) left++; paint(); })));
   const movies = todo.filter((i) => i.type === 'movie'), shows = todo.filter((i) => i.type === 'tv');
-  main.replaceChildren(h('div', { class: 'pad' }, h('h1', { class: 'pagetitle' }, 'Rate from my history'), count,
+  put(main, h('div', { class: 'pad' }, h('h1', { class: 'pagetitle' }, 'Rate from my history'), count,
     h('div', { class: 'actions' }, h('button', { onclick: () => go('#/taste') }, 'Back to my taste')),
     ...(todo.length ? [movies.length ? [h('h2', { class: 'section' }, `Movies (${movies.length})`), cards(movies)] : [],
       shows.length ? [h('h2', { class: 'section' }, `Series (${shows.length})`), cards(shows)] : []].flat()
@@ -3656,7 +4285,7 @@ function newer(a, b) {
 async function viewAdmin() {
   const main = shell(spinner());
   let a;
-  try { a = await api('/api/admin/overview'); } catch (ex) { return main.replaceChildren(empty('Admins only', ex.message)); }
+  try { a = await api('/api/admin/overview'); } catch (ex) { return put(main, empty('Admins only', ex.message)); }
   const act = (label, path, done, body = {}, cls = '', ask = null) => { const b = h('button', { class: cls, onclick: async () => {
     if (ask && !await confirmBox(...ask)) return;
     b.disabled = true; const old = b.textContent; b.textContent = 'Working…';
@@ -3680,7 +4309,7 @@ async function viewAdmin() {
       h('button', { class: 'ghost', onclick: async () => {
         if (!await confirmBox(`Reset ${u.name}'s taste?`, `This permanently clears their answers, ratings, watchlist and SwiftRecs' own viewing log (including Netflix imports and viewings entered by hand). It cannot be undone. Their account, admin rights and sign-ins are kept. Their Remux history is read again at the next sync, with only the latest play date for each title.`, 'Reset taste', u.name)) return;
         await api('/api/admin/reset-user', { user_id: u.id }); toast('Cleared'); route(true); } }, 'Reset taste')));
-  main.replaceChildren(h('div', { class: 'pad adminpage' },
+  put(main, h('div', { class: 'pad adminpage' },
     h('h1', { class: 'pagetitle' }, 'Admin'),
     h('div', { class: 'stats-hero' }, tile(a.users.length, 'people on Remux', `${a.users.filter((u) => u.signed_in).length} signed in here`),
       tile(a.users.filter((u) => u.onboarded).length, 'taste profiles set up'), tile(a.viewings.toLocaleString(), 'viewings logged'),
@@ -4214,7 +4843,15 @@ function npBar() {
   el.paint = () => {
     const p = npCurrent();
     const show = !!(ME && p && HEAD && HEAD.head.isConnected && !(location.hash || '').startsWith('#/remote'));
-    el.hidden = !show; document.body.classList.toggle('hasnp', show);
+    const vis = !el.hidden && !el._out;
+    if (show !== vis) {
+      el.getAnimations().forEach((a) => a.cancel()); el._out = null;
+      if (show) { el.hidden = false; if (!MOTION.calm) el.animate([{ translate: '0 16px', opacity: 0 }, { translate: '0 0', opacity: 1 }], { duration: 260, easing: MOTION.ease }); }
+      else if (MOTION.calm || el.hidden || document.hidden) el.hidden = true;
+      else { const a = el._out = el.animate([{ translate: '0 0', opacity: 1 }, { translate: '0 16px', opacity: 0 }], { duration: 200, easing: 'cubic-bezier(.4,0,1,1)', fill: 'forwards' });
+        a.finished.then(() => { if (el._out !== a) return; el._out = null; el.hidden = true; a.cancel(); }, () => {}); }
+    }
+    document.body.classList.toggle('hasnp', show);
     if (!show) return;
     if (thumb.dataset.p !== (p.poster || '')) { thumb.dataset.p = p.poster || ''; put(thumb, p.poster ? h('img', { src: IMG + 'w92' + p.poster, alt: '' }) : icon(IC.tv)); }
     title.textContent = npTitle(p); title.title = npTitle(p);
@@ -4403,8 +5040,10 @@ function route(force) {
     shell(empty('Could not load this page', (ex && ex.message) || 'Try again in a moment.'));
   });
 }
+let WARMED = false;
 function routeTo(force) {
   if (!ME) return;
+  if (!WARMED) { WARMED = true; afterMove(warmMain, 1800); }
   SEARCHSEQ++;
   const [, page = 'home', a, b] = (location.hash || '#/home').split('/');
   if (page === 'home' && a === 'releases') return location.replace('#/releases');   // the old "Release tracker" tab
@@ -4429,6 +5068,14 @@ function routeTo(force) {
   viewHome('foryou');
 }
 window.addEventListener('hashchange', () => route());
+// Pressing the link of the page you are already on (Home or For you while on For you, and so on) does nothing: the
+// page is not drawn again and nothing moves.
+const samePlace = (x) => { const v = (x || '#/home').replace(/\/+$/, ''); return v === '#' || v === '#/home' ? '#/home/foryou' : v === '#/discover' ? '#/discover/mood' : v; };
+document.addEventListener('click', (e) => {
+  if (e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  const a = e.target.closest && e.target.closest('a[href^="#/"]');
+  if (a && samePlace(a.getAttribute('href')) === samePlace(location.hash)) e.preventDefault();
+}, true);
 // Rows of posters can be dragged sideways with a mouse. The wheel is left alone, so it always scrolls the page.
 (() => {
   let strip = null, x0 = 0, left0 = 0, moved = false;
@@ -4453,6 +5100,10 @@ window.addEventListener('hashchange', () => route());
   document.addEventListener('click', (e) => { if (!moved) return; moved = false; e.stopPropagation(); e.preventDefault(); }, true);
   document.addEventListener('dragstart', (e) => { if (e.target.closest && e.target.closest('.strip')) e.preventDefault(); });
 })();
+// A poster in a grid let go after a press springs back up with a slight bounce (style.css, .art.rel); the lift under
+// the pointer and the dip while pressed are the style sheet's own.
+document.addEventListener('pointerup', (e) => { const a = e.target.closest && e.target.closest('.grid > .card > .art'); if (!a) return;
+  a.classList.add('rel'); clearTimeout(a._rel); a._rel = setTimeout(() => a.classList.remove('rel'), 400); }, { passive: true });
 async function start() {
   try { ME = await api('/api/me'); } catch { return; }
   applyLook(); npStart();

@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.9.0 - 2026-12-08
+
+### Changed
+- **Changing page feels like one movement.** The banner or filter block at the top goes up and out, and the new one
+  comes down after it. The rows lift or drop to the new page's height first, then slide across together, with empty
+  space between the two pages. The rows coming in are level with the rows going out, and no poster is cut in half.
+- **Titles pour out of their poster.** Opening a title unfolds the whole page out of the poster as one soft, flat
+  shape, and Back pours it into the same poster again; the opening is the closing played backwards. If the title's
+  details are still loading, the shape opens straight away showing the poster's own picture.
+- **Softer shapes everywhere.** Posters have rounder corners, and cards, panels, buttons and pills use a curve that
+  eases into the corner instead of starting suddenly. Pills are still pills.
+- **Catalogs** starts as a full grid; once you pick a catalog the list stays on the left while you switch.
+- **Rating a poster** (Loved it, Liked it and the rest) has the same look as the rest of the app.
+- **Profile** is shorter: links that only repeated the top bar or the Home tabs are gone.
+- Home tabs, Discover modes, overlays, menus, dialogs, toasts and the hover preview move with the same timings and
+  never draw one thing over another while moving.
+- Pressing the link of the page you are already on (Home, or For you while on For you) does nothing.
+
+### Fixed
+- A flash at the end of closing a hover preview, and stutters caused by work done while a page was moving.
+- A title's big picture sitting too low after opening it from a page that was scrolled down.
+
+### Notes
+- GSAP 3 is now included (see Credits in the README); nothing uses it yet.
+- The design rules and the reviewed motion mockups are in `docs/DESIGN.md` and `docs/motion-mockups.html`.
+
 ## 0.8.0 - 2026-12-08
 
 ### Added

@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SwiftRecs motion mockups</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #0b0b0c; color: #eee; font: 14px/1.45 system-ui, "Segoe UI", sans-serif; }
+  .wrap { display: grid; grid-template-columns: 250px 1fr; gap: 20px; max-width: 1320px; margin: 0 auto; padding: 20px; }
+  h1 { font-size: 20px; margin: 0 0 4px; } h2 { font-size: 17px; margin: 0 0 6px; }
+  p { margin: 0 0 10px; color: #bbb; }
+  .list { display: flex; flex-direction: column; gap: 4px; position: sticky; top: 20px; align-self: start; max-height: calc(100vh - 40px); overflow: auto; }
+  .list .grp { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: #888; margin: 12px 0 2px 10px; }
+  .list button { text-align: left; background: transparent; color: #ccc; border: 0; padding: 7px 10px; border-radius: 10px; cursor: pointer; font: inherit; }
+  .list button:hover { background: #1c1c1f; } .list button.on { background: #e11d2a; color: #fff; }
+  .list button small { display: block; color: inherit; opacity: .7; font-size: 11px; }
+  .holder { width: 100%; aspect-ratio: 16 / 9; position: relative; }
+  .stage { position: absolute; left: 0; top: 0; width: 960px; height: 540px; overflow: hidden; background: #070707; border-radius: 18px; transform-origin: 0 0; font-size: 12px; }
+  .bar { display: flex; gap: 10px; align-items: center; margin: 12px 0; flex-wrap: wrap; }
+  .bar button, .bar select { background: #1f1f23; color: #eee; border: 0; border-radius: 99px; padding: 8px 16px; font: inherit; cursor: pointer; }
+  .bar button.go { background: #e11d2a; color: #fff; font-weight: 600; }
+  .bar input[type=range] { flex: 1; min-width: 200px; accent-color: #e11d2a; }
+  .clock { font-variant-numeric: tabular-nums; min-width: 110px; color: #bbb; }
+  table { width: 100%; border-collapse: collapse; margin-top: 6px; }
+  th, td { text-align: left; padding: 7px 10px; vertical-align: top; }
+  th { color: #888; font-weight: 500; font-size: 12px; } tr + tr td { border-top: 1px solid #1d1d20; }
+  td.t { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .track { height: 6px; background: #1d1d20; border-radius: 3px; position: relative; min-width: 140px; margin-top: 7px; }
+  .track i { position: absolute; top: 0; bottom: 0; background: #e11d2a; border-radius: 3px; }
+  .note { background: #15151a; border-radius: 14px; padding: 12px 14px; margin: 12px 0; color: #ccc; }
+  .note b { color: #fff; }
+  /* the mock app */
+  .bg { position: absolute; inset: 0; background: radial-gradient(120% 75% at 50% 0%, #3b0d15 0%, #0a0a0a 62%); }
+  .layer { position: absolute; inset: 0; }
+  .nav { position: absolute; top: 10px; left: 192px; height: 32px; width: 576px; background: rgba(40,40,44,.92); border-radius: 99px; z-index: 30; }
+  .nav span { position: absolute; top: 0; width: 80px; height: 32px; line-height: 32px; text-align: center; color: #bbb; font-size: 11px; z-index: 1; }
+  .nav .pill { position: absolute; top: 3px; left: 8px; width: 80px; height: 26px; border-radius: 99px; background: rgba(255,255,255,.16); }
+  .brand { position: absolute; top: 16px; left: 24px; font-weight: 800; color: #fff; z-index: 30; } .brand b { color: #f5b301; }
+  .me { position: absolute; top: 12px; right: 24px; width: 74px; height: 28px; border-radius: 99px; background: rgba(40,40,44,.92); z-index: 30; }
+  .me::before { content: ""; position: absolute; left: 4px; top: 4px; width: 20px; height: 20px; border-radius: 50%; background: #e11d2a; }
+  .hero { position: absolute; left: 0; top: 0; width: 960px; height: 310px; background: linear-gradient(100deg, #2a1150 0%, #6b2bb5 45%, #b03aa8 70%, #2a1150 100%); -webkit-mask-image: linear-gradient(#000 55%, transparent); mask-image: linear-gradient(#000 55%, transparent); }
+  .hero.b { background: linear-gradient(100deg, #0d2c3a 0%, #1f7a8c 50%, #d9a441 85%); }
+  .herotext { position: absolute; left: 28px; top: 150px; }
+  .herotext b { display: block; font-size: 30px; color: #fff; letter-spacing: -.02em; }
+  .herotext i { display: inline-block; margin-top: 10px; background: #e11d2a; color: #fff; font-style: normal; padding: 6px 14px; border-radius: 99px; }
+  .h { position: absolute; left: 24px; font-size: 22px; font-weight: 700; color: #fff; }
+  .rt { position: absolute; left: 24px; font-weight: 700; color: #fff; font-size: 13px; }
+  .chip { position: absolute; height: 22px; line-height: 22px; padding: 0 10px; border-radius: 99px; background: #26262b; color: #ddd; font-size: 10.5px; white-space: nowrap; }
+  .chip.on { background: #e11d2a; color: #fff; }
+  .p { position: absolute; width: 100px; height: 150px; border-radius: 16px; }
+  .tile { position: absolute; border-radius: 18px; background: #1b1b20; color: #fff; padding: 12px; font-weight: 600; }
+  .side { position: absolute; left: 24px; top: 64px; width: 180px; bottom: 20px; }
+  .side div { height: 30px; line-height: 30px; padding: 0 12px; color: #ccc; position: relative; z-index: 1; }
+  .side .mark { position: absolute; left: 0; top: 0; width: 180px; height: 30px; border-radius: 10px; background: rgba(255,255,255,.12); z-index: 0; padding: 0; }
+  .dim { position: absolute; inset: 0; background: #000; opacity: 0; z-index: 40; }
+  .dialog { position: absolute; left: 300px; top: 150px; width: 360px; height: 220px; border-radius: 26px; background: #1c1c20; z-index: 41; padding: 22px; color: #fff; }
+  .dialog i { position: absolute; right: 22px; bottom: 20px; background: #e11d2a; color: #fff; font-style: normal; padding: 7px 16px; border-radius: 99px; }
+  .menu { position: absolute; right: 24px; top: 46px; width: 170px; border-radius: 18px; background: #1f1f24; z-index: 41; padding: 8px; transform-origin: 85% 0; }
+  .menu div { height: 28px; line-height: 28px; padding: 0 10px; color: #ddd; }
+  .toast { position: absolute; left: 380px; bottom: 26px; width: 200px; height: 38px; line-height: 38px; text-align: center; border-radius: 99px; background: #26262b; color: #fff; z-index: 41; }
+  .spin { position: absolute; left: 468px; top: 260px; width: 24px; height: 24px; border-radius: 50%; border: 3px solid #333; border-top-color: #e11d2a; }
+  .cur { position: absolute; width: 16px; height: 16px; border-radius: 50%; background: rgba(255,255,255,.85); box-shadow: 0 0 0 4px rgba(255,255,255,.2); z-index: 60; margin: -8px 0 0 -8px; opacity: 0; }
+  .avatar { position: absolute; left: 60px; top: 80px; width: 54px; height: 54px; border-radius: 50%; background: #e11d2a; }
+  @media (max-width: 900px) { .wrap { grid-template-columns: 1fr; } .list { position: static; max-height: none; flex-direction: row; flex-wrap: wrap; } .list .grp { width: 100%; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <nav class="list" id="list"></nav>
+  <main>
+    <h1>SwiftRecs motion mockups</h1>
+    <p>Every movement, as a proposal (second draft: a quarter slower, nothing overlapping, a gap between pages, whole posters only). Nothing in the app changes until you approve these. Pick one on the left, press Play, slow it down or drag the slider to stop on any moment. The table under each one lists every piece, what it does, and its exact start, length and easing; the mockup is driven by those same numbers.</p>
+    <h2 id="title"></h2>
+    <p id="about"></p>
+    <div class="holder" id="holder"><div class="stage" id="stage"></div></div>
+    <div class="bar">
+      <button class="go" id="play">Play</button>
+      <select id="speed"><option value="1">Real speed</option><option value="0.5">Half speed</option><option value="0.25">Quarter speed</option><option value="0.1">Tenth speed</option></select>
+      <input type="range" id="scrub" min="0" max="1000" value="0">
+      <span class="clock" id="clock">0 ms</span>
+    </div>
+    <table><thead><tr><th>Piece</th><th>What it does</th><th>Start to end</th><th>Easing</th></tr></thead><tbody id="rows"></tbody></table>
+    <div class="note" id="note"></div>
+    <div class="note"><b>Rules that hold in every mockup.</b> The background and its glow never move. The top bar never moves; only its highlight glides. Moving things have no backing box, so there is no page edge. Nothing appears or vanishes without a movement. Nothing sits on top of anything else: what leaves is gone before something new reaches its space (the one exception is a picture turning into another picture in the same frame). The last moment of every movement is exactly the resting page. "Spring" is Apple's paging spring with no bounce; "spring, slight bounce" overshoots by about 2 percent.</div>
+  </main>
+</div>
+<script>
+const $ = (id) => document.getElementById(id);
+const el = (cls, style, text) => { const d = document.createElement('div'); d.className = cls; if (style) d.style.cssText = style; if (text) d.textContent = text; return d; };
+// springs as linear() easings
+const spring = (zeta) => { const pts = [], w = zeta < 1 ? 11 : 9.2; for (let i = 0; i <= 50; i++) { const t = i / 50; let v;
+  if (zeta >= 1) v = 1 - (1 + w * t) * Math.exp(-w * t); else { const wd = w * Math.sqrt(1 - zeta * zeta); v = 1 - Math.exp(-zeta * w * t) * (Math.cos(wd * t) + (zeta * w / wd) * Math.sin(wd * t)); }
+  pts.push((i === 50 ? 1 : v).toFixed(4)); } return `linear(${pts.join(',')})`; };
+const mirror = (lin) => 'linear(' + lin.slice(7, -1).split(',').reverse().map((v) => (1 - v).toFixed(4)).join(',') + ')';
+const EASE = { 'spring (lift first, then across)': 'linear', 'spring (drawn into the shape)': 'linear', 'spring, mirrored (drawn into the shape)': 'linear', 'spring, mirrored': mirror(spring(1)), 'spring': spring(1), 'spring, slight bounce': spring(0.78), 'linear': 'linear', 'ease out': 'cubic-bezier(.2,.7,.2,1)', 'ease in': 'cubic-bezier(.5,0,.9,.4)' };
+const NAVS = ['Home', 'Discover', 'Releases', 'Catalogs', 'Watchlist', 'Group', 'My taste'];
+const hue = (i, s) => `linear-gradient(160deg, hsl(${(i * 47 + s * 83) % 360} 55% 42%), hsl(${(i * 47 + s * 83 + 40) % 360} 60% 22%))`;
+
+function chrome(stage, at) {
+  stage.append(el('bg'), el('brand', '', ''));
+  stage.querySelector('.brand').innerHTML = 'Swift<b>Recs</b>';
+  const nav = el('nav'), pill = el('pill'); nav.append(pill);
+  NAVS.forEach((n, i) => nav.append(el('', '', n)));
+  [...nav.children].slice(1).forEach((s, i) => { s.outerHTML = `<span style="left:${8 + i * 80}px">${NAVS[i]}</span>`; });
+  pill.style.left = 8 + at * 80 + 'px'; stage.append(nav, el('me'));
+  return pill;
+}
+function row(into, y, title, seed, n = 9, shift = 0) { into.append(el('rt', `top:${y}px`, title)); for (let i = 0; i < n; i++) into.append(el('p', `left:${24 + i * 112 - shift}px;top:${y + 22}px;background:${hue(i, seed)}`)); }
+function chips(into, y, names, on = 0, x0 = 24) { let x = x0; names.forEach((n, i) => { const c = el('chip' + (i === on ? ' on' : ''), `left:${x}px;top:${y}px`, n); into.append(c); x += n.length * 6.2 + 28; }); }
+// pages: each fills a "top" layer (banner, or heading with filters) and a "rows" layer
+const PAGES = {
+  home: (top, rows) => { const hero = el('hero'); const t = el('herotext'); t.innerHTML = '<b>John Wick: Chapter 2</b><i>View details</i>'; top.append(hero, t); row(rows, 318, 'Top movie picks for you', 1); row(rows, 506, 'Top series picks for you', 2, 10, 68); return 330; },
+  discover: (top, rows) => { top.append(el('h', 'top:62px', 'Discover')); chips(top, 100, ['By mood', 'By filters']); chips(top, 136, ['Chill and easy', 'Make me laugh', 'Feel-good', 'Something moving', 'Romantic', 'Edge of my seat'], -1); chips(top, 166, ['Crime', 'A good mystery', 'Sitcoms', 'Rom-com', 'True story', 'Sci-fi', 'Fantasy'], -1); row(rows, 210, 'Picked for this mood', 3); row(rows, 398, 'More like these', 4, 10, 68); return 200; },
+  releases: (top, rows) => { top.append(el('h', 'top:62px', 'Releases')); chips(top, 100, ['This week and before', 'Coming up']); chips(top, 132, ['Movies', 'Series premieres', 'Both']); row(rows, 176, 'This week', 5); row(rows, 364, 'Last week', 6, 10, 68); return 166; },
+  watchlist: (top, rows) => { top.append(el('h', 'top:62px', 'Watchlist')); row(rows, 104, 'Saved for later', 7, 7); row(rows, 292, 'Started', 8, 4); return 96; },
+  news: (top, rows) => { chips(top, 62, ['For you', "What's new", 'Your stuff', 'Trailers', 'Stats'], 1, 300); row(rows, 100, 'New movies for you', 9); row(rows, 288, 'New series for you', 10, 10, 68); return 96; },
+};
+const two = (stage) => { const a = el('layer'), b = el('layer'); stage.append(a, b); return [a, b]; };
+
+// a change between two pages: the old and the new are side by side with a gap between them, and travel together
+const GAP = 160;
+function change(stage, from, to, dir, mode) {
+  const [oT, oR] = two(stage), [nT, nR] = two(stage);
+  const hA = PAGES[from](oT, oR), hB = PAGES[to](nT, nR), X = (960 + GAP) * dir, dy = hA - hB, side = dir > 0 ? ['left', 'right'] : ['right', 'left'];
+  const topName = (k) => (k === 'home' ? 'banner' : k === 'news' ? 'tab buttons' : 'heading and filters');
+  const T = [];
+  if (mode === 'B') T.push({ el: oT, name: `Old top section (${topName(from)})`, does: 'stays where it is and fades out; it does not travel', kf: [{ opacity: 1 }, { opacity: 0 }], start: 0, dur: 140, ease: 'linear' });
+  else T.push({ el: oT, name: `Old top section (${topName(from)})`, does: 'pushed straight up and out under the top bar', kf: [{ transform: 'none' }, { transform: `translateY(${-hA - 30}px)` }], start: 0, dur: 480, ease: 'spring' },
+    { el: oT, name: 'Old top section', does: 'fades out as it rises, and is gone before anything new reaches its space', kf: [{ opacity: 1 }, { opacity: 0 }], start: 0, dur: 140, ease: 'linear' });
+  // Rows never travel on a slant. The lift to the new page's row line leads (done in the first half) and the sideways
+  // slide starts a moment after it and carries on to the end, so it reads as up (or down) first, then across, in one
+  // movement. Old and new rows are always on the same line: the new ones come in exactly where the old ones are.
+  const spr = (t) => (t >= 1 ? 1 : 1 - (1 + 9.2 * t) * Math.exp(-9.2 * t)), c01 = (x) => Math.max(0, Math.min(1, x)), S = 30;
+  const path = (fx, fy) => Array.from({ length: S + 1 }, (_, k) => { const t = k / S, px = spr(c01((t - 0.14) / 0.86)), py = spr(c01(t / 0.5)); return { transform: `translate(${fx(px).toFixed(1)}px, ${fy(py).toFixed(1)}px)` }; });
+  const vert = dy === 0 ? '' : (dy > 0 ? ' First they lift' : ' First they drop') + ` to the new page's row line (0 to ${Math.round(240 * SLOW / 10) * 10} ms), and start across a moment later (from ${Math.round(480 * 0.14 * SLOW / 10) * 10} ms): never on a slant.`;
+  T.push({ el: oR, name: 'Old rows of posters', does: `slide out to the ${side[0]} together, whole posters only.` + vert, kf: path((a) => -X * a, (b) => -dy * b), start: 0, dur: 480, ease: 'spring (lift first, then across)' });
+  if (mode === 'B') T.push({ el: nT, name: `New top section (${topName(to)})`, does: 'fades in where it rests, after the old one is gone', kf: [{ opacity: 0 }, { opacity: 1 }], start: 190, dur: 210, ease: 'linear' });
+  else T.push({ el: nT, name: `New top section (${topName(to)})`, does: 'pushes down into place from above', kf: [{ transform: `translateY(${-hB - 30}px)` }, { transform: 'none' }], start: 0, dur: 480, ease: 'spring' },
+    { el: nT, name: 'New top section', does: 'fades in only after the old top section is gone', kf: [{ opacity: 0 }, { opacity: 1 }], start: 190, dur: 210, ease: 'linear' });
+  T.push({ el: nR, name: 'New rows of posters', does: `slide in from the ${side[1]} behind the old ones with a gap of empty space between the two pages, same speed, always on the same line as the old rows: they come in where the old rows are`, kf: path((a) => X * (1 - a), (b) => dy * (1 - b)), start: 0, dur: 480, ease: 'spring (lift first, then across)' });
+  return T;
+}
+function barChange(from, to) {
+  return (stage) => { const fi = NAVS.findIndex((n) => n.toLowerCase() === from), ti = NAVS.findIndex((n) => n.toLowerCase() === to), dir = ti > fi ? 1 : -1;
+    const pill = chrome(stage, fi);
+    return [{ el: pill, name: 'Top bar highlight', does: `glides from ${NAVS[fi]} to ${NAVS[ti]}`, kf: [{ left: 8 + fi * 80 + 'px' }, { left: 8 + ti * 80 + 'px' }], start: 0, dur: 480, ease: 'spring' }, ...change(stage, from, to, dir)]; };
+}
+function tabChange(mode) {
+  return (stage) => { chrome(stage, 0);
+    if (mode !== 'C') return change(stage, 'home', 'news', 1, mode);
+    const [oT, oR] = two(stage), [nT, nR] = two(stage); PAGES.home(oT, oR); PAGES.news(nT, nR);
+    return [
+      { el: oT, name: 'Banner', does: 'fades out in place', kf: [{ opacity: 1 }, { opacity: 0 }], start: 0, dur: 140, ease: 'linear' },
+      { el: oR, name: 'Old rows', does: 'fade out in place, nothing slides', kf: [{ opacity: 1 }, { opacity: 0 }], start: 0, dur: 140, ease: 'linear' },
+      { el: nT, name: 'Tab buttons', does: 'fade in after the old content is gone', kf: [{ opacity: 0 }, { opacity: 1 }], start: 140, dur: 200, ease: 'linear' },
+      { el: nR, name: 'New rows', does: 'fade in with a small rise (8 px), all together, after the old content is gone', kf: [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], start: 140, dur: 300, ease: 'ease out' } ];
+  };
+}
+function titlePage(into) { const hero = el('hero b'); const t = el('herotext'); t.innerHTML = '<b>Treasure Island</b><i>Play on...</i>'; const body = el('layer'); row(body, 330, 'Cast and crew', 11); body.append(t); into.append(hero, body); return [hero, body]; }
+// Opening a title is the Mac genie, flat (no 3D): the whole title page pours out of the poster. Its outline is warped
+// in two dimensions: the end nearest the poster stays pinched to the poster while the far edge leads, the sides bend in
+// S-curves between them, and the corners are very round while it is small. Closing is the same film backwards, and
+// opening is exactly the closing played in reverse.
+function genie() {
+  const P = [360, 340, 100, 150], F = [0, 0, 960, 540], K = 36, LAG = 0.34, w = 9.2, out = [];
+  const sp = (t) => (t >= 1 ? 1 : 1 - (1 + w * t) * Math.exp(-w * t)), cl = (x) => Math.max(0, Math.min(1, x)), ss = (x) => x * x * (3 - 2 * x);
+  // t: 0 = the full window, 1 = the poster. The warp is spread over the whole outline, not only the top: every point
+  // is held back by how far it is from the middle of the shape, so all four sides bend inward: the middle of each side goes first and the
+  // corners trail, which makes the shape thinner across its middle and fatter toward its corners, with only a slight
+  // lean toward the top.
+  // The warp exactly as approved (the middle of each side goes first, the corners trail: thinner across the middle,
+  // fatter toward the corners), with one change asked for afterwards: the top edge has no dip. Its whole width travels
+  // with its corners, so the top stays level and rounded and the shape does not read as an X.
+  const at = (u, v, t) => { const far = ((2 * u - 1) ** 2 + (2 * v - 1) ** 2) / 2, lean = 0.15 * (1 - ss(v)), PINCH = 0.58, prog = (f) => sp(cl((t - (PINCH * (2 * f - 1) + lean) * LAG) / (1 - LAG)));   // PINCH was 0.85: the middle read as too squeezed, so the sides draw in about a third less
+    const ex = prog(far), ey = prog(v < 0.5 ? far + (1 - (2 * u - 1) ** 2) / 2 * (1 - 2 * v) : far);
+    const x = (F[0] + u * F[2]) + ((P[0] + u * P[2]) - (F[0] + u * F[2])) * ex, y = (F[1] + v * F[3]) + ((P[1] + v * P[3]) - (F[1] + v * F[3])) * ey; return `${x.toFixed(1)}px ${y.toFixed(1)}px`; };
+  for (let k = 0; k <= K; k++) { const t = k / K, r = sp(cl(t * 1.6)), rx = 0.46 * r, ry = 0.31 * r, pts = [], N = 10, A = 10;
+    const arc = (cx, cy, a0) => { for (let i = 0; i <= A; i++) { const a = a0 + (i / A) * Math.PI / 2; const q = (c) => Math.sign(c) * Math.abs(c) ** 0.5; pts.push(at(cx + q(Math.cos(a)) * rx, cy + q(Math.sin(a)) * ry, t)); } };   // squircle corners (superellipse), not circular arcs
+    const line = (x0, y0, x1, y1) => { for (let i = 1; i < N; i++) pts.push(at(x0 + (x1 - x0) * i / N, y0 + (y1 - y0) * i / N, t)); };
+    arc(rx, ry, Math.PI); line(rx, 0, 1 - rx, 0); arc(1 - rx, ry, -Math.PI / 2); line(1, ry, 1, 1 - ry); arc(1 - rx, 1 - ry, 0); line(1 - rx, 1, rx, 1); arc(rx, 1 - ry, Math.PI / 2); line(0, 1 - ry, 0, ry);
+    out.push({ clipPath: `polygon(${pts.join(',')})` }); }
+  return out;
+}
+function openTitle(back) {
+  return (stage) => { chrome(stage, 0); const home = el('layer'), tp = el('layer'); const [hT, hR] = two(home); PAGES.home(hT, hR); stage.append(home, tp);
+    const [hero, body] = titlePage(tp); const src = hR.querySelectorAll('.p')[3]; src.style.background = 'linear-gradient(100deg, #0d2c3a 0%, #1f7a8c 50%, #d9a441 85%)';
+    home.style.transformOrigin = '50% 50%';
+    const inner = el('layer'); inner.append(...tp.childNodes); tp.append(inner); tp.style.background = 'radial-gradient(120% 75% at 50% 0%, #10323d 0%, #0a0a0a 62%)';
+    inner.style.transformOrigin = '0 0';
+    const tiny = { transform: 'translate(180px, 340px) scale(.48)' }, full = { transform: 'none' }, T = 400;
+    // the closing, written once
+    const close = [
+      { el: tp, name: 'The whole title page', does: ['pours back into the poster, Mac genie style and flat: all four sides bend inward as it is drawn into the poster: the middle of each side goes first and the corners trail, so it is thinner across the middle and fatter toward the corners', 'pours out of the poster, Mac genie style and flat: as it starts out of the poster it is thinner across the middle and fatter toward the corners: the corners reach outward first and the middle of each side follows, straightening as it fills the window'], kf: genie(), start: 0, dur: T, ease: 'spring (drawn into the shape)' },
+      { el: inner, name: 'Everything on the page (picture, title, buttons, rows)', does: ['shrinks inside the shape toward the poster', 'grows inside the shape from the poster, the banner picture filling the poster at the start'], kf: [full, tiny], start: 0, dur: T, ease: 'spring' },
+      { el: body, name: 'Title, buttons, cast row', does: ['fade out in the second half', 'fade in during the first part, while the page is still small'], kf: [{ opacity: 1 }, { opacity: 0 }], start: 150, dur: 130, ease: 'linear' },
+      { el: home, name: 'Page behind', does: ['comes forward from 94 percent and brightens, at the scroll position you left', 'steps back to 94 percent and dims to 35 percent; it is covered, not mixed'], kf: [{ transform: 'scale(.94)', opacity: .35 }, { transform: 'none', opacity: 1 }], start: 0, dur: T, ease: 'spring' },
+      { el: src, name: 'The poster itself', does: ['is hidden until the page lands on it, then takes over', 'hands over to the page at the first instant'], kf: [{ opacity: 0 }, { opacity: 0, offset: .995 }, { opacity: 1 }], start: 0, dur: T, ease: 'linear' },
+      { el: tp, name: null, does: ['', ''], kf: [{ opacity: 1 }, { opacity: 1, offset: .995 }, { opacity: 0 }], start: 0, dur: T, ease: 'linear' } ];
+    if (back) return close.map((t) => ({ ...t, does: t.does[0] }));
+    // the opening is the closing backwards: every piece, every moment, mirrored in time
+    return close.map((t) => ({ ...t, does: t.does[1], start: T - (t.start + t.dur), ease: t.ease === 'spring' ? 'spring, mirrored' : t.ease === 'spring (drawn into the shape)' ? 'spring, mirrored (drawn into the shape)' : t.ease,
+      kf: t.kf.slice().reverse().map((k) => (k.offset === undefined ? k : { ...k, offset: +(1 - k.offset).toFixed(4) })) }));
+  };
+}
+function overlay(stage) { chrome(stage, 0); const home = el('layer'), sheet = el('layer'); const [hT, hR] = two(home); PAGES.home(hT, hR); stage.append(home, sheet);
+  sheet.append(el('avatar'), el('h', 'left:130px;top:90px', 'daivik')); ['My taste', 'Preferences', 'History', 'Stats', 'TVs', 'Remote'].forEach((n, i) => sheet.append(el('tile', `left:${60 + (i % 3) * 285}px;top:${170 + Math.floor(i / 3) * 96}px;width:270px;height:82px`, n)));
+  home.style.transformOrigin = '50% 50%';
+  return [
+    { el: home, name: 'Page you were on', does: 'steps back to 97 percent and dims until it is gone; it is kept as it was underneath', kf: [{ transform: 'none', opacity: 1 }, { transform: 'scale(.97)', opacity: 0 }], start: 0, dur: 200, ease: 'ease out' },
+    { el: sheet, name: 'Profile', does: 'rises 22 px into place (64 px on a phone) and fades in', kf: [{ transform: 'translateY(22px) scale(.97)', opacity: 0 }, { transform: 'none', opacity: 1 }], start: 200, dur: 320, ease: 'spring' },
+    { el: sheet, name: 'Profile (Back pressed at 1200 ms)', does: 'drops 22 px and fades out', kf: [{ transform: 'none', opacity: 1 }, { transform: 'translateY(22px) scale(.97)', opacity: 0 }], start: 1200, dur: 160, ease: 'ease in', keep: true },
+    { el: home, name: 'Page underneath', does: 'comes forward again exactly as you left it', kf: [{ transform: 'scale(.97)', opacity: 0 }, { transform: 'none', opacity: 1 }], start: 1360, dur: 280, ease: 'ease out', keep: true } ]; }
+function base(stage, at = 0, page = 'home') { const pill = chrome(stage, at); const home = el('layer'); const [t, r] = two(home); PAGES[page](t, r); stage.append(home); return { pill, home, t, r }; }
+function dialog(stage) { base(stage); const dim = el('dim'), d = el('dialog'); d.innerHTML = '<b style="font-size:16px">Remove this list?</b><p style="margin-top:8px">It will no longer show in Catalogs.</p><i>Remove</i>'; stage.append(dim, d);
+  return [
+    { el: dim, name: 'Dimming behind', does: 'fades to 55 percent black', kf: [{ opacity: 0 }, { opacity: .55 }], start: 0, dur: 240, ease: 'ease out' },
+    { el: d, name: 'Dialog', does: 'grows from 96 percent and fades in (on a phone it rises from the bottom edge instead)', kf: [{ transform: 'scale(.96)', opacity: 0 }, { transform: 'none', opacity: 1 }], start: 0, dur: 260, ease: 'spring' },
+    { el: d, name: 'Dialog (closed at 1100 ms)', does: 'shrinks to 96 percent and fades out, a little faster than it opened', kf: [{ transform: 'none', opacity: 1 }, { transform: 'scale(.96)', opacity: 0 }], start: 1100, dur: 180, ease: 'ease in', keep: true },
+    { el: dim, name: 'Dimming', does: 'fades away with it', kf: [{ opacity: .55 }, { opacity: 0 }], start: 1100, dur: 180, ease: 'linear', keep: true } ]; }
+function menu(stage) { base(stage); const m = el('menu'); ['Profile', 'Preferences', 'History', 'Sign out'].forEach((n) => m.append(el('', '', n))); stage.append(m);
+  return [
+    { el: m, name: 'Menu', does: 'grows out of the button that opened it (from 90 percent, anchored at the button) and fades in', kf: [{ transform: 'scale(.9)', opacity: 0 }, { transform: 'none', opacity: 1 }], start: 0, dur: 200, ease: 'spring' },
+    { el: m, name: 'Menu (closed at 900 ms)', does: 'shrinks back toward the button and fades out', kf: [{ transform: 'none', opacity: 1 }, { transform: 'scale(.94)', opacity: 0 }], start: 900, dur: 140, ease: 'ease in', keep: true } ]; }
+function toast(stage) { base(stage); const t = el('toast', '', 'Added to watchlist'); stage.append(t);
+  return [
+    { el: t, name: 'Toast', does: 'slides up 40 px from the bottom edge and fades in', kf: [{ transform: 'translateY(40px)', opacity: 0 }, { transform: 'none', opacity: 1 }], start: 0, dur: 260, ease: 'spring' },
+    { el: t, name: 'Toast (after 1500 ms)', does: 'slides back down and fades out', kf: [{ transform: 'none', opacity: 1 }, { transform: 'translateY(40px)', opacity: 0 }], start: 1500, dur: 200, ease: 'ease in', keep: true } ]; }
+function lift(stage) { const b = base(stage, 4, 'watchlist'); const p = b.r.querySelectorAll('.p')[2], cur = el('cur', 'left:300px;top:210px'); stage.append(cur);
+  return [
+    { el: cur, name: 'Pointer', does: 'arrives over the poster', kf: [{ opacity: 0 }, { opacity: 1 }], start: 0, dur: 80, ease: 'linear' },
+    { el: p, name: 'Poster under the pointer', does: 'lifts to 105 percent with a deeper shadow', kf: [{ transform: 'none', boxShadow: '0 0 0 rgba(0,0,0,0)' }, { transform: 'scale(1.05)', boxShadow: '0 18px 40px rgba(0,0,0,.6)' }], start: 80, dur: 220, ease: 'spring' },
+    { el: p, name: 'Poster (pressed at 700 ms)', does: 'dips to 97 percent while held', kf: [{ transform: 'scale(1.05)' }, { transform: 'scale(.97)' }], start: 700, dur: 100, ease: 'ease out', keep: true },
+    { el: p, name: 'Poster (released at 900 ms)', does: 'springs back up to 105 percent', kf: [{ transform: 'scale(.97)' }, { transform: 'scale(1.05)' }], start: 900, dur: 260, ease: 'spring, slight bounce', keep: true },
+    { el: p, name: 'Poster (pointer leaves at 1500 ms)', does: 'settles back to its size, shadow gone', kf: [{ transform: 'scale(1.05)', boxShadow: '0 18px 40px rgba(0,0,0,.6)' }, { transform: 'none', boxShadow: '0 0 0 rgba(0,0,0,0)' }], start: 1500, dur: 200, ease: 'ease out', keep: true } ]; }
+function preview(stage) { const b = base(stage, 4, 'watchlist'); const ps = [...b.r.querySelectorAll('.p')].slice(0, 7), p = ps[2], after = ps.slice(3);
+  const wide = el('', 'position:absolute;inset:0;border-radius:16px;background:linear-gradient(120deg,#143a5a,#3aa0c8 60%,#e8c170);opacity:0'); p.append(wide);
+  const out = [
+    { el: p, name: 'Poster under the pointer (after resting on it 350 ms)', does: 'widens from a poster to a wide picture, growing to the right', kf: [{ width: '100px' }, { width: '266px' }], start: 350, dur: 320, ease: 'spring' },
+    { el: wide, name: 'Wide picture', does: 'fades in over the poster while it widens', kf: [{ opacity: 0 }, { opacity: 1 }], start: 410, dur: 180, ease: 'linear' },
+    { el: wide, name: 'Wide picture (pointer leaves at 1500 ms)', does: 'fades out first, so the poster is back before it narrows: no flash', kf: [{ opacity: 1 }, { opacity: 0 }], start: 1500, dur: 110, ease: 'linear', keep: true },
+    { el: p, name: 'Poster', does: 'narrows back', kf: [{ width: '266px' }, { width: '100px' }], start: 1540, dur: 260, ease: 'spring', keep: true } ];
+  after.forEach((n, i) => { out.splice(1, 0, { el: n, name: i ? null : 'Posters to its right', does: 'are pushed aside in the same movement, as one', kf: [{ transform: 'none' }, { transform: 'translateX(166px)' }], start: 350, dur: 320, ease: 'spring' });
+    out.push({ el: n, name: i ? null : 'Posters to its right', does: 'come back in the same movement', kf: [{ transform: 'translateX(166px)' }, { transform: 'none' }], start: 1540, dur: 260, ease: 'spring', keep: true }); });
+  return out; }
+function late(stage) { chrome(stage, 2); const top = el('layer'), rows = el('layer'), sp = el('spin'); PAGES.releases(top, rows); stage.append(top, rows, sp);
+  return [
+    { el: rows, name: 'Rows (not arrived yet)', does: 'are not shown while the answer is on its way', kf: [{ opacity: 0 }, { opacity: 0 }], start: 0, dur: 400, ease: 'linear' },
+    { el: sp, name: 'Spinner (answer arrives at 400 ms)', does: 'fades out', kf: [{ opacity: 1 }, { opacity: 0 }], start: 400, dur: 120, ease: 'linear' },
+    { el: rows, name: 'Rows', does: 'fade in with a 10 px rise, all together (no row after row)', kf: [{ opacity: 0, transform: 'translateY(10px)' }, { opacity: 1, transform: 'none' }], start: 460, dur: 300, ease: 'ease out', keep: true } ]; }
+function catalogs(stage) { chrome(stage, 3); const grid = el('layer'), side = el('side'), a = el('layer'), b = el('layer'); stage.append(grid, side, a, b);
+  grid.append(el('h', 'top:62px', 'Catalogs')); ['Movies', 'Series', 'Anime', 'Marvel', 'Star Wars', 'My list'].forEach((n, i) => grid.append(el('tile', `left:${24 + (i % 3) * 308}px;top:${110 + Math.floor(i / 3) * 150}px;width:292px;height:134px`, n)));
+  const mark = el('mark'); side.append(mark); ['Movies', 'Series', 'Anime', 'Marvel', 'Star Wars', 'My list'].forEach((n) => side.append(el('', '', n)));
+  const fill = (into, s, t) => { into.append(el('h', 'left:230px;top:62px', t)); for (let i = 0; i < 12; i++) into.append(el('p', `left:${230 + (i % 6) * 118}px;top:${104 + Math.floor(i / 6) * 166}px;background:${hue(i, s)}`)); };
+  fill(a, 12, 'Movies'); fill(b, 13, 'Anime');
+  return [
+    { el: grid, name: 'Grid of catalogs (a tile is pressed)', does: 'slides out to the left and fades', kf: [{ transform: 'none', opacity: 1 }, { transform: 'translateX(-240px)', opacity: 0 }], start: 0, dur: 220, ease: 'ease in' },
+    { el: side, name: 'Sidebar', does: 'slides in from the left edge', kf: [{ transform: 'translateX(-220px)', opacity: 0 }, { transform: 'none', opacity: 1 }], start: 220, dur: 340, ease: 'spring' },
+    { el: a, name: 'The catalog\'s posters', does: 'slide in from the right, once the grid is gone', kf: [{ transform: 'translateX(960px)' }, { transform: 'none' }], start: 220, dur: 480, ease: 'spring' },
+    { el: b, name: 'Next catalog', does: 'is not there yet', kf: [{ opacity: 0 }, { opacity: 0 }], start: 0, dur: 1300, ease: 'linear' },
+    { el: mark, name: 'Sidebar highlight (another entry pressed at 1300 ms)', does: 'glides to the new entry; the sidebar itself does not move or redraw', kf: [{ transform: 'none' }, { transform: 'translateY(60px)' }], start: 1300, dur: 300, ease: 'spring', keep: true },
+    { el: a, name: 'Old catalog\'s posters', does: 'fade out in place', kf: [{ opacity: 1 }, { opacity: 0 }], start: 1300, dur: 140, ease: 'linear', keep: true },
+    { el: b, name: 'New catalog\'s posters', does: 'fade in with an 8 px rise, after the old are gone', kf: [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], start: 1440, dur: 300, ease: 'ease out', keep: true } ]; }
+function bannerTurn(stage) { chrome(stage, 0); const top = el('layer'), rows = el('layer'); stage.append(top, rows); const h1 = el('hero'), h2 = el('hero b'), t1 = el('herotext'), t2 = el('herotext');
+  t1.innerHTML = '<b>John Wick: Chapter 2</b><i>View details</i>'; t2.innerHTML = '<b>Treasure Island</b><i>View details</i>'; top.append(h1, h2, t1, t2); row(rows, 318, 'Top movie picks for you', 1); row(rows, 506, 'Top series picks for you', 2);
+  return [
+    { el: t1, name: 'Old title and button', does: 'fade out first', kf: [{ opacity: 1 }, { opacity: 0 }], start: 0, dur: 180, ease: 'linear' },
+    { el: h2, name: 'New picture', does: 'fades in over the old picture (a picture over a picture is the one overlap allowed)', kf: [{ opacity: 0 }, { opacity: 1 }], start: 0, dur: 700, ease: 'ease out' },
+    { el: t2, name: 'New title and button', does: 'fade in with an 8 px rise, after the old text is gone', kf: [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 0, transform: 'translateY(8px)', offset: .01 }, { opacity: 1, transform: 'none' }], start: 220, dur: 320, ease: 'ease out' },
+    { el: t2, name: null, does: '', kf: [{ opacity: 0 }, { opacity: 0 }], start: 0, dur: 220, ease: 'linear' } ]; }
+
+const SCENES = [
+  ['Changing page in the top bar'],
+  ['Home to Discover', 'banner leaves, filters arrive', barChange('home', 'discover'), 'The top section moves up and down; only the rows move sideways. A full-width banner never travels sideways, so it has no side edge to show.', 'Wallpaper still, dock still, things glide. All rows start at the same instant. The two pages have empty space between them. No poster is ever cut in half by a page edge: a poster that sat half outside the window (second row, which was scrolled sideways) travels whole, so at any spot there is either a whole poster or empty space. Rows only line up where they were never scrolled.'],
+  ['Discover to Home', 'the same, reversed', barChange('discover', 'home'), 'Going to a link further left, everything runs the other way.', 'The banner comes down from under the top bar while the rows come in from the left.'],
+  ['Releases to Watchlist', 'heading to heading', barChange('releases', 'watchlist'), 'Two pages with a heading and filters on top.', 'Rows with fewer posters simply end earlier; nothing is evened out.'],
+  ['Tabs inside Home (pick one)'],
+  ['Option A', 'banner pushed up, rows slide', tabChange('A'), 'For you to What\'s new: the same movement as a page change.', 'I need you to choose between A, B and C. This is the one I could not settle from your messages.'],
+  ['Option B', 'banner fades in place, rows slide', tabChange('B'), 'For you to What\'s new: the rows slide, the banner does not travel.', 'The banner is gone before the arriving rows reach its space.'],
+  ['Option C', 'nothing slides', tabChange('C'), 'For you to What\'s new: a quiet change in place.', 'Old content out first, then the new content in.'],
+  ['Going deeper'],
+  ['Open a title', 'the closing, backwards', openTitle(false), 'Pressing a poster. The whole title page pours out of the poster, like a Mac app opening from the Dock. It is the Back movement played in reverse.', 'Flat, no 3D. If the details are not loaded yet the page still opens at once and the text fades in when it arrives. The warp as approved, with a level, rounded top (no dip). About half a second (530 ms): half as fast again as the previous draft. The warp is spread over the whole outline, all four sides, not only the top.'],
+  ['Back from a title', 'page pours into the poster', openTitle(true), 'Pressing Back. The whole page pours back into the poster it came from.', 'You land at the scroll position you left.'],
+  ['Profile and other menu pages', 'overlay, not a slide', overlay, 'Profile, Preferences, History, Search and similar pages come up over the page you are on.', 'Open, then Back at 1200 ms. Moving between two such pages is a 150 ms out, 260 ms in dissolve in place.'],
+  ['Catalogs', 'grid, sidebar, switching', catalogs, 'With nothing chosen: a full grid. Choosing one brings the sidebar in. Choosing another keeps the sidebar still.', 'Second half starts at 1300 ms.'],
+  ['Small things'],
+  ['Poster hover and press', 'lift, dip, settle', lift, 'A poster reacts to the pointer and to a press.', ''],
+  ['Hover preview', 'poster widens, neighbours make room', preview, 'Resting on a poster opens its wide preview.', 'Closing: the wide picture goes first, which is what removes the flash.'],
+  ['Dialog', 'open and close', dialog, 'A confirmation dialog.', ''],
+  ['Menu', 'open and close', menu, 'The profile menu.', ''],
+  ['Toast', 'in and out', toast, 'A short message.', ''],
+  ['Content arriving late', 'rows fade in, never pop', late, 'A page whose rows arrive after the page is shown.', 'If the answer is already there when the page opens, the rows simply travel in with the page and none of this runs.'],
+  ['Home banner changing film', 'picture cross-fade', bannerTurn, 'The banner moving to its next film.', ''],
+];
+
+const SLOW = 4 / 3;      // normal speed is three quarters of the first draft: every time is a third longer
+let anims = [], clock = null, total = 0, current = null;
+function show(i) {
+  current = i; const [name, , build, about, note] = SCENES[i];
+  [...$('list').querySelectorAll('button')].forEach((b) => b.classList.toggle('on', +b.dataset.i === i));
+  $('title').textContent = name; $('about').textContent = about; $('note').textContent = note || ''; $('note').style.display = note ? '' : 'none';
+  const stage = $('stage'); anims.forEach((a) => a.cancel()); if (clock) clock.cancel(); stage.replaceChildren();
+  const tracks = build(stage); tracks.forEach((t) => { t.start = Math.round(t.start * SLOW / 10) * 10; t.dur = t.dur <= 1 ? 1 : Math.round(t.dur * SLOW / 10) * 10; }); total = Math.max(...tracks.map((t) => t.start + t.dur)) + 250;
+  anims = tracks.map((t) => { const a = t.el.animate(t.kf, { duration: t.dur, delay: t.start, easing: EASE[t.ease], fill: t.keep ? 'forwards' : 'both' }); a.pause(); return a; });
+  clock = stage.animate([{ opacity: 1 }, { opacity: 1 }], { duration: total }); clock.pause();
+  $('scrub').max = total; $('scrub').value = 0; $('clock').textContent = '0 ms of ' + total;
+  $('rows').replaceChildren(...tracks.filter((t) => t.name).map((t) => { const tr = document.createElement('tr');
+    tr.innerHTML = `<td><b></b></td><td></td><td class="t">${t.start} to ${t.start + t.dur} ms<div class="track"><i style="left:${t.start / total * 100}%;width:${Math.max(1, t.dur / total * 100)}%"></i></div></td><td>${t.dur <= 1 ? 'instant' : t.ease}</td>`;
+    tr.children[0].firstChild.textContent = t.name; tr.children[1].textContent = t.does; return tr; }));
+}
+const all = () => [...anims, clock];
+function seek(ms) { all().forEach((a) => { a.pause(); a.currentTime = ms; }); $('clock').textContent = Math.round(ms) + ' ms of ' + total; }
+$('play').onclick = () => { const r = +$('speed').value; all().forEach((a) => { a.currentTime = 0; a.playbackRate = r; a.play(); }); };
+$('scrub').oninput = (e) => seek(+e.target.value);
+$('speed').onchange = () => all().forEach((a) => { a.playbackRate = +$('speed').value; });
+(function tick() { if (clock && clock.playState === 'running') { const t = clock.currentTime || 0; $('scrub').value = t; $('clock').textContent = Math.round(t) + ' ms of ' + total; } requestAnimationFrame(tick); })();
+SCENES.forEach((s, i) => { if (s.length === 1) return $('list').append(el('grp', '', s[0])); const b = document.createElement('button'); b.dataset.i = i; b.innerHTML = `<span></span><small></small>`; b.firstChild.textContent = s[0]; b.lastChild.textContent = s[1]; b.onclick = () => { show(i); $('play').click(); }; $('list').append(b); });
+const fit = () => { $('stage').style.transform = `scale(${$('holder').clientWidth / 960})`; }; addEventListener('resize', fit); fit();
+show(1);
+</script>
+</body>
+</html>
