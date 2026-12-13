@@ -5,10 +5,11 @@ so the link is the key: it can be replaced (the old one stops working) or switch
 requests here; it never adds itself to Remux or any other app. The person pastes the link there themself.
 """
 import asyncio
+import re
 import secrets
 import time
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
 from . import config, db, engine, extras, tmdb
@@ -61,6 +62,11 @@ def _owner(token):
     return row["user_id"]
 
 
+@router.options("/addon/{path:path}")
+async def addon_preflight(path: str):
+    return Response(status_code=204, headers={**OPEN, "Access-Control-Allow-Methods": "GET, OPTIONS"})
+
+
 @router.get("/addon/{token}/manifest.json")
 async def manifest(token: str):
     _owner(token)
@@ -88,6 +94,8 @@ async def _metas(kind, items):
             m["background"] = tmdb.IMG + "w1280" + it["backdrop"]
         if it.get("year"):
             m["releaseInfo"] = str(it["year"])
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(it.get("date") or "")[:10]):
+            m["released"] = f"{str(it['date'])[:10]}T00:00:00.000Z"
         if it.get("vote"):
             m["imdbRating"] = f"{it['vote']:.1f}"
         out.append(m)
