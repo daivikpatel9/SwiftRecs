@@ -414,10 +414,13 @@ async def play(body: dict = Body(...), me=Depends(current)):
     if not any(x.get("Id") == session_id for x in mine):
         raise HTTPException(403, "That device is not signed in to your account")
     item_id = await _resolve(me, mt, tid)
-    play_id = await _play_id(me, mt, tid, item_id)
-    # Carry on from where this person stopped, as the player apps do themselves, unless they asked for the beginning.
-    start = None if from_start else await remux.resume_seconds(me["remux_token"], me["user_id"], play_id)
-    result = await remux.play_on(me["remux_token"], session_id, play_id, start_seconds=start)
+    try:
+        play_id = await _play_id(me, mt, tid, item_id)
+        # Carry on from where this person stopped, as the player apps do themselves, unless they asked for the beginning.
+        start = None if from_start else await remux.resume_seconds(me["remux_token"], me["user_id"], play_id)
+        result = await remux.play_on(me["remux_token"], session_id, play_id, start_seconds=start)
+    except remux.RemuxError as e:
+        raise HTTPException(502, str(e))
     if not result["sent"]:
         raise HTTPException(403 if result.get("status") == 403 else 502, "Remux refused the play command")
     return {**result, "item_id": item_id}
