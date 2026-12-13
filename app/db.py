@@ -3,6 +3,7 @@ import json
 import sqlite3
 import threading
 import time
+from contextlib import contextmanager
 
 from . import config
 
@@ -28,6 +29,7 @@ if _existing and _found < SCHEMA_VERSION:
 _conn.row_factory = sqlite3.Row
 _conn.execute("PRAGMA journal_mode=WAL")
 _conn.execute("PRAGMA synchronous=NORMAL")
+_conn.execute("PRAGMA busy_timeout=5000")
 
 _conn.executescript("""
 CREATE TABLE IF NOT EXISTS users(
@@ -196,15 +198,32 @@ def run(sql, args=()):
         _conn.execute(sql, args)
 
 
-def many(sql, rows):
+_depth = 0   # how many transaction() blocks the lock-holding thread is inside
+
+
+@contextmanager
+def transaction():
+    """Run several statements atomically: all are kept, or (on an error) none. Re-entrant: an inner block joins the outer one."""
+    global _depth
     with _lock:
+        if _depth:
+            yield
+            return
         _conn.execute("BEGIN")
+        _depth = 1
         try:
-            _conn.executemany(sql, rows)
+            yield
             _conn.execute("COMMIT")
-        except Exception:
+        except BaseException:
             _conn.execute("ROLLBACK")
             raise
+        finally:
+            _depth = 0
+
+
+def many(sql, rows):
+    with transaction():
+        _conn.executemany(sql, rows)
 
 
 def bump(user_id):
