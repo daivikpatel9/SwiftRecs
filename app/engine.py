@@ -602,7 +602,7 @@ async def build(user_id, force=False):
 
 
 async def _build(user_id, force=False):
-    tmdb_failed = tmdb.failures
+    tmdb_failed = tmdb.count_failures()
     user = db.one("SELECT * FROM users WHERE id=?", (user_id,))
     if not user:
         return {"rows": [], "profile": {}}
@@ -1023,7 +1023,7 @@ async def _build(user_id, force=False):
     # Team-up films (The Avengers, Justice League) assume the earlier films of their universe. Until the person has
     # seen a few of those, offer the universe's first unseen film in their place.
     for kw, uname in ((180547, "the Marvel Cinematic Universe"), (229266, "the DC Extended Universe")):
-        def in_universe(d):
+        def in_universe(d, kw=kw):
             k = d.get("keywords") or {}
             return any(x["id"] == kw for x in (k.get("keywords") or k.get("results") or []))
         teamups = [k for k, d in mdet.items() if k in cand and in_universe(d)
@@ -1071,7 +1071,7 @@ async def _build(user_id, force=False):
         pool = sorted(keys, key=lambda k: -scores[k])[: n * 6]
         picked, lang_n, recent, hero_n = [], Counter(), [], 0
         while pool and len(picked) < n:
-            def adj(k):
+            def adj(k, hero_n=hero_n):
                 it = cand[k]
                 pen = 0.0
                 if lang_share:
@@ -1194,7 +1194,7 @@ async def _build(user_id, force=False):
                 continue
             sg, sl = set(fold(info[k]["genres"])), info[k]["lang"]
 
-            def fit(x):  # must share a genre with the seed; same language and overlap rank first
+            def fit(x, sg=sg, sl=sl):  # must share a genre with the seed; same language and overlap rank first
                 overlap = len(sg & set(fold(cand[x]["genres"])))
                 return (scores[x] + 0.35 * (cand[x]["lang"] == sl) + 0.15 * overlap) if overlap else None
 
@@ -1238,13 +1238,13 @@ async def _build(user_id, force=False):
             if s["sources"] & {"watch", "rewatch"} and now - s["ts"] < 120 * 86400:
                 continue  # watched in the last four months: too soon
             gs = fold(it["genres"])
-            fit = sum(genre_aff.get(g, 0) for g in gs) / len(gs) if gs else 0
+            aff = sum(genre_aff.get(g, 0) for g in gs) / len(gs) if gs else 0
             rest = 1.0 if s["sources"] & set(EXPLICIT) else min(3.0, (now - s["ts"]) / YEAR) / 3
             loved = "rewatch" in s["sources"] or "favorite" in s["sources"] or s["w"] >= 0.95
             why = ("You have come back to this before" if "rewatch" in s["sources"] else
                    "A favourite of yours" if "favorite" in s["sources"] else
                    "You loved this" if s["w"] >= 0.95 else "You liked this")
-            again.append((0.6 * s["w"] + 0.3 * fit + 0.2 * rest + 0.15 * (quality(it) - 6.4) + 0.1 * loved,
+            again.append((0.6 * s["w"] + 0.3 * aff + 0.2 * rest + 0.15 * (quality(it) - 6.4) + 0.1 * loved,
                           {**it, "score": round(s["w"], 3), "why": why}))
         again.sort(key=lambda x: -x[0])
         if len(again) >= 4:
@@ -1294,9 +1294,9 @@ async def _build(user_id, force=False):
     if DEBUG is not None:   # scripts/test_engine.py looks inside
         DEBUG.update(collab=dict(collab), tmdb_collab=tmdb_collab, hidden=hidden, cover=cover, m_norm=m_norm,
                      s_norm=s_norm, cand=set(cand), cmax=cmax, feel=feel_pref, near=near if has_taste else {}, scores=dict(scores), hero=hero)
-    if tmdb.failures - tmdb_failed > 5 or (not rows and sig):
+    if tmdb_failed[0] > 5 or (not rows and sig):
         # TMDB was not answering: these picks are thin or empty. Hand them back, but build again next time.
-        print(f"[engine] picks not kept: {tmdb.failures - tmdb_failed} TMDB requests failed during the build", flush=True)
+        print(f"[engine] picks not kept: {tmdb_failed[0]} TMDB requests failed during the build", flush=True)
         return result
     db.run("INSERT OR REPLACE INTO rec_cache(user_id, sigver, body, ts) VALUES(?,?,?,?)",
            (user_id, user["sigver"], json.dumps(result), time.time()))

@@ -80,6 +80,26 @@ def _title_seqs(titles):
     return sorted(seqs, key=len, reverse=True)
 
 
+def _is_lang(kinds, i):
+    return kinds[i][0] in ("flag", "word", "weak")
+
+
+def _near_sub(toks, i):
+    return (i > 0 and toks[i - 1][0] in SUB_NEAR) or (i + 1 < len(toks) and toks[i + 1][0] in SUB_NEAR)
+
+
+def _joined(toks, kinds, i, step):
+    """Is the nearest non-filler neighbour (left: -1, right: +1) a language, joined by + / or -?"""
+    n = len(toks)
+    j, seps = i, ""
+    while 0 <= j + step < n:
+        seps += toks[j][1] if step < 0 else toks[j + step][1]
+        j += step
+        if toks[j][0] not in FILLER:
+            return (_is_lang(kinds, j) or kinds[j][0] == "iso") and any(c in seps for c in "+/-")
+    return False
+
+
 def parse_stream(name, description, title_tokens=(), original_lang=""):
     """Audio languages named in one stream's label.
 
@@ -129,21 +149,7 @@ def parse_stream(name, description, title_tokens=(), original_lang=""):
                 kinds.append(("iso", t))
             else:
                 kinds.append((None, None))
-        is_lang = lambda i: kinds[i][0] in ("flag", "word", "weak")
         n = len(toks)
-
-        def near_sub(i):
-            return (i > 0 and toks[i - 1][0] in SUB_NEAR) or (i + 1 < n and toks[i + 1][0] in SUB_NEAR)
-
-        def joined(i, step):
-            """Is the nearest non-filler neighbour (left: -1, right: +1) a language, joined by + / or -?"""
-            j, seps = i, ""
-            while 0 <= j + step < n:
-                seps += toks[j][1] if step < 0 else toks[j + step][1]
-                j += step
-                if toks[j][0] not in FILLER:
-                    return (is_lang(j) or kinds[j][0] == "iso") and any(c in seps for c in "+/-")
-            return False
 
         ctx = False
         for i, (t, sep) in enumerate(toks):
@@ -161,7 +167,7 @@ def parse_stream(name, description, title_tokens=(), original_lang=""):
             if kind is None and t not in FILLER:
                 ctx = False
                 continue
-            if kind is None or near_sub(i):
+            if kind is None or _near_sub(toks, i):
                 continue
             if kind == "flag":
                 if val == "IN":
@@ -170,7 +176,7 @@ def parse_stream(name, description, title_tokens=(), original_lang=""):
                     add(FLAGS[val], CONF_FLAG)
             elif kind == "word":
                 add(val, CONF_WORD)
-            elif kind == "weak" and (ctx or joined(i, -1) or joined(i, 1)):
+            elif kind == "weak" and (ctx or _joined(toks, kinds, i, -1) or _joined(toks, kinds, i, 1)):
                 add(val, CONF_LIST)
             elif kind == "iso" and ctx:
                 add(val, CONF_LIST)

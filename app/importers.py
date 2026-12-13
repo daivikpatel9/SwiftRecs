@@ -16,6 +16,7 @@ from collections import Counter, defaultdict
 from datetime import datetime
 
 from fastapi import APIRouter, Body, Depends, HTTPException
+from fastapi.concurrency import run_in_threadpool
 
 from . import db, tmdb
 from .extras import as_int, current, key_of
@@ -144,14 +145,14 @@ async def netflix_preview(body: dict = Body(...), me=Depends(current)):
     if len(text) > 12_000_000:
         raise HTTPException(413, "That file is too large")
     try:
-        rows, profiles = parse(text, str(body.get("profile") or "") or None)
+        rows, profiles = await run_in_threadpool(parse, text, str(body.get("profile") or "") or None)
     except (ValueError, csv.Error) as e:
         raise HTTPException(400, str(e))
     if len(profiles) > 1 and not body.get("profile"):
         return {"profiles": profiles}   # the full export covers every profile: ask which one this person is
     if not rows:
         raise HTTPException(400, "No viewings were found in that file")
-    titles = sorted(group(rows), key=lambda x: -x[3])[:MAX_TITLES]
+    titles = sorted(await run_in_threadpool(group, rows), key=lambda x: -x[3])[:MAX_TITLES]
     found = await asyncio.gather(*[match(kind, name) for kind, name, *_ in titles])
     have = {(r["media_type"], r["tmdb_id"]) for r in db.q("SELECT media_type, tmdb_id FROM signals WHERE user_id=?", (me["user_id"],))}
     matched, unmatched, seen = [], [], set()
