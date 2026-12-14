@@ -23,6 +23,9 @@ class RemuxError(Exception):
 def _auth(token=None, device_id="swiftrecs-server"):
     # Remux ignores other token headers if an Authorization header is present,
     # so the token always travels inside this one header.
+    for v in (token, device_id):
+        if v and any(ch in str(v) for ch in '"\r\n'):
+            raise RemuxError("Invalid character in Remux credential")
     h = f'MediaBrowser Client="SwiftRecs", Device="SwiftRecs", DeviceId="{device_id}", Version="0.1"'
     if token:
         h += f', Token="{token}"'
@@ -69,6 +72,7 @@ async def users():
 async def items(user_id, token=None, **params):
     """Page through /Items for one user (admin key lets us read any user's state)."""
     out, start = [], 0
+    pages = 0
     base = {"userId": user_id, "Recursive": "true", "Fields": "ProviderIds", "Limit": 500, **params}
     while True:
         status, body = await call("GET", "/Items", token or settings.get("remux_api_key"), {**base, "StartIndex": start})
@@ -77,7 +81,9 @@ async def items(user_id, token=None, **params):
         batch = body.get("Items") or []
         out += batch
         start += len(batch)
-        if len(batch) < 500:
+        pages += 1
+        total = body.get("TotalRecordCount")
+        if len(batch) < 500 or pages >= 200 or (isinstance(total, int) and start >= total):
             return out
 
 
@@ -186,7 +192,10 @@ async def play_on(token, session_id, item_id, start_seconds=None, wait=12):
     other = 0
     for _ in range(wait * 2):                     # `wait` seconds for the device to show it started
         await asyncio.sleep(0.5)
-        now, at, seen = look(await sessions(token))
+        try:
+            now, at, seen = look(await sessions(token))
+        except RemuxError:
+            return {"sent": True, "confirmed": False}
         # Confirmed when the device shows this title and has reported since the command (the same title, untouched,
         # may be a leftover of an app that is no longer listening).
         if now and same(now, str(item_id)) and (not same(now, was) or seen != was_seen or at != was_at):
@@ -225,13 +234,14 @@ async def episode_id(token, user_id, series_id, season, episode):
     return None
 
 
-_server_id = None
+_server_id = None   # (remux_url, id): changing the Remux address invalidates it
 
 
 async def server_id():
     """The Remux server's own id (clients such as Moonfin use it to pick the right saved server)."""
     global _server_id
-    if not _server_id:
+    url = settings.get("remux_url")
+    if not _server_id or _server_id[0] != url or not _server_id[1]:
         _, body = await call("GET", "/System/Info/Public")
-        _server_id = (body or {}).get("Id")
-    return _server_id
+        _server_id = (url, (body or {}).get("Id"))
+    return _server_id[1]
