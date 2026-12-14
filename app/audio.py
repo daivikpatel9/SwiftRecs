@@ -385,10 +385,11 @@ async def learn_from_remux(media_type, tmdb_id, token=None, item_id=None):
     orig = d.get("original_language") or ""
     found = summarise([parse_stream(s.get("Name"), s.get("Description"), titles, orig) for s in streams])
     now = int(time.time())
-    db.run("DELETE FROM title_audio WHERE media_type=? AND tmdb_id=? AND source='remux'", (media_type, tmdb_id))
-    db.many("INSERT OR REPLACE INTO title_audio(media_type, tmdb_id, lang, source, conf, ts) VALUES(?,?,?,?,?,?)",
-            [(media_type, tmdb_id, "", "remux", float(len(streams)), now)] +
-            [(media_type, tmdb_id, l, "remux", round(c, 3), now) for l, c in found.items()])
+    with db.transaction():
+        db.run("DELETE FROM title_audio WHERE media_type=? AND tmdb_id=? AND source='remux'", (media_type, tmdb_id))
+        db.many("INSERT OR REPLACE INTO title_audio(media_type, tmdb_id, lang, source, conf, ts) VALUES(?,?,?,?,?,?)",
+                [(media_type, tmdb_id, "", "remux", float(len(streams)), now)] +
+                [(media_type, tmdb_id, l, "remux", round(c, 3), now) for l, c in found.items()])
     return found
 
 
@@ -485,9 +486,10 @@ async def refresh_dub_lists(force=False):
     rows = {(mt, tid, code) for code, mals in lists.items() for m in mals for mt, tid in to_tmdb.get(m, ())}
     if not rows:
         return 0
-    db.run("DELETE FROM title_audio WHERE source='mydublist'")
-    db.many("INSERT OR REPLACE INTO title_audio(media_type, tmdb_id, lang, source, conf, ts) VALUES(?,?,?,?,?,?)",
-            [(mt, tid, code, "mydublist", 0.9, now) for mt, tid, code in rows])
+    with db.transaction():
+        db.run("DELETE FROM title_audio WHERE source='mydublist'")
+        db.many("INSERT OR REPLACE INTO title_audio(media_type, tmdb_id, lang, source, conf, ts) VALUES(?,?,?,?,?,?)",
+                [(mt, tid, code, "mydublist", 0.9, now) for mt, tid, code in rows])
     db.cache_put("audio:mydublist", {"rows": len(rows), "ts": now})
     print(f"[audio] anime dub lists refreshed: {len(rows)} title languages")
     return len(rows)

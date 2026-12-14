@@ -934,16 +934,17 @@ async def admin_reset(body: dict = Body(...), me=Depends(admin)):
     uid = str(body.get("user_id") or "")
     if not db.one("SELECT 1 FROM users WHERE id=?", (uid,)):
         raise HTTPException(404, "No such person")
-    db.run("DELETE FROM signals WHERE user_id=?", (uid,))
-    db.run("DELETE FROM plays WHERE user_id=?", (uid,))
-    db.run("DELETE FROM events WHERE user_id=?", (uid,))
-    db.run("DELETE FROM aspects WHERE user_id=?", (uid,))
-    db.run("UPDATE users SET onboarded=0, langs='{}', groups='[]', dub='{}', synced_at=0 WHERE id=?", (uid,))
-    db.run("DELETE FROM rec_cache WHERE user_id=?", (uid,))
-    from . import party   # imported here: party imports this module
-    party.leave_all(uid)
-    db.run("DELETE FROM party_votes WHERE user_id=?", (uid,))
-    db.bump(uid)
+    with db.transaction():
+        db.run("DELETE FROM signals WHERE user_id=?", (uid,))
+        db.run("DELETE FROM plays WHERE user_id=?", (uid,))
+        db.run("DELETE FROM events WHERE user_id=?", (uid,))
+        db.run("DELETE FROM aspects WHERE user_id=?", (uid,))
+        db.run("UPDATE users SET onboarded=0, langs='{}', groups='[]', dub='{}', synced_at=0 WHERE id=?", (uid,))
+        db.run("DELETE FROM rec_cache WHERE user_id=?", (uid,))
+        from . import party   # imported here: party imports this module
+        party.leave_all(uid)
+        db.run("DELETE FROM party_votes WHERE user_id=?", (uid,))
+        db.bump(uid)
     return {"ok": True}
 
 
@@ -1566,14 +1567,15 @@ async def set_play_count(body: dict = Body(...), me=Depends(current)):
     count = max(0, min(500, as_int(body.get("count"), "number", lo=-10 ** 9, hi=10 ** 9)))
     last = as_date(body.get("last")) if body.get("last") else int(time.time())
     uid = me["user_id"]
-    db.run("DELETE FROM plays WHERE user_id=? AND media_type=? AND tmdb_id=? AND season=0 AND episode=0 AND source='manual'", (uid, mt, tid))
-    auto = db.one("SELECT COUNT(*) c, MAX(ts) last FROM plays WHERE user_id=? AND media_type=? AND tmdb_id=? AND season=0 AND episode=0", (uid, mt, tid))
-    need = max(0, count - auto["c"])
-    rows = []
-    if need and last > (auto["last"] or 0):
-        rows.append((uid, mt, tid, 0, 0, last, "manual"))
-    rows += [(uid, mt, tid, 0, 0, i + 1, "manual") for i in range(need - len(rows))]   # tiny timestamps = "date not recorded"
-    db.many("INSERT OR IGNORE INTO plays(user_id, media_type, tmdb_id, season, episode, ts, source) VALUES(?,?,?,?,?,?,?)", rows)
+    with db.transaction():
+        db.run("DELETE FROM plays WHERE user_id=? AND media_type=? AND tmdb_id=? AND season=0 AND episode=0 AND source='manual'", (uid, mt, tid))
+        auto = db.one("SELECT COUNT(*) c, MAX(ts) last FROM plays WHERE user_id=? AND media_type=? AND tmdb_id=? AND season=0 AND episode=0", (uid, mt, tid))
+        need = max(0, count - auto["c"])
+        rows = []
+        if need and last > (auto["last"] or 0):
+            rows.append((uid, mt, tid, 0, 0, last, "manual"))
+        rows += [(uid, mt, tid, 0, 0, i + 1, "manual") for i in range(need - len(rows))]   # tiny timestamps = "date not recorded"
+        db.many("INSERT OR IGNORE INTO plays(user_id, media_type, tmdb_id, season, episode, ts, source) VALUES(?,?,?,?,?,?,?)", rows)
     total = auto["c"] + need
     if total >= 1:
         db.set_signal(uid, mt, tid, "seen", 0.3)

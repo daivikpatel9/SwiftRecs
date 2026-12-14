@@ -148,11 +148,12 @@ async def sync_user(user):
             % ",".join("?" * len(SYNCED_SOURCES)), (uid, *SYNCED_SOURCES))}
         new = {k: round(v[0], 3) for k, v in rows.items()}
         if old != new:
-            db.run("DELETE FROM signals WHERE user_id=? AND source IN (%s)" % ",".join("?" * len(SYNCED_SOURCES)),
-                   (uid, *SYNCED_SOURCES))
-            db.many("INSERT OR REPLACE INTO signals(user_id, media_type, tmdb_id, source, weight, ts, detail) VALUES(?,?,?,?,?,?,?)",
-                    [(uid, k[0], k[1], k[2], v[0], v[1], v[2]) for k, v in rows.items()])
-            db.bump(uid)
+            with db.transaction():
+                db.run("DELETE FROM signals WHERE user_id=? AND source IN (%s)" % ",".join("?" * len(SYNCED_SOURCES)),
+                       (uid, *SYNCED_SOURCES))
+                db.many("INSERT OR REPLACE INTO signals(user_id, media_type, tmdb_id, source, weight, ts, detail) VALUES(?,?,?,?,?,?,?)",
+                        [(uid, k[0], k[1], k[2], v[0], v[1], v[2]) for k, v in rows.items()])
+                db.bump(uid)
         db.run("UPDATE users SET synced_at=? WHERE id=?", (time.time(), uid))
         return len(rows)
 
