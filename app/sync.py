@@ -15,11 +15,26 @@ SYNCED_SOURCES = ("watch", "abandon", "progress", "favorite", "favorite_unseen",
 _locks = {}
 
 
-def _ts(value):
+def _ts_or_none(value):
+    if value is None or value == "":
+        return None
     try:
         return datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
     except (ValueError, TypeError):
-        return time.time()
+        return None
+
+
+def _ts(value):
+    parsed = _ts_or_none(value)
+    return parsed if parsed is not None else time.time()
+
+
+def _remux_movie_play_recorded(uid, mt, tid, ts_int):
+    return bool(db.one(
+        "SELECT 1 FROM plays WHERE user_id=? AND media_type=? AND tmdb_id=? AND season=0 AND episode=0 "
+        "AND source='remux' AND ABS(ts - ?) <= 300",
+        (uid, mt, tid, int(ts_int)),
+    ))
 
 
 async def _tmdb_key(item, media_type):
@@ -56,17 +71,33 @@ async def sync_user(user):
         # Which Remux item each title is, so its stored stream labels can be read later (audio languages, see audio.py).
         remux_ids = []
 
+        now = time.time()
+        existing_ts = {(r["media_type"], r["tmdb_id"], r["source"]): r["ts"] for r in db.q(
+            "SELECT media_type, tmdb_id, source, ts FROM signals WHERE user_id=?", (uid,))}
+
+        def stable_ts(value, mt, tid, source):
+            parsed = _ts_or_none(value)
+            if parsed is not None:
+                return parsed
+            prev = existing_ts.get((mt, tid, source))
+            return prev if prev is not None else now
+
         for it in played:
             mt, tid = await _tmdb_key(it, "movie")
             if not tid:
                 continue
             remux_ids.append(("remux:" + str(it["Id"]), mt, tid))
             ud = it.get("UserData") or {}
-            rows[(mt, tid, "watch")] = (0.9 if (ud.get("PlayCount") or 0) > 1 else 0.7, _ts(ud.get("LastPlayedDate")), "")
+            rows[(mt, tid, "watch")] = (0.9 if (ud.get("PlayCount") or 0) > 1 else 0.7,
+                                       stable_ts(ud.get("LastPlayedDate"), mt, tid, "watch"),
+                                       f"{ud['PlayCount']} plays" if (ud.get("PlayCount") or 0) > 1 else "")
             if ud.get("LastPlayedDate") and not (ud.get("PlaybackPositionTicks") or 0):   # finished, not part-way through again
-                play_rows.append((uid, mt, tid, 0, 0, int(_ts(ud["LastPlayedDate"])), "remux"))
+                played_ts = _ts_or_none(ud.get("LastPlayedDate"))
+                if played_ts is not None and not _remux_movie_play_recorded(uid, mt, tid, int(played_ts)):
+                    play_rows.append((uid, mt, tid, 0, 0, int(played_ts), "remux"))
             if ud.get("Rating") is not None:
-                rows[(mt, tid, "rating")] = (max(-1, min(1, (ud["Rating"] - 5.5) / 4.5)), _ts(ud.get("LastPlayedDate")), "")
+                rows[(mt, tid, "rating")] = (max(-1, min(1, (ud["Rating"] - 5.5) / 4.5)),
+                                            stable_ts(ud.get("LastPlayedDate"), mt, tid, "rating"), "")
 
         played_ids = {it["Id"] for it in played}
         for it in resumable:
@@ -78,22 +109,23 @@ async def sync_user(user):
             if not tid or not run:
                 continue
             pct = (ud.get("PlaybackPositionTicks") or 0) / run
-            last = _ts(ud.get("LastPlayedDate"))
+            parsed_last = _ts_or_none(ud.get("LastPlayedDate"))
             if pct >= 0.5:
-                rows[(mt, tid, "progress")] = (0.3, last, f"{pct:.0%}")
-            elif time.time() - last > 14 * 86400:  # started, dropped early, never came back
-                rows[(mt, tid, "abandon")] = (-0.4, last, f"{pct:.0%}")
+                rows[(mt, tid, "progress")] = (0.3, parsed_last if parsed_last is not None else (existing_ts.get((mt, tid, "progress")) or now), f"{pct:.0%}")
+            elif parsed_last is not None and now - parsed_last > 14 * 86400:  # started, dropped early, never came back
+                rows[(mt, tid, "abandon")] = (-0.4, parsed_last, f"{pct:.0%}")
 
         by_series, ep_ids = {}, {}
         for ep in episodes:
             sid = ep.get("SeriesId")
             if sid:
-                n, last = by_series.get(sid, (0, 0))
-                by_series[sid] = (n + 1, max(last, _ts((ep.get("UserData") or {}).get("LastPlayedDate"))))
-                if (ep.get("UserData") or {}).get("LastPlayedDate"):
+                n, last = by_series.get(sid, (0, 0.0))
+                parsed_ep = _ts_or_none((ep.get("UserData") or {}).get("LastPlayedDate"))
+                by_series[sid] = (n + 1, max(last, parsed_ep or 0.0))
+                if parsed_ep is not None:
                     ep_ids.setdefault(sid, ep.get("Id"))
                     ep_plays.setdefault(sid, []).append((ep.get("ParentIndexNumber") or 0, ep.get("IndexNumber") or -1,   # never (0, 0): that marks a whole-title play
-                                                         int(_ts(ep["UserData"]["LastPlayedDate"]))))
+                                                         int(parsed_ep)))
         ids = list(by_series)
         for i in range(0, len(ids), 50):
             status, body = await remux.call("GET", "/Items", settings.get("remux_api_key"),
@@ -107,8 +139,9 @@ async def sync_user(user):
                     if ep_ids.get(s["Id"]):
                         remux_ids.append(("remux-ep:" + str(ep_ids[s["Id"]]), mt, tid))
                     n, last = by_series[s["Id"]]
+                    watch_last = last if last > 0 else (existing_ts.get((mt, tid, "watch")) or now)
                     # One episode is a taste test; a season's worth is a real endorsement.
-                    rows[(mt, tid, "watch")] = (min(0.9, 0.2 + 0.07 * n), last, f"{n} episodes")
+                    rows[(mt, tid, "watch")] = (min(0.9, 0.2 + 0.07 * n), watch_last, f"{n} episodes")
                     play_rows += [(uid, mt, tid, se, e, t, "remux") for se, e, t in ep_plays.get(s["Id"], [])]
 
         # Favourites count as "liked". Each person chooses whether they are imported at all, and whether a
@@ -116,15 +149,13 @@ async def sync_user(user):
         # Remux does not say when something was favourited or added to the watchlist, so each keeps the time it was
         # first seen here (or its last play date, the first time): re-stamping them on every sync made every
         # favourite look new, so they never aged and "what you watched lately" could never differ from "always".
-        first_seen = {(r["media_type"], r["tmdb_id"], r["source"]): r["ts"] for r in db.q(
-            "SELECT media_type, tmdb_id, source, ts FROM signals WHERE user_id=? AND source IN "
-            "('favorite','favorite_unseen','watchlist')", (uid,))}
+        first_seen = {k: ts for k, ts in existing_ts.items() if k[2] in ("favorite", "favorite_unseen", "watchlist")}
 
         def since(mt, tid, source, it):
             ud = it.get("UserData") or {}
             other = {"favorite": "favorite_unseen", "favorite_unseen": "favorite"}.get(source, source)
             return first_seen.get((mt, tid, source)) or first_seen.get((mt, tid, other)) or \
-                (_ts(ud["LastPlayedDate"]) if ud.get("LastPlayedDate") else time.time())
+                (_ts_or_none(ud.get("LastPlayedDate")) or now)
         row = db.one("SELECT prefs FROM users WHERE id=?", (uid,))
         prefs = json.loads((row["prefs"] if row else "") or "{}")
         fav_source = "favorite" if prefs.get("fav_watched", True) else "favorite_unseen"
@@ -143,10 +174,10 @@ async def sync_user(user):
                       "GROUP BY media_type, tmdb_id HAVING n >= 2", (uid,)):   # films and whole-series watches alike
             rows[(r["media_type"], r["tmdb_id"], "rewatch")] = (min(0.8, 0.4 + 0.1 * r["n"]), r["last"], f"watched {r['n']} times")   # came back to it: a strong like
 
-        old = {(r["media_type"], r["tmdb_id"], r["source"]): round(r["weight"], 3) for r in db.q(
-            "SELECT media_type, tmdb_id, source, weight FROM signals WHERE user_id=? AND source IN (%s)"
+        old = {(r["media_type"], r["tmdb_id"], r["source"]): (round(r["weight"], 3), int(r["ts"] or 0), r["detail"] or "") for r in db.q(
+            "SELECT media_type, tmdb_id, source, weight, ts, detail FROM signals WHERE user_id=? AND source IN (%s)"
             % ",".join("?" * len(SYNCED_SOURCES)), (uid, *SYNCED_SOURCES))}
-        new = {k: round(v[0], 3) for k, v in rows.items()}
+        new = {k: (round(v[0], 3), int(v[1]), v[2] or "") for k, v in rows.items()}
         if old != new:
             db.run("DELETE FROM signals WHERE user_id=? AND source IN (%s)" % ",".join("?" * len(SYNCED_SOURCES)),
                    (uid, *SYNCED_SOURCES))
@@ -208,6 +239,11 @@ async def on_webhook(payload):
            (uid, kind, mt, tid, pos, run, int(bool(payload.get("PlayedToCompletion"))),
             payload.get("DeviceName") or "", time.time(), json.dumps(payload)[:4000]))
     if kind == "PlaybackStop" and tid and not is_ep and payload.get("PlayedToCompletion"):
+        # Log the viewing too, so the next history read keeps the rewatch signal instead of wiping it.
+        ts_now = int(time.time())
+        if not _remux_movie_play_recorded(uid, mt, tid, ts_now):
+            db.run("INSERT OR IGNORE INTO plays(user_id, media_type, tmdb_id, season, episode, ts, source) VALUES(?,?,?,0,0,?,'remux')",
+                   (uid, mt, tid, ts_now))
         n = db.one("SELECT COUNT(*) c FROM events WHERE user_id=? AND media_type=? AND tmdb_id=? AND kind='PlaybackStop' "
                    "AND completed=1", (uid, mt, tid))["c"]
         if n >= 2:  # watched to the end more than once: a strong positive
