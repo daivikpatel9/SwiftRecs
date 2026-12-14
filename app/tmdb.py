@@ -1,5 +1,6 @@
 """TMDB client with an on-disk cache, so repeat requests cost nothing."""
 import asyncio
+import contextvars
 
 import httpx
 
@@ -11,7 +12,17 @@ DAY = 86400
 IMG = "https://image.tmdb.org/t/p/"
 
 
-failures = 0     # requests that got no usable answer; engine.build compares it before and after (see there)
+failures = 0     # requests that got no usable answer (all builds together)
+# Failures seen by the build running in this context (tasks it spawns share the counter), so a TMDB failure in
+# another coroutine cannot make this build's picks look thin. engine.build uses it (see there).
+_build_failures = contextvars.ContextVar("tmdb_build_failures", default=None)
+
+
+def count_failures():
+    """Start counting failures for the current build; returns the counter, a one-item list."""
+    counter = [0]
+    _build_failures.set(counter)
+    return counter
 
 
 async def get(path, params=None, ttl=7 * DAY):
@@ -43,6 +54,9 @@ async def get(path, params=None, ttl=7 * DAY):
                 return body
             break
     failures += 1
+    counter = _build_failures.get()
+    if counter is not None:
+        counter[0] += 1
     return {}
 
 

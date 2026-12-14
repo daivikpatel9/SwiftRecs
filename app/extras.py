@@ -541,12 +541,12 @@ def pick_trailers(videos):
 
 
 def pick_trailer(videos):
-    from . import trailers
+    from . import trailers as trailers_mod
     keys = pick_trailers(videos)
     if keys:
         # When every trailer has gone, a scene from the film is still better behind the page than nothing.
         clips = [v["key"] for v in (videos.get("results") or []) if v.get("site") == "YouTube" and v.get("key") and v.get("type") == "Clip"]
-        trailers.stand_ins(keys[0], [*keys[1:], *clips])
+        trailers_mod.stand_ins(keys[0], [*keys[1:], *clips])
     return keys[0] if keys else None
 
 
@@ -581,9 +581,9 @@ async def title_trailer(media_type: str, tmdb_id: int, me=Depends(current)):
     vids, imgs = await asyncio.gather(
         tmdb.get(f"/{media_type}/{tmdb_id}/videos", {}, ttl=3 * tmdb.DAY),
         tmdb.get(f"/{media_type}/{tmdb_id}/images", {"include_image_language": "en,null"}, ttl=30 * tmdb.DAY))
-    from . import trailers
+    from . import trailers as trailers_mod
     key = pick_trailer(vids)
-    trailers.prepare(key)        # by the time the page asks for the video, it has usually been found
+    trailers_mod.prepare(key)        # by the time the page asks for the video, it has usually been found
     return {"youtube": key, "logo": pick_logo(imgs)}
 
 
