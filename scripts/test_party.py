@@ -62,7 +62,7 @@ def person(uid, name=None, admin=0):
     """A signed-in client; made-up people are added, real ones (name=None) only get a session."""
     if name:
         db.run("INSERT OR REPLACE INTO users(id, name, is_admin, app_admin, onboarded) VALUES(?,?,?,?,1)", (uid, name, admin, admin))
-    db.run("INSERT OR REPLACE INTO sessions(sid, user_id, remux_token, created) VALUES(?,?,'tok',0)", (f"sid-{uid}", uid))
+    db.run("INSERT OR REPLACE INTO sessions(sid, user_id, remux_token, created) VALUES(?,?,'tok',?)", (f"sid-{uid}", uid, int(time.time())))
     c = Client(main.app)   # not used as a context manager, so the sync loops never start
     c.cookies.set(main.COOKIE, f"sid-{uid}")
     return c

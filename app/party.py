@@ -239,7 +239,7 @@ async def context(present, frozen=None):
         model = b.get("model") or {"genre_aff": {}, "lang_share": {}, "collab": {}, "dub": False, "dub_langs": []}
         rows = [r for r in b.get("rows") or [] if r["id"] != "rewatch"]
         own = [it.get("score", 0) for r in rows for it in r["items"]]
-        langs = list(dict.fromkeys((model.get("dub_langs") or []) + extras.user_langs(users[u])))
+        langs = list(dict.fromkeys((model.get("dub_langs") or []) + extras.user_langs(users.get(u) or {"langs": "{}"})))
         ctx.append({"id": u, "name": name, "model": model, "rows": rows, "langs": langs,
                     "hidden": engine.hidden_keys(u), "anchor": anchor_of(own)})
     return ctx
@@ -800,47 +800,99 @@ async def get_party(pid: str, me=Depends(extras.current)):
 async def edit_party(pid: str, body: dict = Body(...), me=Depends(extras.current)):
     p = _owned(pid, me)
     name = _name(body.get("name")) if "name" in body else None
+    mood_mode = seats = renew = remove = None
     if "mood_mode" in body:
         if body.get("mood_mode") not in MOOD_MODES:
             raise HTTPException(400, "mood_mode is host or each")
-        db.run("UPDATE parties SET mood_mode=? WHERE id=?", (body["mood_mode"], p["id"]))
+        mood_mode = body["mood_mode"]
     if "seats" in body:
         seats, n = extras.as_int(body.get("seats"), "number of seats", MIN_SEATS, MAX_MEMBERS), len(_members(p["id"]))
         if seats < n:
             raise HTTPException(400, f"There are {n} people in this group, so it needs at least {n} seats")
-        db.run("UPDATE parties SET seats=? WHERE id=?", (seats, p["id"]))
-    if name:
-        db.run("UPDATE parties SET name=? WHERE id=?", (name, p["id"]))
-    if "renew_code" in body and extras.as_bool(body.get("renew_code"), "renew_code"):
-        db.run("UPDATE parties SET code=? WHERE id=?", (secrets.token_urlsafe(16), p["id"]))
+    renew = "renew_code" in body and extras.as_bool(body.get("renew_code"), "renew_code")
     if body.get("remove") is not None:
-        uid = str(body.get("remove"))
-        if uid == me["user_id"]:
+        remove = str(body.get("remove"))
+        if remove == me["user_id"]:
             raise HTTPException(400, "To leave your own group, use Leave")
-        if not db.one("SELECT 1 FROM party_members WHERE party_id=? AND user_id=?", (p["id"], uid)):
+        if not db.one("SELECT 1 FROM party_members WHERE party_id=? AND user_id=?", (p["id"], remove)):
             raise HTTPException(404, "That person is not in this group")
-        leave(p["id"], uid)
-    if body.get("add") is not None:
-        await _add(p, str(body.get("add")))
+    # Everything is checked BEFORE anything is written; add snapshot is also built before opening the transaction.
+    add_uid = str(body.get("add")) if body.get("add") is not None else None
+    add_snap = None
+    if add_uid is not None:
+        effective_seats = seats if seats is not None else p["seats"]
+        u = _check_add(p["id"], add_uid, effective_seats, removing=remove)
+        add_snap = await snapshot(u["id"])
+    with _tx():
+        if mood_mode is not None:
+            db.run("UPDATE parties SET mood_mode=? WHERE id=?", (mood_mode, p["id"]))
+        if seats is not None:
+            db.run("UPDATE parties SET seats=? WHERE id=?", (seats, p["id"]))
+        if name:
+            db.run("UPDATE parties SET name=? WHERE id=?", (name, p["id"]))
+        if renew:
+            db.run("UPDATE parties SET code=? WHERE id=?", (secrets.token_urlsafe(16), p["id"]))
+        if remove is not None:
+            leave(p["id"], remove)
+        if add_uid is not None:
+            _commit_add(p["id"], add_uid, add_snap)
+    if add_uid is not None:
+        _forget(p["id"])
     return _out(_mine(pid, me), me, code=True)
+
+
+from contextlib import contextmanager
+
+
+@contextmanager
+def _tx():
+    if hasattr(db, "transaction"):
+        with db.transaction():
+            yield
+        return
+    with db._lock:
+        if db._conn.in_transaction:
+            yield
+            return
+        db._conn.execute("BEGIN")
+        try:
+            yield
+            db._conn.execute("COMMIT")
+        except BaseException:
+            db._conn.execute("ROLLBACK")
+            raise
+
+
+def _check_add(pid, uid, seats_limit, removing=None):
+    u = db.one("SELECT id, name FROM users WHERE id=? AND COALESCE(name, '') <> ''", (uid,))
+    if not u:
+        raise HTTPException(404, "No such person")
+    ms = [m for m in _members(pid) if m["user_id"] != removing]
+    if any(m["user_id"] == uid for m in ms):
+        raise HTTPException(400, f"{u['name']} is in this group already")
+    if len(ms) >= seats_limit:
+        raise HTTPException(400, "All seats are taken. Ask the host to add a seat.")
+    if db.one("SELECT COUNT(*) c FROM party_members WHERE user_id=?", (uid,))["c"] >= MAX_PARTIES:
+        raise HTTPException(400, f"{u['name']} is in too many parties already")
+    return u
+
+
+def _commit_add(pid, uid, snap):
+    if not db.one("SELECT 1 FROM parties WHERE id=?", (pid,)):
+        raise HTTPException(404, "That group no longer exists")
+    seats = db.one("SELECT seats FROM parties WHERE id=?", (pid,))["seats"]
+    _check_add(pid, uid, seats)
+    db.run("INSERT OR IGNORE INTO party_members(party_id, user_id, joined, temp, snapshot) VALUES(?,?,?,1,?)",
+           (pid, uid, time.time(), snap))
 
 
 async def _add(p, uid):
     """The host seats someone without an invite. Their taste is frozen as it is now; only they can bring it up to
     date, by accepting or opening the invite. They see the party in their list and can leave it."""
-    u = db.one("SELECT id, name FROM users WHERE id=? AND COALESCE(name, '') <> ''", (uid,))
-    if not u:
-        raise HTTPException(404, "No such person")
-    ms = _members(p["id"])
-    if any(m["user_id"] == uid for m in ms):
-        raise HTTPException(400, f"{u['name']} is in this group already")
-    if len(ms) >= p["seats"]:
-        raise HTTPException(400, "All seats are taken. Ask the host to add a seat.")
-    if db.one("SELECT COUNT(*) c FROM party_members WHERE user_id=?", (uid,))["c"] >= MAX_PARTIES:
-        raise HTTPException(400, f"{u['name']} is in too many parties already")
+    _check_add(p["id"], uid, p["seats"])
     snap = await snapshot(uid)
-    db.run("INSERT OR IGNORE INTO party_members(party_id, user_id, joined, temp, snapshot) VALUES(?,?,?,1,?)",
-           (p["id"], uid, time.time(), snap))
+    with _tx():   # the group or the seats may have changed while the snapshot was built
+        _commit_add(p["id"], uid, snap)
     _forget(p["id"])
 
 
@@ -942,13 +994,18 @@ async def party_recs(pid: str, present: str = "", kind: str = Query("all", alias
         hit = {**await group_rows(ctx, kind, rewatch, _votes(p["id"], ids)), "at": now,
                "thin": {m["id"]: m["thin"] if "thin" in m else _thin(m["id"], m["model"]) for m in ctx}}
         _cache[key] = hit
+        while len(_cache) > 64:
+            _cache.pop(next(iter(_cache)))   # the oldest goes first
     ms = _members(p["id"])
     members = [{"id": m["user_id"], "name": m["name"] or "Someone", "me": m["user_id"] == me["user_id"],
                 "thin": hit["thin"].get(m["user_id"], _thin(m["user_id"]))} for m in ms]
     # Who may be named is read now, not cached: switching party_titles off takes effect on the next load.
     open_ids = _opted([u for u in ids if u not in frozen])
+    row = db.one("SELECT * FROM parties WHERE id=?", (p["id"],))
+    if not row:
+        raise HTTPException(404, "That group no longer exists")
     return {"hero": hit["hero"], "rows": render(hit["rows"], me["user_id"], open_ids), "members": members, "present": ids,
-            "built_at": hit["at"], "rev": _rev(db.one("SELECT * FROM parties WHERE id=?", (p["id"],)), ms)}
+            "built_at": hit["at"], "rev": _rev(row, ms)}
 
 
 @router.post("/api/party/{pid}/moodpick")
